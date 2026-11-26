@@ -971,11 +971,11 @@ impl SettingsUi {
                                 <div class="setting-desc">For technical support, reporting issues, or any inquiries, contact directly:</div>
                             </div>
                             <div style="display: flex; flex-wrap: wrap; gap: 8px; width: 100%;">
-                                <a href="mailto:hi@akshatcodes.xyz" class="badge" style="text-decoration:none; color:var(--text-main); font-family:var(--font-mono); font-size:12px; padding:6px 12px; background:var(--bg-tertiary); border:1px solid var(--border-color);">
-                                    ✉ hi@akshatcodes.xyz
+                                <a href="mailto:hello@akshatcodes.xyz" class="badge" style="text-decoration:none; color:var(--text-main); font-family:var(--font-mono); font-size:12px; padding:6px 12px; background:var(--bg-tertiary); border:1px solid var(--border-color);">
+                                    ✉ hello@akshatcodes.xyz
                                 </a>
-                                <a href="mailto:hi@akimbolabs.site" class="badge" style="text-decoration:none; color:var(--text-main); font-family:var(--font-mono); font-size:12px; padding:6px 12px; background:var(--bg-tertiary); border:1px solid var(--border-color);">
-                                    ✉ hi@akimbolabs.site
+                                <a href="mailto:hello@akimbolabs.site" class="badge" style="text-decoration:none; color:var(--text-main); font-family:var(--font-mono); font-size:12px; padding:6px 12px; background:var(--bg-tertiary); border:1px solid var(--border-color);">
+                                    ✉ hello@akimbolabs.site
                                 </a>
                                 <a href="mailto:main.akimbo@gmail.com" class="badge" style="text-decoration:none; color:var(--text-main); font-family:var(--font-mono); font-size:12px; padding:6px 12px; background:var(--bg-tertiary); border:1px solid var(--border-color);">
                                     ✉ main.akimbo@gmail.com
@@ -1304,8 +1304,8 @@ mod tests {
         assert!(html.contains("Servo (Pure Rust Web Engine)"));
         assert!(html.contains("https://github.com/aksh120/Nexora"));
         assert!(html.contains("Akshat Apoorv"));
-        assert!(html.contains("hi@akshatcodes.xyz"));
-        assert!(html.contains("hi@akimbolabs.site"));
+        assert!(html.contains("hello@akshatcodes.xyz"));
+        assert!(html.contains("hello@akimbolabs.site"));
         assert!(html.contains("main.akimbo@gmail.com"));
         assert!(html.contains("search-bar-wrap"));
         assert!(html.contains("restart-modal"));
