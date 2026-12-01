@@ -11,6 +11,7 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::MARGINS;
+use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, ReleaseCapture, SetCapture, SetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
     VK_ADD, VK_CONTROL, VK_ESCAPE, VK_F11, VK_F5, VK_F9, VK_LEFT, VK_MENU, VK_RIGHT, VK_SHIFT, VK_SUBTRACT, VK_TAB,
@@ -19,7 +20,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DispatchMessageW,
     GetClientRect, GetMessageW, GetWindowLongPtrW, GetWindowRect, IsZoomed, KillTimer,
     PostQuitMessage, RegisterClassExW, SendMessageW, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-    TrackPopupMenuEx, TranslateMessage, CW_USEDEFAULT, GWLP_USERDATA, MSG, SW_MAXIMIZE,
+    TrackPopupMenuEx, TranslateMessage, CW_USEDEFAULT, GWLP_USERDATA, MSG, NCCALCSIZE_PARAMS,
+    SM_CXPADDEDBORDER, SM_CXSIZEFRAME, SM_CYSIZEFRAME, SW_MAXIMIZE,
     SW_MINIMIZE, SW_RESTORE, SW_SHOW, SWP_FRAMECHANGED, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
     TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTALIGN, TPM_TOPALIGN,
     WINDOW_EX_STYLE, WM_CLOSE, WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED,
@@ -47,6 +49,7 @@ pub const IDM_HISTORY: usize = 2003;
 pub const IDM_SETTINGS: usize = 2004;
 pub const IDM_DIAGNOSTICS: usize = 2005;
 pub const IDM_EXIT: usize = 2006;
+pub const IDM_NEW_PRIVATE_TAB: usize = 2007;
 
 pub const IDM_TAB_DUPLICATE: usize = 3001;
 pub const IDM_TAB_PIN: usize = 3002;
@@ -77,17 +80,22 @@ pub const IDM_PERM_AUTOPLAY_BLOCK: usize = 4015;
 pub const IDM_PERM_RESET_SITE: usize = 4016;
 
 use crate::core::error::{NexoraError, Result};
-use crate::engine::WebViewEngine;
+use crate::engine::BrowserEngine;
 use crate::navigation::Omnibox;
 use crate::performance::SmartSuspensionEngine;
 use crate::tabs::TabManager;
 use crate::ui::chrome::{BrowserChrome, ChromeHitResult};
-use crate::ui::layout::{BrowserLayout, TAB_BAR_HEIGHT};
+use crate::ui::layout::BrowserLayout;
 use crate::ui::theme::ThemePalette;
 
 pub const IDT_SUSPENSION_TIMER: usize = 1001;
 pub const IDT_TAB_HOVER_PREVIEW: usize = 1002;
 pub const IDT_PAGE_LOADER: usize = 1003;
+pub const WM_NEXORA_EXEC_SCRIPT: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 101;
+pub const WM_NEXORA_ATTACH_CHILD: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 102;
+pub const WM_NEXORA_IPC_MESSAGE: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 103;
+pub const WM_NEXORA_SYNC_TAB_META: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 104;
+pub const WM_NEXORA_MEDIA_PAGE: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 105;
 
 const ZOOM_LEVELS: [f64; 11] = [0.50, 0.67, 0.75, 0.80, 0.90, 1.00, 1.10, 1.25, 1.50, 1.75, 2.00];
 
@@ -96,7 +104,7 @@ pub struct WindowContext {
     pub theme: ThemePalette,
     pub tab_manager: Rc<RefCell<TabManager>>,
     pub chrome: Option<BrowserChrome>,
-    pub webview: Option<Rc<WebViewEngine>>,
+    pub webview: Option<Rc<BrowserEngine>>,
     pub homepage: String,
     pub default_search_engine: String,
     pub is_closing: Arc<AtomicBool>,
@@ -122,6 +130,53 @@ pub struct WindowContext {
 impl WindowContext {
     pub fn current_webview_rect(&self) -> (i32, i32, i32, i32) {
         self.layout.webview_rect_for(self.fullscreen.is_fullscreen())
+    }
+
+    pub fn loader_invalidate_rect(&self) -> RECT {
+        let bottom = match self.layout.orientation {
+            crate::ui::layout::TabOrientation::Horizontal => crate::ui::layout::TOP_CHROME_HEIGHT,
+            crate::ui::layout::TabOrientation::Vertical { .. } => crate::ui::layout::TOOLBAR_HEIGHT,
+        };
+        RECT {
+            left: self.layout.vertical_sidebar_width(),
+            top: bottom - 4,
+            right: self.layout.window_width,
+            bottom,
+        }
+    }
+
+    pub fn relayout(&self, hwnd: HWND, erase_bg: bool) {
+        let is_fs = self.fullscreen.is_fullscreen();
+        let tab_count = self.tab_manager.borrow().tab_count();
+        if let Some(ref chrome) = self.chrome {
+            chrome.set_omnibox_visible(!is_fs);
+            if !is_fs {
+                chrome.layout_controls(&self.layout, tab_count);
+            }
+        }
+        if let Some(ref webview) = self.webview {
+            let (wx, wy, ww, wh) = self.current_webview_rect();
+            let _ = webview.set_bounds(wx, wy, ww, wh);
+            webview.notify_parent_position_changed();
+        }
+        unsafe {
+            let _ = InvalidateRect(hwnd, None, erase_bg);
+        }
+    }
+
+    pub fn apply_theme(&mut self, hwnd: HWND, new_theme: ThemePalette) {
+        self.theme = new_theme;
+        if let Some(ref mut chrome) = self.chrome {
+            chrome.set_theme(new_theme);
+        }
+        unsafe {
+            if !self.omnibox_brush.is_invalid() {
+                let _ = DeleteObject(self.omnibox_brush);
+            }
+            self.omnibox_brush = CreateSolidBrush(new_theme.omnibox_bg);
+            ThemePalette::apply_to_window(hwnd, new_theme.is_dark);
+            let _ = InvalidateRect(hwnd, None, true);
+        }
     }
 
     pub fn start_loader_timer(&mut self, hwnd: HWND) {
@@ -158,12 +213,7 @@ impl WindowContext {
         }
         unsafe {
             let _ = windows::Win32::UI::WindowsAndMessaging::KillTimer(hwnd, IDT_PAGE_LOADER);
-            let rect = RECT {
-                left: 0,
-                top: crate::ui::layout::TOP_CHROME_HEIGHT - 4,
-                right: self.layout.window_width,
-                bottom: crate::ui::layout::TOP_CHROME_HEIGHT,
-            };
+            let rect = self.loader_invalidate_rect();
             let _ = windows::Win32::Graphics::Gdi::InvalidateRect(hwnd, Some(&rect), false);
         }
     }
@@ -326,7 +376,18 @@ impl HostWindow {
                 .map(|p| crate::app::config::NexoraConfig::load_or_default(&p.app_data_dir))
                 .unwrap_or_default();
             if app_cfg.vertical_tabs {
-                layout.orientation = crate::ui::layout::TabOrientation::Vertical { collapsed: false };
+                layout.orientation = crate::ui::layout::TabOrientation::Vertical {
+                    collapsed: app_cfg.vertical_tabs_collapsed,
+                };
+            }
+            let adblock_instance = crate::privacy::AdBlockEngine::new(
+                app_cfg.ad_block_enabled,
+                app_cfg.tracker_protection_enabled,
+            );
+            if let Ok(paths) = crate::app::application::ApplicationPaths::resolve() {
+                if let Ok(rules_txt) = std::fs::read_to_string(paths.app_data_dir.join("custom_rules.txt")) {
+                    let _ = adblock_instance.reload_custom_rules(&rules_txt);
+                }
             }
             let memory_governor = crate::performance::pressure::MemoryGovernor::new(app_cfg.memory_governor);
             let suspension_engine = SmartSuspensionEngine::new(suspension_timeout_minutes, smart_suspension);
@@ -346,7 +407,7 @@ impl HostWindow {
                 session_manager: None,
                 omnibox_brush,
                 fullscreen: crate::media::FullscreenController::new(),
-                adblock_engine: Arc::new(crate::privacy::AdBlockEngine::new(true, true)),
+                adblock_engine: Arc::new(adblock_instance),
                 drag_start_x: 0,
                 drag_start_y: 0,
                 is_dragging_tab: false,
@@ -360,32 +421,105 @@ impl HostWindow {
                 update_service: Arc::new(crate::updater::UpdateService::default()),
             });
 
+            let update_svc = context.update_service.clone();
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(context) as isize);
 
             // Start 5-second periodic timer for memory pressure, working set trimming & smart tab suspension
             let _ = SetTimer(hwnd, IDT_SUSPENSION_TIMER, 5_000, None);
 
-            // Asynchronous background check for GitHub releases
+            // Asynchronous background check for GitHub releases (marshalled to UI thread via PostMessageW)
             let hwnd_raw = hwnd.0 as isize;
-            let update_svc = Arc::new(crate::updater::UpdateService::default());
             update_svc.check_in_background(move |release| {
                 log::info!("[Updater] Update available: v{} ({})", release.version, release.name);
-                let hwnd_parent = windows::Win32::Foundation::HWND(hwnd_raw as *mut _);
-                let ptr = windows::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(
-                    hwnd_parent,
-                    windows::Win32::UI::WindowsAndMessaging::GWLP_USERDATA,
-                ) as *mut WindowContext;
-                if !ptr.is_null() {
-                    if let Some(ref webview) = (*ptr).webview {
-                        let script = crate::updater::UpdateBanner::script_show(&release);
-                        let _ = webview.execute_script(&script);
-                    }
-                }
+                let script = crate::updater::UpdateBanner::script_show(&release);
+                Self::post_execute_script(hwnd_raw, script);
             });
 
             log::info!("Native Win32 Host Window created (HWND: {:?}, size: {}x{})", hwnd.0, width, height);
 
             Ok(Self { hwnd, is_closing })
+        }
+    }
+
+    /// Safely posts a JavaScript snippet from any background thread to execute on the UI thread's active WebView.
+    pub fn post_execute_script(hwnd_raw: isize, script: String) {
+        if hwnd_raw == 0 {
+            return;
+        }
+        let boxed_ptr = Box::into_raw(Box::new(script));
+        let hwnd = HWND(hwnd_raw as *mut _);
+        let res = unsafe {
+            windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                hwnd,
+                WM_NEXORA_EXEC_SCRIPT,
+                WPARAM(boxed_ptr as usize),
+                LPARAM(0),
+            )
+        };
+        if res.is_err() {
+            unsafe {
+                let _ = Box::from_raw(boxed_ptr);
+            }
+        }
+    }
+
+    /// Posts an embed child HWND notification (used by standalone Servo child engine) to UI thread.
+    pub fn post_attach_child(hwnd_raw: isize, child_hwnd_raw: isize, tab_id: usize) {
+        if hwnd_raw == 0 || child_hwnd_raw == 0 {
+            return;
+        }
+        let hwnd = HWND(hwnd_raw as *mut _);
+        unsafe {
+            let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                hwnd,
+                WM_NEXORA_ATTACH_CHILD,
+                WPARAM(child_hwnd_raw as usize),
+                LPARAM(tab_id as isize),
+            );
+        }
+    }
+
+    /// Posts an IPC JSON string from a local engine micro-bridge onto HostWindow's UI thread.
+    pub fn post_ipc_message(hwnd_raw: isize, tab_id: usize, msg: String) {
+        if hwnd_raw == 0 {
+            return;
+        }
+        let boxed_ptr = Box::into_raw(Box::new(msg));
+        let hwnd = HWND(hwnd_raw as *mut _);
+        let res = unsafe {
+            windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                hwnd,
+                WM_NEXORA_IPC_MESSAGE,
+                WPARAM(boxed_ptr as usize),
+                LPARAM(tab_id as isize),
+            )
+        };
+        if res.is_err() {
+            unsafe {
+                let _ = Box::from_raw(boxed_ptr);
+            }
+        }
+    }
+
+    /// Posts updated tab URL/title from an out-of-process engine (Servo WebDriver) to UI thread.
+    pub fn post_tab_meta(hwnd_raw: isize, tab_id: usize, url: String, title: String) {
+        if hwnd_raw == 0 {
+            return;
+        }
+        let payload = Box::into_raw(Box::new((url, title)));
+        let hwnd = HWND(hwnd_raw as *mut _);
+        let res = unsafe {
+            windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                hwnd,
+                WM_NEXORA_SYNC_TAB_META,
+                WPARAM(payload as usize),
+                LPARAM(tab_id as isize),
+            )
+        };
+        if res.is_err() {
+            unsafe {
+                let _ = Box::from_raw(payload);
+            }
         }
     }
 
@@ -472,7 +606,7 @@ impl HostWindow {
         }
     }
 
-    pub fn set_webview(&self, webview: Rc<WebViewEngine>) {
+    pub fn set_webview(&self, webview: Rc<BrowserEngine>) {
         unsafe {
             let ptr = GetWindowLongPtrW(self.hwnd, GWLP_USERDATA) as *mut WindowContext;
             if !ptr.is_null() {
@@ -549,7 +683,21 @@ impl HostWindow {
         match msg {
             WM_NCCALCSIZE => {
                 if wparam.0 != 0 {
-                    // Stripping default OS caption, title bar, and OS minimize/maximize/close buttons.
+                    // When maximized (not F11 fullscreen), inset by the invisible OS sizing border
+                    // so the tab bar and caption buttons are never clipped off the top/right edges.
+                    let is_fs = !ptr.is_null() && (*ptr).fullscreen.is_fullscreen();
+                    if !is_fs && IsZoomed(hwnd).as_bool() {
+                        let params = &mut *(lparam.0 as *mut NCCALCSIZE_PARAMS);
+                        let dpi = GetDpiForWindow(hwnd);
+                        let fx = GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi)
+                            + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+                        let fy = GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi)
+                            + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+                        params.rgrc[0].left += fx;
+                        params.rgrc[0].top += fy;
+                        params.rgrc[0].right -= fx;
+                        params.rgrc[0].bottom -= fy;
+                    }
                     return LRESULT(0);
                 }
                 DefWindowProcW(hwnd, msg, wparam, lparam)
@@ -628,28 +776,9 @@ impl HostWindow {
                     if GetClientRect(hwnd, &mut rect).is_ok() {
                         let width = rect.right - rect.left;
                         let height = rect.bottom - rect.top;
-                        (*ptr).layout = BrowserLayout::new(width, height);
-
-                        let is_fs = (*ptr).fullscreen.is_fullscreen();
-                        let tab_count = (*ptr).tab_manager.borrow().tab_count();
-
-                        if let Some(ref chrome) = (*ptr).chrome {
-                            if !is_fs {
-                                chrome.layout_controls(&(*ptr).layout, tab_count);
-                            }
-                        }
-
-                        if let Some(ref webview) = (*ptr).webview {
-                            if is_fs {
-                                let _ = webview.set_bounds(0, 0, width, height);
-                            } else {
-                                let (wx, wy, ww, wh) = (*ptr).layout.webview_rect();
-                                let _ = webview.set_bounds(wx, wy, ww, wh);
-                            }
-                            webview.notify_parent_position_changed();
-                        }
-
-                        let _ = InvalidateRect(hwnd, None, false);
+                        let orient = (*ptr).layout.orientation;
+                        (*ptr).layout = BrowserLayout::new(width, height).with_orientation(orient);
+                        (*ptr).relayout(hwnd, false);
                     }
                 }
                 DefWindowProcW(hwnd, msg, wparam, lparam)
@@ -660,7 +789,8 @@ impl HostWindow {
                     if GetClientRect(hwnd, &mut rect).is_ok() {
                         let width = rect.right - rect.left;
                         let height = rect.bottom - rect.top;
-                        (*ptr).layout = BrowserLayout::new(width, height);
+                        let orient = (*ptr).layout.orientation;
+                        (*ptr).layout = BrowserLayout::new(width, height).with_orientation(orient);
 
                         let is_fs = (*ptr).fullscreen.is_fullscreen();
                         let tab_count = (*ptr).tab_manager.borrow().tab_count();
@@ -690,12 +820,8 @@ impl HostWindow {
 
                         if should_update_webview {
                             if let Some(ref webview) = (*ptr).webview {
-                                if is_fs {
-                                    let _ = webview.set_bounds(0, 0, width, height);
-                                } else {
-                                    let (wx, wy, ww, wh) = (*ptr).layout.webview_rect();
-                                    let _ = webview.set_bounds(wx, wy, ww, wh);
-                                }
+                                let (wx, wy, ww, wh) = (*ptr).current_webview_rect();
+                                let _ = webview.set_bounds(wx, wy, ww, wh);
                                 webview.notify_parent_position_changed();
                             }
                         }
@@ -731,22 +857,40 @@ impl HostWindow {
 
                     // Tab Drag and Drop handling
                     if let Some(from_idx) = (*ptr).drag_tab_idx {
-                        let dx = (x - (*ptr).drag_start_x).abs();
-                        if dx > 6 || (*ptr).is_dragging_tab {
+                        let is_vertical = matches!((*ptr).layout.orientation, crate::ui::layout::TabOrientation::Vertical { .. });
+                        let delta = if is_vertical {
+                            (y - (*ptr).drag_start_y).abs()
+                        } else {
+                            (x - (*ptr).drag_start_x).abs()
+                        };
+                        if delta > 6 || (*ptr).is_dragging_tab {
                             (*ptr).is_dragging_tab = true;
                             let tabs = (*ptr).tab_manager.borrow();
-                            let tab_rects = (*ptr).layout.calculate_tab_rects_for_tabs(tabs.tabs());
                             let pinned_count = tabs.pinned_tab_count();
                             let is_source_pinned = from_idx < pinned_count;
 
                             let mut insert_idx = from_idx;
-                            for (i, (tx, _ty, tw, _th)) in tab_rects.iter().enumerate() {
-                                let mid = tx + tw / 2;
-                                if x < mid {
-                                    insert_idx = i;
-                                    break;
-                                } else {
-                                    insert_idx = i + 1;
+                            if is_vertical {
+                                let vrects = (*ptr).layout.calculate_vertical_tab_rects(tabs.tabs().len());
+                                for (i, (_tx, ty, _tw, th)) in vrects.iter().enumerate() {
+                                    let mid = ty + th / 2;
+                                    if y < mid {
+                                        insert_idx = i;
+                                        break;
+                                    } else {
+                                        insert_idx = i + 1;
+                                    }
+                                }
+                            } else {
+                                let tab_rects = (*ptr).layout.calculate_tab_rects_for_tabs(tabs.tabs());
+                                for (i, (tx, _ty, tw, _th)) in tab_rects.iter().enumerate() {
+                                    let mid = tx + tw / 2;
+                                    if x < mid {
+                                        insert_idx = i;
+                                        break;
+                                    } else {
+                                        insert_idx = i + 1;
+                                    }
                                 }
                             }
 
@@ -856,6 +1000,19 @@ impl HostWindow {
 
                             let _ = InvalidateRect(hwnd, None, false);
                         }
+                        ChromeHitResult::ToggleSidebar => {
+                            if let crate::ui::layout::TabOrientation::Vertical { collapsed } = (*ptr).layout.orientation {
+                                let next_collapsed = !collapsed;
+                                (*ptr).layout.orientation = crate::ui::layout::TabOrientation::Vertical { collapsed: next_collapsed };
+                                if let Ok(paths) = crate::app::application::ApplicationPaths::resolve() {
+                                    let mut cfg = crate::app::config::NexoraConfig::load_or_default(&paths.app_data_dir);
+                                    cfg.vertical_tabs = true;
+                                    cfg.vertical_tabs_collapsed = next_collapsed;
+                                    let _ = cfg.save(&paths.app_data_dir);
+                                }
+                                (*ptr).relayout(hwnd, true);
+                            }
+                        }
                         ChromeHitResult::CaptionMinimize => {
                             let _ = ShowWindow(hwnd, SW_MINIMIZE);
                         }
@@ -881,49 +1038,13 @@ impl HostWindow {
                             );
                         }
                         ChromeHitResult::BtnBack => {
-                            let mut tabs = (*ptr).tab_manager.borrow_mut();
-                            if let Some(active) = tabs.get_active_tab_mut() {
-                                let active_id = active.id;
-                                if let Some(prev_url) = active.go_back() {
-                                    drop(tabs);
-                                    if !prev_url.starts_with("nexora://") {
-                                        (*ptr).start_loader_timer(hwnd);
-                                    }
-                                    if let Some(ref webview) = (*ptr).webview {
-                                        let _ = webview.navigate_tab(active_id, &prev_url);
-                                    }
-                                    if let Some(ref chrome) = (*ptr).chrome {
-                                        chrome.set_omnibox_text(&prev_url);
-                                    }
-                                    let _ = InvalidateRect(hwnd, None, false);
-                                }
-                            }
+                            Self::action_go_back(hwnd, ptr);
                         }
                         ChromeHitResult::BtnForward => {
-                            let mut tabs = (*ptr).tab_manager.borrow_mut();
-                            if let Some(active) = tabs.get_active_tab_mut() {
-                                let active_id = active.id;
-                                if let Some(next_url) = active.go_forward() {
-                                    drop(tabs);
-                                    if !next_url.starts_with("nexora://") {
-                                        (*ptr).start_loader_timer(hwnd);
-                                    }
-                                    if let Some(ref webview) = (*ptr).webview {
-                                        let _ = webview.navigate_tab(active_id, &next_url);
-                                    }
-                                    if let Some(ref chrome) = (*ptr).chrome {
-                                        chrome.set_omnibox_text(&next_url);
-                                    }
-                                    let _ = InvalidateRect(hwnd, None, false);
-                                }
-                            }
+                            Self::action_go_forward(hwnd, ptr);
                         }
                         ChromeHitResult::BtnReload => {
-                            let active_id = (*ptr).tab_manager.borrow().active_tab_id().unwrap_or(1);
-                            (*ptr).start_loader_timer(hwnd);
-                            if let Some(ref webview) = (*ptr).webview {
-                                let _ = webview.reload_tab(active_id);
-                            }
+                            Self::action_reload(hwnd, ptr);
                         }
                         ChromeHitResult::BtnHome => {
                             let homepage = (*ptr).homepage.clone();
@@ -996,6 +1117,7 @@ impl HostWindow {
 
                             if let Ok(hmenu) = CreatePopupMenu() {
                                 let _ = AppendMenuW(hmenu, MF_STRING, IDM_NEW_TAB, w!("New Tab\tCtrl+T"));
+                                let _ = AppendMenuW(hmenu, MF_STRING, IDM_NEW_PRIVATE_TAB, w!("New Private Tab\tCtrl+Shift+N"));
                                 let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, PCWSTR::null());
                                 let _ = AppendMenuW(hmenu, MF_STRING, IDM_BOOKMARKS, w!("Bookmarks\tCtrl+B"));
                                 let _ = AppendMenuW(hmenu, MF_STRING, IDM_HISTORY, w!("History\tCtrl+H"));
@@ -1017,24 +1139,10 @@ impl HostWindow {
 
                                 match cmd.0 as usize {
                                     IDM_NEW_TAB => {
-                                        let homepage = (*ptr).homepage.clone();
-                                        let title = if homepage == "nexora://home" || homepage == "nexora://newtab" {
-                                            "Nexora Home"
-                                        } else {
-                                            "New Tab"
-                                        };
-                                        let mut tabs = (*ptr).tab_manager.borrow_mut();
-                                        let _ = tabs.create_tab(&homepage, Some(title));
-                                        drop(tabs);
-                                        if let Some(ref webview) = (*ptr).webview {
-                                            let _ = webview.navigate(&homepage);
-                                        }
-                                        if let Some(ref chrome) = (*ptr).chrome {
-                                            chrome.set_omnibox_text(&homepage);
-                                            let count = (*ptr).tab_manager.borrow().tab_count();
-                                            chrome.layout_controls(&(*ptr).layout, count);
-                                        }
-                                        let _ = InvalidateRect(hwnd, None, false);
+                                        Self::action_open_tab(hwnd, ptr, false);
+                                    }
+                                    IDM_NEW_PRIVATE_TAB => {
+                                        Self::action_open_tab(hwnd, ptr, true);
                                     }
                                     IDM_BOOKMARKS => {
                                         if let Some(ref webview) = (*ptr).webview {
@@ -1124,10 +1232,10 @@ impl HostWindow {
                             }
                         }
                         ChromeHitResult::Tab(id) => {
-                            let (x, y, w, h) = (*ptr).current_webview_rect();
-                            let bounds = RECT { left: x, top: y, right: x + w, bottom: y + h };
+                            let (wx, wy, w, h) = (*ptr).current_webview_rect();
+                            let bounds = RECT { left: wx, top: wy, right: wx + w, bottom: wy + h };
 
-                            // Setup drag start parameters
+                            // Setup drag start parameters using actual mouse coordinates
                             {
                                 let tabs = (*ptr).tab_manager.borrow();
                                 if let Some(idx) = tabs.tabs().iter().position(|t| t.id == id) {
@@ -1154,6 +1262,7 @@ impl HostWindow {
                                     let url = active.url.clone();
                                     let title = active.title.clone();
                                     let tab_zoom = active.zoom_factor;
+                                    let tab_muted = active.is_muted;
                                     drop(tabs);
                                     if was_suspended {
                                         log::info!("Waking suspended/lazy tab #{} and navigating to {}", id, url);
@@ -1189,8 +1298,9 @@ impl HostWindow {
                                     let bounds = RECT { left: x, top: y, right: x + w, bottom: y + h };
                                     let t0 = std::time::Instant::now();
                                     if let Some(ref webview) = (*ptr).webview {
-                                        let _ = webview.set_tab_zoom(id, tab_zoom);
                                         let _ = webview.switch_to_tab(id, bounds);
+                                        let _ = webview.set_tab_zoom(id, tab_zoom);
+                                        webview.set_tab_muted(id, tab_muted);
                                     }
                                     let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
                                     log::info!("[Tab Switch] Switched to tab #{} in {:.2} ms (instant persistent view)", id, elapsed_ms);
@@ -1336,17 +1446,15 @@ impl HostWindow {
                     }
                     let x = (lparam.0 & 0xffff) as i16 as i32;
                     let y = ((lparam.0 >> 16) & 0xffff) as i16 as i32;
-                    if y <= TAB_BAR_HEIGHT {
-                        let hit = if let Some(ref chrome) = (*ptr).chrome {
-                            let tabs = (*ptr).tab_manager.borrow();
-                            chrome.hit_test(x, y, &(*ptr).layout, tabs.tabs())
-                        } else {
-                            ChromeHitResult::None
-                        };
+                    let hit = if let Some(ref chrome) = (*ptr).chrome {
+                        let tabs = (*ptr).tab_manager.borrow();
+                        chrome.hit_test(x, y, &(*ptr).layout, tabs.tabs())
+                    } else {
+                        ChromeHitResult::None
+                    };
 
-                        if let ChromeHitResult::Tab(target_tab_id) = hit {
-                            Self::show_tab_context_menu(hwnd, ptr, target_tab_id, x, y);
-                        }
+                    if let ChromeHitResult::Tab(target_tab_id) = hit {
+                        Self::show_tab_context_menu(hwnd, ptr, target_tab_id, x, y);
                     }
                 }
                 LRESULT(0)
@@ -1374,7 +1482,7 @@ impl HostWindow {
                     let x = (lparam.0 & 0xffff) as i16 as i32;
                     let y = ((lparam.0 >> 16) & 0xffff) as i16 as i32;
 
-                    if y <= TAB_BAR_HEIGHT {
+                    if y <= (*ptr).layout.caption_height() {
                         let hit = if let Some(ref chrome) = (*ptr).chrome {
                             let tabs = (*ptr).tab_manager.borrow();
                             chrome.hit_test(x, y, &(*ptr).layout, tabs.tabs())
@@ -1382,7 +1490,8 @@ impl HostWindow {
                             ChromeHitResult::None
                         };
 
-                        if hit == ChromeHitResult::TitleBarDrag || hit == ChromeHitResult::None {
+                        let is_horizontal = matches!((*ptr).layout.orientation, crate::ui::layout::TabOrientation::Horizontal);
+                        if hit == ChromeHitResult::TitleBarDrag || (is_horizontal && hit == ChromeHitResult::None) {
                             let is_zoomed = IsZoomed(hwnd).as_bool();
                             if is_zoomed {
                                 let _ = ShowWindow(hwnd, SW_RESTORE);
@@ -1404,53 +1513,29 @@ impl HostWindow {
 
                     // 1. F11 Fullscreen Toggle
                     if vk == VK_F11.0 {
+                        let orient = (*ptr).layout.orientation;
                         let is_fs = (*ptr).fullscreen.is_fullscreen();
                         if is_fs {
                             let (_, _, w, h) = (*ptr).fullscreen.exit_fullscreen(hwnd);
-                            (*ptr).layout = BrowserLayout::new(w, h);
-                            if let Some(ref chrome) = (*ptr).chrome {
-                                chrome.set_omnibox_visible(true);
-                                let count = (*ptr).tab_manager.borrow().tab_count();
-                                chrome.layout_controls(&(*ptr).layout, count);
-                            }
-                            if let Some(ref webview) = (*ptr).webview {
-                                let (wx, wy, ww, wh) = (*ptr).layout.webview_rect();
-                                let _ = webview.set_bounds(wx, wy, ww, wh);
-                                webview.notify_parent_position_changed();
-                            }
+                            (*ptr).layout = BrowserLayout::new(w, h).with_orientation(orient);
+                            (*ptr).relayout(hwnd, false);
                         } else {
                             if let Some(ref chrome) = (*ptr).chrome {
                                 chrome.set_omnibox_visible(false);
                             }
                             let (_, _, w, h) = (*ptr).fullscreen.enter_fullscreen(hwnd);
-                            (*ptr).layout = BrowserLayout::new(w, h);
-                            if let Some(ref chrome) = (*ptr).chrome {
-                                chrome.set_omnibox_visible(false);
-                            }
-                            if let Some(ref webview) = (*ptr).webview {
-                                let _ = webview.set_bounds(0, 0, w, h);
-                                webview.notify_parent_position_changed();
-                            }
+                            (*ptr).layout = BrowserLayout::new(w, h).with_orientation(orient);
+                            (*ptr).relayout(hwnd, false);
                         }
-                        let _ = InvalidateRect(hwnd, None, false);
                         return LRESULT(0);
                     }
 
                     // 2. Escape: Exit Fullscreen
                     if vk == VK_ESCAPE.0 && (*ptr).fullscreen.is_fullscreen() {
+                        let orient = (*ptr).layout.orientation;
                         let (_, _, w, h) = (*ptr).fullscreen.exit_fullscreen(hwnd);
-                        (*ptr).layout = BrowserLayout::new(w, h);
-                        if let Some(ref chrome) = (*ptr).chrome {
-                            chrome.set_omnibox_visible(true);
-                            let count = (*ptr).tab_manager.borrow().tab_count();
-                            chrome.layout_controls(&(*ptr).layout, count);
-                        }
-                        if let Some(ref webview) = (*ptr).webview {
-                            let (wx, wy, ww, wh) = (*ptr).layout.webview_rect();
-                            let _ = webview.set_bounds(wx, wy, ww, wh);
-                            webview.notify_parent_position_changed();
-                        }
-                        let _ = InvalidateRect(hwnd, None, false);
+                        (*ptr).layout = BrowserLayout::new(w, h).with_orientation(orient);
+                        (*ptr).relayout(hwnd, false);
                         return LRESULT(0);
                     }
 
@@ -1462,46 +1547,28 @@ impl HostWindow {
                         return LRESULT(0);
                     }
 
-                    // 3. F5 Reload
+                    // 3. F5 Reload & hardware Browser Back/Forward keys
                     if vk == VK_F5.0 {
-                        if let Some(ref webview) = (*ptr).webview {
-                            let _ = webview.reload();
-                        }
+                        Self::action_reload(hwnd, ptr);
+                        return LRESULT(0);
+                    }
+                    if vk == 0xA6 /* VK_BROWSER_BACK */ {
+                        Self::action_go_back(hwnd, ptr);
+                        return LRESULT(0);
+                    }
+                    if vk == 0xA7 /* VK_BROWSER_FORWARD */ {
+                        Self::action_go_forward(hwnd, ptr);
                         return LRESULT(0);
                     }
 
                     // 4. Alt shortcuts (Back, Forward, Focus Omnibox)
                     if alt_pressed {
                         if vk == VK_LEFT.0 {
-                            let mut tabs = (*ptr).tab_manager.borrow_mut();
-                            if let Some(active) = tabs.get_active_tab_mut() {
-                                if let Some(prev_url) = active.go_back() {
-                                    drop(tabs);
-                                    if let Some(ref webview) = (*ptr).webview {
-                                        let _ = webview.navigate(&prev_url);
-                                    }
-                                    if let Some(ref chrome) = (*ptr).chrome {
-                                        chrome.set_omnibox_text(&prev_url);
-                                    }
-                                    let _ = InvalidateRect(hwnd, None, false);
-                                }
-                            }
+                            Self::action_go_back(hwnd, ptr);
                             return LRESULT(0);
                         }
                         if vk == VK_RIGHT.0 {
-                            let mut tabs = (*ptr).tab_manager.borrow_mut();
-                            if let Some(active) = tabs.get_active_tab_mut() {
-                                if let Some(next_url) = active.go_forward() {
-                                    drop(tabs);
-                                    if let Some(ref webview) = (*ptr).webview {
-                                        let _ = webview.navigate(&next_url);
-                                    }
-                                    if let Some(ref chrome) = (*ptr).chrome {
-                                        chrome.set_omnibox_text(&next_url);
-                                    }
-                                    let _ = InvalidateRect(hwnd, None, false);
-                                }
-                            }
+                            Self::action_go_forward(hwnd, ptr);
                             return LRESULT(0);
                         }
                         if vk == b'D' as u16 || vk == b'd' as u16 {
@@ -1531,6 +1598,8 @@ impl HostWindow {
                                     if let Some(active) = tabs.get_active_tab() {
                                         let url = active.url.clone();
                                         let title = active.title.clone();
+                                        let tab_zoom = active.zoom_factor;
+                                        let tab_muted = active.is_muted;
                                         drop(tabs);
 
                                         let full_title = format!("{} - Nexora", title);
@@ -1544,6 +1613,8 @@ impl HostWindow {
                                         let bounds = RECT { left: x, top: y, right: x + w, bottom: y + h };
                                         if let Some(ref webview) = (*ptr).webview {
                                             let _ = webview.switch_to_tab(target_id, bounds);
+                                            let _ = webview.set_tab_zoom(target_id, tab_zoom);
+                                            webview.set_tab_muted(target_id, tab_muted);
                                         }
                                         if let Some(ref chrome) = (*ptr).chrome {
                                             chrome.set_omnibox_text(&url);
@@ -1642,34 +1713,7 @@ impl HostWindow {
                                 return LRESULT(0);
                             }
                             'T' | 't' => {
-                                let homepage = (*ptr).homepage.clone();
-                                let title = if homepage == "nexora://home" || homepage == "nexora://newtab" {
-                                    "Nexora Home"
-                                } else {
-                                    "New Tab"
-                                };
-                                let new_id = {
-                                    let mut tabs = (*ptr).tab_manager.borrow_mut();
-                                    let id = tabs.create_tab(&homepage, Some(title));
-                                    tabs.switch_tab(id);
-                                    id
-                                };
-
-                                let (x, y, w, h) = (*ptr).current_webview_rect();
-                                let bounds = RECT { left: x, top: y, right: x + w, bottom: y + h };
-
-                                if let Some(ref webview) = (*ptr).webview {
-                                    let _ = webview.create_tab_view(new_id, &homepage, bounds, true);
-                                    let _ = webview.switch_to_tab(new_id, bounds);
-                                }
-                                if let Some(ref chrome) = (*ptr).chrome {
-                                    chrome.set_omnibox_text(&homepage);
-                                    let count = (*ptr).tab_manager.borrow().tab_count();
-                                    chrome.layout_controls(&(*ptr).layout, count);
-                                    let _ = SetFocus(chrome.hwnd_omnibox);
-                                    let _ = SendMessageW(chrome.hwnd_omnibox, EM_SETSEL, WPARAM(0), LPARAM(-1));
-                                }
-                                let _ = InvalidateRect(hwnd, None, false);
+                                Self::action_open_tab(hwnd, ptr, false);
                                 return LRESULT(0);
                             }
                             'W' | 'w' => {
@@ -1717,9 +1761,17 @@ impl HostWindow {
                                 return LRESULT(0);
                             }
                             'R' | 'r' => {
-                                if let Some(ref webview) = (*ptr).webview {
-                                    let _ = webview.reload();
+                                Self::action_reload(hwnd, ptr);
+                                return LRESULT(0);
+                            }
+                            'N' | 'n' => {
+                                if shift_pressed {
+                                    Self::action_open_tab(hwnd, ptr, true);
+                                    return LRESULT(0);
                                 }
+                            }
+                            'M' | 'm' => {
+                                Self::action_toggle_mute(hwnd, ptr);
                                 return LRESULT(0);
                             }
                             'L' | 'l' => {
@@ -1812,6 +1864,14 @@ impl HostWindow {
                         let _ = InvalidateRect(hwnd, None, false);
                     }
 
+                    // Collect suspended tab IDs so their live WebView2 controllers are actually released
+                    let to_close_views: Vec<usize> = tabs
+                        .tabs()
+                        .iter()
+                        .filter(|t| t.is_suspended())
+                        .map(|t| t.id)
+                        .collect();
+
                     // Periodic session checkpointing (TASK-801)
                     if let Some(ref recovery) = (*ptr).recovery_manager {
                         let _ = recovery.save_checkpoint(tabs.tabs(), tabs.active_tab_id());
@@ -1821,8 +1881,18 @@ impl HostWindow {
                     }
                     drop(tabs);
 
-                    // Periodic Working Set Trimming for Nexora and child WebView2 processes
-                    let _ = crate::performance::memory::trim_working_set();
+                    if let Some(ref webview) = (*ptr).webview {
+                        for tid in to_close_views {
+                            if webview.has_tab_view(tid) {
+                                webview.suspend_tab_view(tid);
+                            }
+                        }
+                    }
+
+                    // Periodic Working Set Trimming only when enabled in configuration
+                    if (*ptr).memory_governor.config.auto_trim_working_set {
+                        let _ = crate::performance::memory::trim_working_set();
+                    }
                 } else if !ptr.is_null() && wparam.0 == IDT_TAB_HOVER_PREVIEW {
                     let _ = KillTimer(hwnd, IDT_TAB_HOVER_PREVIEW);
                     (*ptr).hover_timer_active = false;
@@ -1840,13 +1910,92 @@ impl HostWindow {
                     if !should_continue {
                         let _ = KillTimer(hwnd, IDT_PAGE_LOADER);
                     }
-                    let rect = RECT {
-                        left: 0,
-                        top: crate::ui::layout::TOP_CHROME_HEIGHT - 4,
-                        right: (*ptr).layout.window_width,
-                        bottom: crate::ui::layout::TOP_CHROME_HEIGHT,
-                    };
+                    let rect = (*ptr).loader_invalidate_rect();
                     let _ = InvalidateRect(hwnd, Some(&rect), false);
+                }
+                LRESULT(0)
+            }
+            WM_NEXORA_EXEC_SCRIPT => {
+                if wparam.0 != 0 {
+                    let script = Box::from_raw(wparam.0 as *mut String);
+                    if !ptr.is_null() {
+                        if let Some(ref webview) = (*ptr).webview {
+                            let _ = webview.execute_script(&script);
+                        }
+                    }
+                }
+                LRESULT(0)
+            }
+            WM_NEXORA_MEDIA_PAGE => {
+                if !ptr.is_null() {
+                    if let Some(BrowserEngine::Ultralight(engine)) = (*ptr).webview.as_deref() {
+                        engine.open_pending_media(wparam.0);
+                    }
+                }
+                LRESULT(0)
+            }
+            WM_NEXORA_ATTACH_CHILD => {
+                if !ptr.is_null() && wparam.0 != 0 {
+                    if let Some(ref webview) = (*ptr).webview {
+                        webview.attach_child_hwnd(wparam.0 as isize, lparam.0 as usize);
+                    }
+                }
+                LRESULT(0)
+            }
+            WM_NEXORA_IPC_MESSAGE => {
+                if wparam.0 != 0 {
+                    let msg = Box::from_raw(wparam.0 as *mut String);
+                    crate::engine::WebViewEngine::handle_ipc_message(hwnd, lparam.0 as usize, None, &msg);
+                }
+                LRESULT(0)
+            }
+            WM_NEXORA_SYNC_TAB_META => {
+                if wparam.0 != 0 {
+                    let meta = Box::from_raw(wparam.0 as *mut (String, String));
+                    let (url, title) = *meta;
+                    if !ptr.is_null() {
+                        let tab_id = lparam.0 as usize;
+                        if let Some(BrowserEngine::Ultralight(ul)) = (*ptr).webview.as_deref() {
+                            if !ul.is_media_tab(tab_id) {
+                                return LRESULT(0);
+                            }
+                        }
+                        let mut tabs = (*ptr).tab_manager.borrow_mut();
+                        let is_active = tabs.active_tab_id() == Some(tab_id);
+                        let mut url_changed = false;
+                        if let Some(tab) = tabs.get_tab_mut(tab_id) {
+                            if !url.is_empty() && tab.url != url {
+                                tab.url = url.clone();
+                                tab.push_history_for(&url, crate::tabs::tab::EngineKind::Servo);
+                                url_changed = true;
+                            }
+                            if !title.is_empty() {
+                                tab.title = title.clone();
+                            }
+                        }
+                        drop(tabs);
+                        if url_changed {
+                            if let Some(BrowserEngine::Servo(sv)) = (*ptr).webview.as_deref() {
+                                sv.record_external_nav(tab_id);
+                            }
+                        }
+                        if is_active {
+                            if !url.is_empty() {
+                                if let Some(ref chrome) = (*ptr).chrome {
+                                    chrome.set_omnibox_text(&url);
+                                }
+                            }
+                            if !title.is_empty() {
+                                let full_title = format!("{} - Nexora", title);
+                                let wide: Vec<u16> = full_title.encode_utf16().chain(std::iter::once(0)).collect();
+                                let _ = windows::Win32::UI::WindowsAndMessaging::SetWindowTextW(
+                                    hwnd,
+                                    windows::core::PCWSTR(wide.as_ptr()),
+                                );
+                            }
+                            let _ = InvalidateRect(hwnd, None, false);
+                        }
+                    }
                 }
                 LRESULT(0)
             }
@@ -1883,6 +2032,147 @@ impl HostWindow {
                 LRESULT(0)
             }
             _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+        }
+    }
+
+    fn action_go_back(hwnd: HWND, ptr: *mut WindowContext) {
+        unsafe {
+            if ptr.is_null() { return; }
+            let mut tabs = (*ptr).tab_manager.borrow_mut();
+            let Some(active) = tabs.get_active_tab_mut() else { return };
+            let active_id = active.id;
+            let prev_entry = active.go_back_with_engine();
+            drop(tabs);
+
+            let prev_url = prev_entry.as_ref().map(|(e, _)| e.url.clone());
+            let used_native = if let Some(ref webview) = (*ptr).webview {
+                webview.go_back_tab(active_id).unwrap_or(false)
+            } else {
+                false
+            };
+
+            if let Some(ref url) = prev_url {
+                if !used_native {
+                    if let Some(ref webview) = (*ptr).webview {
+                        let _ = webview.navigate_tab(active_id, url);
+                    }
+                }
+                if !url.starts_with("nexora://") {
+                    (*ptr).start_loader_timer(hwnd);
+                }
+                if let Some(ref chrome) = (*ptr).chrome {
+                    chrome.set_omnibox_text(url);
+                }
+            }
+            let _ = InvalidateRect(hwnd, None, false);
+        }
+    }
+
+    fn action_go_forward(hwnd: HWND, ptr: *mut WindowContext) {
+        unsafe {
+            if ptr.is_null() { return; }
+            let mut tabs = (*ptr).tab_manager.borrow_mut();
+            let Some(active) = tabs.get_active_tab_mut() else { return };
+            let active_id = active.id;
+            let next_entry = active.go_forward_with_engine();
+            drop(tabs);
+
+            let next_url = next_entry.as_ref().map(|(e, _)| e.url.clone());
+            let used_native = if let Some(ref webview) = (*ptr).webview {
+                webview.go_forward_tab(active_id).unwrap_or(false)
+            } else {
+                false
+            };
+
+            if let Some(ref url) = next_url {
+                if !used_native {
+                    if let Some(ref webview) = (*ptr).webview {
+                        let _ = webview.navigate_tab(active_id, url);
+                    }
+                }
+                if !url.starts_with("nexora://") {
+                    (*ptr).start_loader_timer(hwnd);
+                }
+                if let Some(ref chrome) = (*ptr).chrome {
+                    chrome.set_omnibox_text(url);
+                }
+            }
+            let _ = InvalidateRect(hwnd, None, false);
+        }
+    }
+
+    fn action_reload(hwnd: HWND, ptr: *mut WindowContext) {
+        unsafe {
+            if ptr.is_null() { return; }
+            let active_id = (*ptr).tab_manager.borrow().active_tab_id().unwrap_or(1);
+            (*ptr).start_loader_timer(hwnd);
+            if let Some(ref webview) = (*ptr).webview {
+                let _ = webview.reload_tab(active_id);
+            }
+        }
+    }
+
+    fn action_toggle_mute(hwnd: HWND, ptr: *mut WindowContext) {
+        unsafe {
+            if ptr.is_null() { return; }
+            let (tab_id, new_muted) = {
+                let mut tabs = (*ptr).tab_manager.borrow_mut();
+                let Some(active_id) = tabs.active_tab_id() else { return };
+                let Some(m) = tabs.toggle_tab_mute(active_id) else { return };
+                (active_id, m)
+            };
+            if let Some(ref webview) = (*ptr).webview {
+                webview.set_tab_muted(tab_id, new_muted);
+            }
+            let _ = InvalidateRect(hwnd, None, false);
+        }
+    }
+
+    fn action_open_tab(hwnd: HWND, ptr: *mut WindowContext, is_private: bool) {
+        unsafe {
+            if ptr.is_null() { return; }
+            let homepage = (*ptr).homepage.clone();
+            let base_title = if homepage == "nexora://home" || homepage == "nexora://newtab" {
+                "Nexora Home"
+            } else {
+                "New Tab"
+            };
+            let title = if is_private {
+                format!("Private - {}", base_title)
+            } else {
+                base_title.to_string()
+            };
+            let new_id = {
+                let mut tabs = (*ptr).tab_manager.borrow_mut();
+                let id = if is_private {
+                    tabs.create_private_tab(&homepage, Some(&title))
+                } else {
+                    tabs.create_tab(&homepage, Some(&title))
+                };
+                tabs.switch_tab(id);
+                id
+            };
+
+            let (x, y, w, h) = (*ptr).current_webview_rect();
+            let bounds = RECT { left: x, top: y, right: x + w, bottom: y + h };
+            if let Some(ref webview) = (*ptr).webview {
+                webview.set_tab_private(new_id, is_private);
+                let _ = webview.create_tab_view(new_id, &homepage, bounds, true);
+                let _ = webview.switch_to_tab(new_id, bounds);
+            }
+            if let Some(ref mut chrome) = (*ptr).chrome {
+                chrome.set_omnibox_text(&homepage);
+                chrome.set_is_bookmarked(false);
+                let count = (*ptr).tab_manager.borrow().tab_count();
+                chrome.layout_controls(&(*ptr).layout, count);
+            }
+            let full_title = format!("{} - Nexora", title);
+            let wide_title: Vec<u16> = full_title.encode_utf16().chain(std::iter::once(0)).collect();
+            let _ = windows::Win32::UI::WindowsAndMessaging::SetWindowTextW(
+                hwnd,
+                windows::core::PCWSTR(wide_title.as_ptr()),
+            );
+            let _ = InvalidateRect(hwnd, None, false);
         }
     }
 
@@ -2041,17 +2331,20 @@ impl HostWindow {
                 IDM_TAB_DUPLICATE => {
                     let mut tabs = (*ptr).tab_manager.borrow_mut();
                     if let Some(new_id) = tabs.duplicate_tab(tab_id) {
-                        let dup_url = tabs.get_tab(new_id).map(|t| t.url.clone()).unwrap_or_default();
-                        let dup_title = tabs.get_tab(new_id).map(|t| t.title.clone()).unwrap_or_default();
-                        let dup_zoom = tabs.get_tab(new_id).map(|t| t.zoom_factor).unwrap_or(1.0);
+                        let (dup_url, dup_title, dup_zoom, dup_muted, dup_private) = tabs
+                            .get_tab(new_id)
+                            .map(|t| (t.url.clone(), t.title.clone(), t.zoom_factor, t.is_muted, t.is_private))
+                            .unwrap_or_default();
                         tabs.switch_tab(new_id);
                         drop(tabs);
 
                         let (x, y, w, h) = (*ptr).current_webview_rect();
                         let bounds = RECT { left: x, top: y, right: x + w, bottom: y + h };
                         if let Some(ref webview) = (*ptr).webview {
+                            webview.set_tab_private(new_id, dup_private);
                             let _ = webview.create_tab_view(new_id, &dup_url, bounds, true);
                             let _ = webview.set_tab_zoom(new_id, dup_zoom);
+                            webview.set_tab_muted(new_id, dup_muted);
                             let _ = webview.switch_to_tab(new_id, bounds);
                         }
                         if let Some(ref chrome) = (*ptr).chrome {
