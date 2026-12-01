@@ -1,13 +1,13 @@
 pub const TAB_BAR_HEIGHT: i32 = 36;
-pub const TOOLBAR_HEIGHT: i32 = 42;
-pub const TOP_CHROME_HEIGHT: i32 = TAB_BAR_HEIGHT + TOOLBAR_HEIGHT; // 78px
-pub const TAB_MIN_WIDTH: i32 = 110;
-pub const TAB_MAX_WIDTH: i32 = 220;
-pub const PINNED_TAB_WIDTH: i32 = 38;
+pub const TOOLBAR_HEIGHT: i32 = 44;
+pub const TOP_CHROME_HEIGHT: i32 = TAB_BAR_HEIGHT + TOOLBAR_HEIGHT; // 80px
+pub const TAB_MIN_WIDTH: i32 = 112;
+pub const TAB_MAX_WIDTH: i32 = 224;
+pub const PINNED_TAB_WIDTH: i32 = 40;
 pub const BUTTON_WIDTH: i32 = 32;
-pub const BUTTON_HEIGHT: i32 = 30;
+pub const BUTTON_HEIGHT: i32 = 32;
 pub const BUTTON_GAP: i32 = 4;
-pub const OMNIBOX_HEIGHT: i32 = 30;
+pub const OMNIBOX_HEIGHT: i32 = 32;
 
 use crate::tabs::Tab;
 
@@ -45,6 +45,27 @@ impl BrowserLayout {
         self
     }
 
+    pub fn vertical_sidebar_width(&self) -> i32 {
+        match self.orientation {
+            TabOrientation::Horizontal => 0,
+            TabOrientation::Vertical { collapsed } => if collapsed { 48 } else { 240 },
+        }
+    }
+
+    pub fn toolbar_y(&self) -> i32 {
+        match self.orientation {
+            TabOrientation::Horizontal => TAB_BAR_HEIGHT,
+            TabOrientation::Vertical { .. } => 0,
+        }
+    }
+
+    pub fn caption_height(&self) -> i32 {
+        match self.orientation {
+            TabOrientation::Horizontal => TAB_BAR_HEIGHT,
+            TabOrientation::Vertical { .. } => TOOLBAR_HEIGHT,
+        }
+    }
+
     pub fn vertical_sidebar_rect(&self) -> Option<(i32, i32, i32, i32)> {
         match self.orientation {
             TabOrientation::Horizontal => None,
@@ -53,6 +74,24 @@ impl BrowserLayout {
                 let y = TOOLBAR_HEIGHT;
                 let h = (self.window_height - TOOLBAR_HEIGHT).max(0);
                 Some((0, y, w, h))
+            }
+        }
+    }
+
+    pub fn vertical_new_tab_button_rect(&self, tab_count: usize) -> Option<(i32, i32, i32, i32)> {
+        let sidebar = self.vertical_sidebar_rect()?;
+        let y_unclamped = sidebar.1 + 8 + (tab_count as i32) * (36 + 4);
+        let max_y = (sidebar.1 + sidebar.3 - 44).max(sidebar.1 + 8);
+        Some((8, y_unclamped.min(max_y), sidebar.2 - 16, 36))
+    }
+
+    pub fn sidebar_toggle_rect(&self) -> Option<(i32, i32, i32, i32)> {
+        match self.orientation {
+            TabOrientation::Horizontal => None,
+            TabOrientation::Vertical { .. } => {
+                let x = self.vertical_sidebar_width() + 8;
+                let y = (TOOLBAR_HEIGHT - BUTTON_HEIGHT) / 2;
+                Some((x, y, BUTTON_WIDTH, BUTTON_HEIGHT))
             }
         }
     }
@@ -103,10 +142,10 @@ impl BrowserLayout {
         let mut rects = Vec::with_capacity(tab_count);
         let tab_h = 36;
         let mut curr_y = sidebar.1 + 8;
-        let tab_w = sidebar.2 - 12;
+        let tab_w = sidebar.2 - 16;
 
         for _ in 0..tab_count {
-            rects.push((6, curr_y, tab_w, tab_h));
+            rects.push((8, curr_y, tab_w, tab_h));
             curr_y += tab_h + 4;
         }
 
@@ -122,7 +161,11 @@ impl BrowserLayout {
     }
 
     pub fn brand_logo_rect(&self) -> (i32, i32, i32, i32) {
-        (8, (TAB_BAR_HEIGHT - 22) / 2, 22, 22)
+        match self.orientation {
+            TabOrientation::Horizontal => (8, (TAB_BAR_HEIGHT - 22) / 2, 22, 22),
+            TabOrientation::Vertical { collapsed: true } => ((48 - 22) / 2, (TOOLBAR_HEIGHT - 22) / 2, 22, 22),
+            TabOrientation::Vertical { collapsed: false } => (12, (TOOLBAR_HEIGHT - 22) / 2, 22, 22),
+        }
     }
 
     pub fn calculate_tab_rects(&self, tab_count: usize) -> Vec<(i32, i32, i32, i32)> {
@@ -136,11 +179,11 @@ impl BrowserLayout {
         let tab_width = ideal_width.clamp(TAB_MIN_WIDTH, TAB_MAX_WIDTH);
 
         let mut rects = Vec::with_capacity(tab_count);
-        let y = 3;
-        let h = TAB_BAR_HEIGHT - 3;
+        let y = 4;
+        let h = TAB_BAR_HEIGHT - 4;
 
         for i in 0..tab_count {
-            let x = 38 + (i as i32) * (tab_width + 2);
+            let x = 40 + (i as i32) * (tab_width + 4);
             rects.push((x, y, tab_width, h));
         }
 
@@ -154,8 +197,8 @@ impl BrowserLayout {
         let pinned_count = tabs.iter().filter(|t| t.is_pinned).count();
         let normal_count = tabs.len() - pinned_count;
 
-        let pinned_total_width = (pinned_count as i32) * (PINNED_TAB_WIDTH + 2);
-        let available_width = (self.window_width - 150 - 50 - 38 - pinned_total_width).max(100);
+        let pinned_total_width = (pinned_count as i32) * (PINNED_TAB_WIDTH + 4);
+        let available_width = (self.window_width - 152 - 48 - 40 - pinned_total_width).max(112);
 
         let normal_tab_width = if normal_count > 0 {
             (available_width / (normal_count as i32)).clamp(TAB_MIN_WIDTH, TAB_MAX_WIDTH)
@@ -164,9 +207,9 @@ impl BrowserLayout {
         };
 
         let mut rects = Vec::with_capacity(tabs.len());
-        let y = 3;
-        let h = TAB_BAR_HEIGHT - 3;
-        let mut current_x = 38;
+        let y = 4;
+        let h = TAB_BAR_HEIGHT - 4;
+        let mut current_x = 40;
 
         for tab in tabs {
             let width = if tab.is_pinned {
@@ -175,7 +218,7 @@ impl BrowserLayout {
                 normal_tab_width
             };
             rects.push((current_x, y, width, h));
-            current_x += width + 2;
+            current_x += width + 4;
         }
 
         rects
@@ -186,21 +229,21 @@ impl BrowserLayout {
         let x = if let Some(last) = rects.last() {
             last.0 + last.2 + 4
         } else {
-            38
+            40
         };
-        (x, 5, 26, TAB_BAR_HEIGHT - 8)
+        (x, 4, 28, TAB_BAR_HEIGHT - 8)
     }
 
     pub fn caption_minimize_rect(&self) -> (i32, i32, i32, i32) {
-        (self.window_width - 138, 0, 46, TAB_BAR_HEIGHT)
+        (self.window_width - 138, 0, 46, self.caption_height())
     }
 
     pub fn caption_maximize_rect(&self) -> (i32, i32, i32, i32) {
-        (self.window_width - 92, 0, 46, TAB_BAR_HEIGHT)
+        (self.window_width - 92, 0, 46, self.caption_height())
     }
 
     pub fn caption_close_rect(&self) -> (i32, i32, i32, i32) {
-        (self.window_width - 46, 0, 46, TAB_BAR_HEIGHT)
+        (self.window_width - 46, 0, 46, self.caption_height())
     }
 
     pub fn new_tab_button_rect(&self, tab_count: usize) -> (i32, i32, i32, i32) {
@@ -208,15 +251,19 @@ impl BrowserLayout {
         let x = if let Some(last) = tabs.last() {
             last.0 + last.2 + 4
         } else {
-            38
+            40
         };
-        (x, 5, 26, TAB_BAR_HEIGHT - 8)
+        (x, 4, 28, TAB_BAR_HEIGHT - 8)
     }
 
     // Navigation buttons in toolbar
     pub fn back_button_rect(&self) -> (i32, i32, i32, i32) {
-        let y = TAB_BAR_HEIGHT + (TOOLBAR_HEIGHT - BUTTON_HEIGHT) / 2;
-        (8, y, BUTTON_WIDTH, BUTTON_HEIGHT)
+        let y = self.toolbar_y() + (TOOLBAR_HEIGHT - BUTTON_HEIGHT) / 2;
+        let x = match self.orientation {
+            TabOrientation::Horizontal => 8,
+            TabOrientation::Vertical { .. } => self.vertical_sidebar_width() + 8 + BUTTON_WIDTH + BUTTON_GAP,
+        };
+        (x, y, BUTTON_WIDTH, BUTTON_HEIGHT)
     }
 
     pub fn forward_button_rect(&self) -> (i32, i32, i32, i32) {
@@ -234,25 +281,27 @@ impl BrowserLayout {
         (reload.0 + reload.2 + BUTTON_GAP, reload.1, BUTTON_WIDTH, BUTTON_HEIGHT)
     }
 
-    pub fn bookmark_button_rect(&self) -> (i32, i32, i32, i32) {
-        let y = TAB_BAR_HEIGHT + (TOOLBAR_HEIGHT - BUTTON_HEIGHT) / 2;
-        let x = self.window_width - BUTTON_WIDTH * 2 - 12;
+    pub fn menu_button_rect(&self) -> (i32, i32, i32, i32) {
+        let y = self.toolbar_y() + (TOOLBAR_HEIGHT - BUTTON_HEIGHT) / 2;
+        let x = match self.orientation {
+            TabOrientation::Horizontal => self.window_width - BUTTON_WIDTH - 8,
+            TabOrientation::Vertical { .. } => self.window_width - 138 - BUTTON_WIDTH - 8,
+        };
         (x, y, BUTTON_WIDTH, BUTTON_HEIGHT)
     }
 
-    pub fn menu_button_rect(&self) -> (i32, i32, i32, i32) {
-        let y = TAB_BAR_HEIGHT + (TOOLBAR_HEIGHT - BUTTON_HEIGHT) / 2;
-        let x = self.window_width - BUTTON_WIDTH - 8;
-        (x, y, BUTTON_WIDTH, BUTTON_HEIGHT)
+    pub fn bookmark_button_rect(&self) -> (i32, i32, i32, i32) {
+        let menu = self.menu_button_rect();
+        (menu.0 - BUTTON_WIDTH - 4, menu.1, BUTTON_WIDTH, BUTTON_HEIGHT)
     }
 
     pub fn omnibox_rect(&self) -> (i32, i32, i32, i32) {
         let home = self.home_button_rect();
         let bm = self.bookmark_button_rect();
-        let x = home.0 + home.2 + 10;
-        let right = bm.0 - 10;
+        let x = home.0 + home.2 + 8;
+        let right = bm.0 - 8;
         let w = (right - x).max(120);
-        let y = TAB_BAR_HEIGHT + (TOOLBAR_HEIGHT - OMNIBOX_HEIGHT) / 2;
+        let y = self.toolbar_y() + (TOOLBAR_HEIGHT - OMNIBOX_HEIGHT) / 2;
         (x, y, w, OMNIBOX_HEIGHT)
     }
 }
@@ -300,6 +349,18 @@ mod tests {
 
         let vtabs = layout.calculate_vertical_tab_rects(4);
         assert_eq!(vtabs.len(), 4);
+        assert_eq!(vtabs[0].1, TOOLBAR_HEIGHT + 8);
+        assert_eq!(layout.toolbar_rect(), (240, 0, 1280 - 240, TOOLBAR_HEIGHT));
+        assert!(layout.sidebar_toggle_rect().is_some());
+        let omni_v = layout.omnibox_rect();
+        let cap_min = layout.caption_minimize_rect();
+        assert!(omni_v.0 + omni_v.2 < cap_min.0, "Vertical omnibox must not overlap caption buttons");
+        assert_eq!(omni_v.1, (TOOLBAR_HEIGHT - OMNIBOX_HEIGHT) / 2);
+
+        let collapsed = BrowserLayout::new(1280, 800)
+            .with_orientation(TabOrientation::Vertical { collapsed: true });
+        assert_eq!(collapsed.vertical_sidebar_rect(), Some((0, TOOLBAR_HEIGHT, 48, 800 - TOOLBAR_HEIGHT)));
+        assert_eq!(collapsed.webview_rect(), (48, TOOLBAR_HEIGHT, 1280 - 48, 800 - TOOLBAR_HEIGHT));
     }
 }
 

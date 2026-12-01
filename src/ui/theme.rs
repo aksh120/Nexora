@@ -41,40 +41,40 @@ impl ThemePalette {
     pub fn dark() -> Self {
         Self {
             is_dark: true,
-            window_bg: rgb(0, 0, 0),             // Pure AMOLED Black #000000
-            tab_bar_bg: rgb(0, 0, 0),            // Pure AMOLED Black #000000
-            tab_active_bg: rgb(12, 7, 8),        // #0C0708 (Dark carbon card surface)
-            tab_inactive_bg: rgb(0, 0, 0),       // #000000
-            tab_hover_bg: rgb(22, 13, 15),       // #160D0F (Carbon hover)
-            tab_text_active: rgb(247, 240, 241), // #F7F0F1 (Warm crisp off-white)
-            tab_text_inactive: rgb(153, 127, 131),// #997F83 (Muted warm slate)
-            toolbar_bg: rgb(0, 0, 0),            // #000000
-            omnibox_bg: rgb(12, 7, 8),           // #0C0708
-            omnibox_border: rgb(41, 21, 24),     // #291518 (1px crimson outline)
-            omnibox_text: rgb(247, 240, 241),    // #F7F0F1
-            button_hover_bg: rgb(22, 13, 15),    // #160D0F
-            accent_color: rgb(225, 29, 72),      // #E11D48 (Eclipse Crimson)
-            divider_color: rgb(41, 21, 24),      // #291518
+            window_bg: rgb(20, 20, 21),           // #141415 Graphite base
+            tab_bar_bg: rgb(15, 15, 16),          // #0F0F10 Deepest graphite strip / sidebar
+            tab_active_bg: rgb(25, 25, 27),       // #19191B Raised card surface
+            tab_inactive_bg: rgb(15, 15, 16),     // #0F0F10
+            tab_hover_bg: rgb(35, 35, 37),        // #232325 Graphite hover step
+            tab_text_active: rgb(237, 237, 237),  // #EDEDED Primary text
+            tab_text_inactive: rgb(133, 133, 139),// #85858B Muted graphite text
+            toolbar_bg: rgb(20, 20, 21),          // #141415 Toolbar surface
+            omnibox_bg: rgb(25, 25, 27),          // #19191B Input surface
+            omnibox_border: rgb(42, 42, 46),      // Quiet 8% hairline equivalent
+            omnibox_text: rgb(237, 237, 237),     // #EDEDED Primary text
+            button_hover_bg: rgb(35, 35, 37),     // #232325
+            accent_color: rgb(225, 29, 72),       // #E11D48 Crimson accent (selection & active mark)
+            divider_color: rgb(40, 40, 44),       // Subtle hairline divider
         }
     }
 
     pub fn light() -> Self {
         Self {
             is_dark: false,
-            window_bg: rgb(243, 243, 243),        // #F3F3F3
-            tab_bar_bg: rgb(232, 232, 232),       // #E8E8E8
-            tab_active_bg: rgb(255, 255, 255),    // #FFFFFF
-            tab_inactive_bg: rgb(232, 232, 232),  // #E8E8E8
-            tab_hover_bg: rgb(240, 240, 240),     // #F0F0F0
-            tab_text_active: rgb(20, 20, 20),     // #141414
-            tab_text_inactive: rgb(110, 110, 110),// #6E6E6E
-            toolbar_bg: rgb(248, 248, 248),       // #F8F8F8
-            omnibox_bg: rgb(255, 255, 255),       // #FFFFFF
-            omnibox_border: rgb(210, 210, 210),   // #D2D2D2
-            omnibox_text: rgb(20, 20, 20),        // #141414
-            button_hover_bg: rgb(225, 225, 225),  // #E1E1E1
-            accent_color: rgb(0, 120, 215),       // #0078D7
-            divider_color: rgb(220, 220, 220),    // #DCDCDC
+            window_bg: rgb(250, 250, 250),        // #FAFAFA Graphite Light base
+            tab_bar_bg: rgb(244, 244, 245),       // #F4F4F5 Recessed tab strip / sidebar
+            tab_active_bg: rgb(255, 255, 255),    // #FFFFFF Active surface
+            tab_inactive_bg: rgb(244, 244, 245),  // #F4F4F5
+            tab_hover_bg: rgb(228, 228, 231),     // #E4E4E7 Hover step
+            tab_text_active: rgb(23, 23, 23),     // #171717 Primary text
+            tab_text_inactive: rgb(115, 115, 115),// #737373 Muted text
+            toolbar_bg: rgb(250, 250, 250),       // #FAFAFA Toolbar surface
+            omnibox_bg: rgb(255, 255, 255),       // #FFFFFF Input surface
+            omnibox_border: rgb(226, 226, 229),   // Quiet hairline
+            omnibox_text: rgb(23, 23, 23),        // #171717 Primary text
+            button_hover_bg: rgb(228, 228, 231),  // #E4E4E7
+            accent_color: rgb(225, 29, 72),       // #E11D48 Crimson accent
+            divider_color: rgb(228, 228, 231),    // Quiet hairline divider
         }
     }
 
@@ -141,7 +141,7 @@ mod tests {
     fn test_theme_palettes() {
         let dark = ThemePalette::dark();
         assert!(dark.is_dark);
-        assert_eq!(dark.window_bg.0, 0); // Pure AMOLED #000000
+        assert_eq!(dark.window_bg, rgb(20, 20, 21)); // Graphite Dark #141415
 
         let light = ThemePalette::light();
         assert!(!light.is_dark);
