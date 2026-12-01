@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+#[cfg(not(test))]
 use directories::ProjectDirs;
 use crate::app::config::NexoraConfig;
 use crate::core::error::{NexoraError, Result};
@@ -12,15 +13,20 @@ pub struct ApplicationPaths {
 
 impl ApplicationPaths {
     pub fn resolve() -> Result<Self> {
-        let proj_dirs = ProjectDirs::from("com", "Nexora", "Nexora")
-            .ok_or_else(|| NexoraError::Other("Failed to determine system application directories".into()))?;
-
-        let app_data_dir = proj_dirs.config_dir().to_path_buf();
+        #[cfg(not(test))]
+        let (app_data_dir, engine_data_dir) = {
+            let dirs = ProjectDirs::from("com", "Nexora", "Nexora")
+                .ok_or_else(|| NexoraError::Other("Failed to determine system application directories".into()))?;
+            (dirs.config_dir().to_owned(), dirs.data_local_dir().join("EngineData"))
+        };
+        // Engine and settings tests navigate, save preferences and reset defaults.
+        #[cfg(test)]
+        let (app_data_dir, engine_data_dir) = {
+            let root = std::env::temp_dir().join(format!("nexora-tests-{}", std::process::id()));
+            (root.join("config"), root.join("EngineData"))
+        };
         let data_dir = app_data_dir.join("Data");
         let logs_dir = app_data_dir.join("Logs");
-
-        // LocalAppData for large, ephemeral engine caches and user data folder
-        let engine_data_dir = proj_dirs.data_local_dir().join("EngineData");
 
         std::fs::create_dir_all(&app_data_dir)?;
         std::fs::create_dir_all(&data_dir)?;

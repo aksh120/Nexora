@@ -16,7 +16,7 @@ impl Default for ThemeMode {
     }
 }
 
-/// Browser & Streaming Engine Architecture Option
+/// Browser Rendering Engine Architecture Option
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum StreamingEngineMode {
     /// Option 0: Standard Multi-Controller Engine (Default):
