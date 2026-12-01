@@ -23,46 +23,47 @@ impl FindInPage {
     bar.id = BAR_ID;
     bar.style.cssText = `
         position: fixed;
-        top: 14px;
-        right: 28px;
+        top: 12px;
+        right: 24px;
         z-index: 2147483647;
         display: flex;
         align-items: center;
-        gap: 6px;
-        background: #18181B;
-        border: 1px solid #27272A;
+        gap: 4px;
+        background: #19191B;
+        border: 1px solid rgba(237, 237, 237, 0.12);
         border-radius: 8px;
-        padding: 5px 8px;
-        box-shadow: 0 8px 24px rgba(0,0,0,0.5), 0 2px 6px rgba(0,0,0,0.4);
-        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        padding: 4px 8px;
+        box-shadow: 0 8px 24px rgba(0,0,0,0.45);
+        font-family: "Segoe UI Variable Text", "Segoe UI", "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
         font-size: 13px;
-        color: #E4E4E7;
+        color: #EDEDED;
         user-select: none;
-        backdrop-filter: blur(8px);
     `;
 
     // Search Icon (Lucide Search SVG)
     const iconSpan = document.createElement('span');
-    iconSpan.style.cssText = 'display:flex;align-items:center;color:#71717A;margin-left:2px;';
-    iconSpan.innerHTML = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>`;
+    iconSpan.style.cssText = 'display:flex;align-items:center;color:#85858B;margin-left:4px;';
+    iconSpan.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>`;
 
     // Input Field
     const input = document.createElement('input');
     input.type = 'text';
-    input.placeholder = 'Find in page...';
+    input.placeholder = 'Find';
     input.style.cssText = `
         background: transparent;
         border: none;
         outline: none;
-        color: #F4F4F5;
+        color: #EDEDED;
         font-size: 13px;
         font-family: inherit;
-        width: 170px;
+        width: 192px;
+        height: 28px;
+        padding: 0 4px;
     `;
 
     // Match Counter
     const counter = document.createElement('span');
-    counter.style.cssText = 'color:#A1A1AA;font-size:12px;min-width:32px;text-align:center;padding:0 4px;';
+    counter.style.cssText = 'color:#A1A1A6;font-family:"JetBrains Mono","Cascadia Code",Consolas,monospace;font-variant-numeric:tabular-nums;font-size:12px;min-width:36px;text-align:center;padding:0 4px;';
     counter.textContent = '0/0';
 
     // Button style helper
@@ -70,37 +71,39 @@ impl FindInPage {
         background: transparent;
         border: none;
         outline: none;
-        color: #A1A1AA;
+        color: #A1A1A6;
         cursor: pointer;
-        padding: 4px;
-        border-radius: 4px;
+        width: 28px;
+        height: 28px;
+        padding: 0;
+        border-radius: 6px;
         display: flex;
         align-items: center;
         justify-content: center;
-        transition: background 0.15s, color 0.15s;
+        transition: background-color 150ms cubic-bezier(0.22, 1, 0.36, 1), color 150ms cubic-bezier(0.22, 1, 0.36, 1);
     `;
 
     // Prev Button (ChevronUp)
     const prevBtn = document.createElement('button');
     prevBtn.style.cssText = btnStyle;
     prevBtn.title = 'Previous match (Shift+Enter)';
-    prevBtn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m18 15-6-6-6 6"/></svg>`;
+    prevBtn.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m18 15-6-6-6 6"/></svg>`;
 
     // Next Button (ChevronDown)
     const nextBtn = document.createElement('button');
     nextBtn.style.cssText = btnStyle;
     nextBtn.title = 'Next match (Enter)';
-    nextBtn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>`;
+    nextBtn.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>`;
 
     // Close Button (X)
     const closeBtn = document.createElement('button');
     closeBtn.style.cssText = btnStyle;
     closeBtn.title = 'Close (Escape)';
-    closeBtn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>`;
+    closeBtn.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>`;
 
     [prevBtn, nextBtn, closeBtn].forEach(btn => {
-        btn.onmouseenter = () => { btn.style.background = '#27272A'; btn.style.color = '#F4F4F5'; };
-        btn.onmouseleave = () => { btn.style.background = 'transparent'; btn.style.color = '#A1A1AA'; };
+        btn.onmouseenter = () => { btn.style.backgroundColor = '#232325'; btn.style.color = '#EDEDED'; };
+        btn.onmouseleave = () => { btn.style.backgroundColor = 'transparent'; btn.style.color = '#A1A1A6'; };
     });
 
     let currentIdx = 0;

@@ -21,10 +21,10 @@ pub enum PaletteCategory {
 impl PaletteCategory {
     pub fn label(&self) -> &'static str {
         match self {
-            Self::Command => "COMMAND",
-            Self::Tab => "TAB",
-            Self::Bookmark => "BOOKMARK",
-            Self::History => "HISTORY",
+            Self::Command => "Command",
+            Self::Tab => "Tab",
+            Self::Bookmark => "Bookmark",
+            Self::History => "History",
         }
     }
 }
@@ -80,7 +80,7 @@ impl CommandPalette {
             },
             PaletteItem {
                 title: "Open Settings".into(),
-                subtitle: "Configure browser preferences, GPU, and streaming engine".into(),
+                subtitle: "Configure browser preferences, GPU, and rendering engine".into(),
                 category: PaletteCategory::Command,
                 action: PaletteAction::Navigate("nexora://settings".into()),
                 score: 10,
@@ -140,21 +140,20 @@ impl CommandPalette {
         top: 0; left: 0; right: 0; bottom: 0;
         z-index: 2147483647;
         background: rgba(0, 0, 0, 0.65);
-        backdrop-filter: blur(8px);
         display: flex;
         align-items: flex-start;
         justify-content: center;
         padding-top: 15vh;
-        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        font-family: "Segoe UI Variable Text", "Segoe UI", "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
     `;
 
     const container = document.createElement('div');
     container.style.cssText = `
-        width: 580px;
-        background: #18181b;
-        border: 1px solid #27272a;
+        width: 576px;
+        background: #19191B;
+        border: 1px solid rgba(237, 237, 237, 0.12);
         border-radius: 12px;
-        box-shadow: 0 16px 48px rgba(0,0,0,0.6);
+        box-shadow: 0 16px 40px rgba(0,0,0,0.55);
         overflow: hidden;
         display: flex;
         flex-direction: column;
@@ -162,16 +161,18 @@ impl CommandPalette {
 
     const input = document.createElement('input');
     input.type = 'text';
-    input.placeholder = "Type a command or search... (e.g. '> toggle theme', 'settings')";
+    input.placeholder = "Search";
     input.style.cssText = `
         width: 100%;
-        padding: 16px 20px;
+        height: 48px;
+        padding: 0 16px;
         background: transparent;
         border: none;
-        border-bottom: 1px solid #27272a;
+        border-bottom: 1px solid rgba(237, 237, 237, 0.08);
         outline: none;
-        font-size: 15px;
-        color: #f4f4f5;
+        font-size: 14px;
+        font-family: inherit;
+        color: #EDEDED;
         box-sizing: border-box;
     `;
 
@@ -179,20 +180,23 @@ impl CommandPalette {
     list.style.cssText = `
         max-height: 340px;
         overflow-y: auto;
-        padding: 6px;
+        padding: 8px;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
     `;
 
     const commands = [
-        { title: "> Toggle Dark / Light Theme", sub: "Switch browser theme", action: { type: "command", cmd: "toggle_theme" } },
-        { title: "> Toggle Vertical Tabs", sub: "Switch between top and sidebar tab layout", action: { type: "command", cmd: "toggle_vertical_tabs" } },
-        { title: "> Suspend Inactive Tabs", sub: "Reclaim memory by sleeping background tabs", action: { type: "command", cmd: "suspend_inactive_tabs" } },
-        { title: "> Trim Working Set (Reclaim RAM)", sub: "Flush discarded pages to Windows OS", action: { type: "command", cmd: "trim_working_set" } },
-        { title: "Open Settings", sub: "nexora://settings", action: { type: "nav", url: "nexora://settings" } },
-        { title: "Open Downloads", sub: "nexora://downloads", action: { type: "nav", url: "nexora://downloads" } },
-        { title: "Open Bookmarks", sub: "nexora://bookmarks", action: { type: "nav", url: "nexora://bookmarks" } },
-        { title: "Open History", sub: "nexora://history", action: { type: "nav", url: "nexora://history" } },
-        { title: "Open System Diagnostics", sub: "nexora://diagnostics", action: { type: "nav", url: "nexora://diagnostics" } },
-        { title: "New Tab", sub: "Open a fresh browsing tab", action: { type: "command", cmd: "new_tab" } },
+        { title: "Toggle Dark / Light Theme", sub: "Switch browser color theme", tag: "Command", action: { type: "command", cmd: "toggle_theme" } },
+        { title: "Toggle Vertical Tabs", sub: "Switch between top and sidebar tab layout", tag: "Command", action: { type: "command", cmd: "toggle_vertical_tabs" } },
+        { title: "Suspend Inactive Tabs", sub: "Reclaim memory by sleeping background tabs", tag: "Command", action: { type: "command", cmd: "suspend_inactive_tabs" } },
+        { title: "Trim Working Set", sub: "Flush discarded pages to Windows OS", tag: "Command", action: { type: "command", cmd: "trim_working_set" } },
+        { title: "Open Settings", sub: "nexora://settings", tag: "Page", action: { type: "nav", url: "nexora://settings" } },
+        { title: "Open Downloads", sub: "nexora://downloads", tag: "Page", action: { type: "nav", url: "nexora://downloads" } },
+        { title: "Open Bookmarks", sub: "nexora://bookmarks", tag: "Page", action: { type: "nav", url: "nexora://bookmarks" } },
+        { title: "Open History", sub: "nexora://history", tag: "Page", action: { type: "nav", url: "nexora://history" } },
+        { title: "Open System Diagnostics", sub: "nexora://diagnostics", tag: "Page", action: { type: "nav", url: "nexora://diagnostics" } },
+        { title: "New Tab", sub: "Open a fresh browsing tab", tag: "Command", action: { type: "command", cmd: "new_tab" } },
     ];
 
     let selectedIdx = 0;
@@ -207,24 +211,31 @@ impl CommandPalette {
             const el = document.createElement('div');
             const isSelected = idx === selectedIdx;
             el.style.cssText = `
-                padding: 10px 14px;
-                border-radius: 6px;
+                padding: 8px 12px;
+                border-radius: 8px;
                 cursor: pointer;
-                background: ${isSelected ? '#27272a' : 'transparent'};
+                background: ${isSelected ? '#232325' : 'transparent'};
+                border: 1px solid ${isSelected ? 'rgba(237, 237, 237, 0.08)' : 'transparent'};
+                box-shadow: ${isSelected ? 'inset 2px 0 0 #E11D48' : 'none'};
                 display: flex;
-                flex-direction: column;
-                gap: 2px;
+                align-items: center;
+                justify-content: space-between;
+                gap: 12px;
+                transition: background-color 140ms cubic-bezier(0.22, 1, 0.36, 1);
             `;
             el.innerHTML = `
-                <div style="font-size:13px;font-weight:500;color:${isSelected ? '#f43f5e' : '#f4f4f5'};">${item.title}</div>
-                <div style="font-size:11px;color:#a1a1aa;">${item.sub}</div>
+                <div style="display:flex;flex-direction:column;gap:2px;min-width:0;">
+                    <div style="font-size:13px;font-weight:500;color:#EDEDED;">${item.title}</div>
+                    <div style="font-size:12px;color:#85858B;">${item.sub}</div>
+                </div>
+                <span style="font-family:'JetBrains Mono','Cascadia Code',Consolas,monospace;font-variant-numeric:tabular-nums;font-size:12px;color:#A1A1A6;background:#141415;border:1px solid rgba(237,237,237,0.08);padding:2px 8px;border-radius:4px;flex-shrink:0;">${item.tag}</span>
             `;
             el.onclick = () => execute(item);
             list.appendChild(el);
         });
 
         if (filtered.length === 0) {
-            list.innerHTML = '<div style="padding:16px;text-align:center;color:#71717a;font-size:13px;">No matching commands</div>';
+            list.innerHTML = '<div style="padding:16px;text-align:center;color:#85858B;font-size:13px;">No matching commands</div>';
         }
     }
 
@@ -299,7 +310,7 @@ impl CommandPalette {
                 let score = if title_lower.starts_with(&q) { 90 } else { 40 };
                 results.push(PaletteItem {
                     title: tab.title.clone(),
-                    subtitle: format!("Tab #{} • {}", tab.id, tab.url),
+                    subtitle: format!("Tab {}  {}", tab.id, tab.url),
                     category: PaletteCategory::Tab,
                     action: PaletteAction::SwitchTab(tab.id),
                     score,

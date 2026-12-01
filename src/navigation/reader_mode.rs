@@ -19,12 +19,12 @@ impl Default for ReaderTheme {
 
 impl ReaderTheme {
     pub fn colors(&self) -> (&'static str, &'static str, &'static str) {
-        // (background, text, border/accent)
+        // (background, text, hairline border)
         match self {
-            Self::Dark => ("#141416", "#e2e8f0", "#26262e"),
-            Self::Sepia => ("#fbf0d9", "#3d332a", "#eedbc0"),
-            Self::Light => ("#ffffff", "#1e293b", "#e2e8f0"),
-            Self::Oled => ("#000000", "#d1d5db", "#1a1a1a"),
+            Self::Dark => ("#141415", "#EDEDED", "rgba(237, 237, 237, 0.08)"),
+            Self::Sepia => ("#F7F4EE", "#1F1B16", "rgba(31, 27, 22, 0.08)"),
+            Self::Light => ("#FAFAFA", "#171717", "rgba(23, 23, 23, 0.08)"),
+            Self::Oled => ("#0F0F10", "#EDEDED", "rgba(237, 237, 237, 0.08)"),
         }
     }
 }
@@ -90,11 +90,11 @@ impl ReaderMode {
         body {{
             background: {bg};
             color: {text};
-            font-family: -apple-system, BlinkMacSystemFont, "Charter", "Georgia", "Cambria", serif;
+            font-family: "Newsreader", "Charter", "Georgia", serif;
             font-size: {font_size}px;
             line-height: {line_height};
             padding: 48px 24px;
-            transition: background 0.2s, color 0.2s;
+            transition: background-color 180ms cubic-bezier(0.22, 1, 0.36, 1), color 180ms cubic-bezier(0.22, 1, 0.36, 1);
         }}
         .reader-container {{
             max-width: {max_width}px;
@@ -106,11 +106,10 @@ impl ReaderMode {
             border-bottom: 1px solid {border};
         }}
         .reader-title {{
-            font-size: 2.2em;
-            font-weight: 700;
+            font-size: 2em;
+            font-weight: 500;
             line-height: 1.25;
             margin-bottom: 12px;
-            letter-spacing: -0.02em;
         }}
         .reader-content p {{
             margin-bottom: 1.5em;
@@ -118,19 +117,20 @@ impl ReaderMode {
         .reader-content h2, .reader-content h3 {{
             margin-top: 1.8em;
             margin-bottom: 0.8em;
+            font-weight: 500;
             line-height: 1.3;
         }}
         .reader-content img {{
             max-width: 100%;
             height: auto;
-            border-radius: 6px;
+            border-radius: 8px;
             margin: 1.5em 0;
         }}
         .reader-content pre, .reader-content code {{
-            font-family: "Consolas", "Monaco", monospace;
+            font-family: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
             font-size: 0.9em;
             background: rgba(128, 128, 128, 0.12);
-            padding: 3px 6px;
+            padding: 2px 6px;
             border-radius: 4px;
         }}
         .reader-content pre {{
@@ -143,26 +143,33 @@ impl ReaderMode {
             bottom: 24px;
             right: 24px;
             display: flex;
-            gap: 8px;
+            gap: 4px;
             background: {bg};
             border: 1px solid {border};
-            padding: 6px 12px;
-            border-radius: 20px;
-            box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
-            font-family: -apple-system, sans-serif;
+            padding: 4px;
+            border-radius: 10px;
+            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+            font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
             font-size: 13px;
         }}
         .reader-btn {{
-            background: none;
+            background: transparent;
             border: none;
             color: {text};
             cursor: pointer;
-            padding: 4px 8px;
-            border-radius: 4px;
+            height: 32px;
+            padding: 0 12px;
+            border-radius: 6px;
             font-size: 13px;
+            font-weight: 500;
+            transition: background-color 150ms cubic-bezier(0.22, 1, 0.36, 1);
         }}
         .reader-btn:hover {{
             background: rgba(128, 128, 128, 0.15);
+        }}
+        .reader-btn:focus-visible {{
+            outline: 2px solid #E11D48;
+            outline-offset: 2px;
         }}
     </style>
 </head>
@@ -182,12 +189,12 @@ impl ReaderMode {
     <script>
         function toggleTheme() {{
             const curBg = document.body.style.background;
-            if (curBg === 'rgb(251, 240, 217)' || curBg === '#fbf0d9') {{
-                document.body.style.background = '#141416';
-                document.body.style.color = '#e2e8f0';
+            if (curBg === 'rgb(247, 244, 238)' || curBg === '#F7F4EE' || curBg === '#f7f4ee') {{
+                document.body.style.background = '#141415';
+                document.body.style.color = '#EDEDED';
             }} else {{
-                document.body.style.background = '#fbf0d9';
-                document.body.style.color = '#3d332a';
+                document.body.style.background = '#F7F4EE';
+                document.body.style.color = '#1F1B16';
             }}
         }}
     </script>
