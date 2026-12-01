@@ -1,6 +1,6 @@
 [package]
 name = "nexora-installer"
-version = "0.1.0"
+version = "0.1.2"
 edition = "2021"
 authors = ["Akshat Apoorv"]
 description = "Nexora Desktop Browser Official Setup & Installer"
@@ -9,7 +9,12 @@ description = "Nexora Desktop Browser Official Setup & Installer"
 name = "NexoraSetup"
 path = "src/main.rs"
 
+[[bin]]
+name = "stamp_pe"
+path = "src/bin/stamp_pe.rs"
+
 [dependencies]
+zip = { version = "2", default-features = false, features = ["deflate"] }
 windows = { version = "0.58", features = [
     "Win32_Foundation",
     "Win32_UI_WindowsAndMessaging",
@@ -17,11 +22,13 @@ windows = { version = "0.58", features = [
     "Win32_UI_Controls",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_Graphics_Gdi",
+    "Win32_Graphics_Dwm",
     "Win32_System_LibraryLoader",
     "Win32_System_Threading",
     "Win32_System_Registry",
     "Win32_System_Com",
     "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
 ] }
 
 [build-dependencies]
