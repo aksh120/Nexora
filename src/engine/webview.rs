@@ -28,6 +28,32 @@ pub struct WebViewEngine {
     tab_views: RefCell<HashMap<usize, TabView>>,
 }
 
+// Keep the loader in memory for delayed WebView2 callbacks. Lightweight modes
+// never enter this function and can start without WebView2Loader.dll installed.
+type CreateEnvironment = unsafe extern "system" fn(
+    PCWSTR, PCWSTR, *mut std::ffi::c_void, *mut std::ffi::c_void,
+) -> windows::core::HRESULT;
+
+fn webview2_entry_point() -> Result<CreateEnvironment> {
+    use std::sync::OnceLock;
+    use windows::Win32::Foundation::FreeLibrary;
+    use windows::Win32::System::LibraryLoader::{
+        GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS,
+    };
+    static ENTRY: OnceLock<std::result::Result<CreateEnvironment, String>> = OnceLock::new();
+    ENTRY.get_or_init(|| unsafe {
+        let module = LoadLibraryExW(windows::core::w!("WebView2Loader.dll"), None, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)
+            .map_err(|e| format!("Could not load WebView2Loader.dll for Standard mode: {e}"))?;
+        match GetProcAddress(module, windows::core::s!("CreateCoreWebView2EnvironmentWithOptions")) {
+            Some(proc) => Ok(std::mem::transmute::<unsafe extern "system" fn() -> isize, CreateEnvironment>(proc)),
+            None => {
+                let _ = FreeLibrary(module);
+                Err("The WebView2 loader is missing its environment entry point".into())
+            }
+        }
+    }).clone().map_err(NexoraError::Engine)
+}
+
 impl WebViewEngine {
     pub fn new(hwnd: HWND, user_data_dir: &Path, initial_url: &str) -> Result<Self> {
         unsafe {
@@ -45,21 +71,35 @@ impl WebViewEngine {
             .unwrap_or_default();
 
         let gpu_caps = crate::media::GpuCapabilities::detect(cfg.hardware_acceleration);
-        let mut browser_args_vec = gpu_caps.build_browser_switches();
-        browser_args_vec.push("--disk-cache-size=33554432"); // 32 MB disk cache cap
+        let mut browser_args_vec: Vec<String> = gpu_caps
+            .build_browser_switches()
+            .into_iter()
+            .map(String::from)
+            .collect();
 
-        match cfg.angle_backend {
-            crate::app::config::AngleBackend::D3D11 => browser_args_vec.push("--use-angle=d3d11"),
-            crate::app::config::AngleBackend::D3D11on12 => browser_args_vec.push("--use-angle=d3d11on12"),
-            crate::app::config::AngleBackend::D3D9 => browser_args_vec.push("--use-angle=d3d9"),
-            crate::app::config::AngleBackend::Vulkan => browser_args_vec.push("--use-angle=vulkan"),
-            crate::app::config::AngleBackend::Warp => browser_args_vec.push("--use-angle=warp"),
-            crate::app::config::AngleBackend::Default => {}
+        let disk_bytes = (cfg.disk_cache_limit_mb as u64).clamp(32, 4096) * 1024 * 1024;
+        let media_bytes = (cfg.media_cache_limit_mb as u64).clamp(16, 2048) * 1024 * 1024;
+        browser_args_vec.push(format!("--disk-cache-size={}", disk_bytes));
+        browser_args_vec.push(format!("--media-cache-size={}", media_bytes));
+
+        if let Some(angle_sw) = cfg.angle_backend.as_chromium_switch() {
+            browser_args_vec.push(angle_sw.to_string());
         }
 
-        let raster_arg = format!("--num-raster-threads={}", cfg.raster_threads);
         if cfg.raster_threads > 0 {
-            browser_args_vec.push(&raster_arg);
+            browser_args_vec.push(format!("--num-raster-threads={}", cfg.raster_threads));
+        }
+
+        match cfg.streaming_engine_mode {
+            crate::app::config::StreamingEngineMode::Ultralight => {
+                browser_args_vec.push("--renderer-process-limit=1".to_string());
+                browser_args_vec.push("--js-flags=--max-old-space-size=128".to_string());
+            }
+            crate::app::config::StreamingEngineMode::Servo => {
+                browser_args_vec.push("--renderer-process-limit=2".to_string());
+                browser_args_vec.push("--js-flags=--max-old-space-size=192".to_string());
+            }
+            crate::app::config::StreamingEngineMode::Standard => {}
         }
 
         let browser_args = browser_args_vec.join(" ");
@@ -82,12 +122,13 @@ impl WebViewEngine {
         }));
 
         unsafe {
-            CreateCoreWebView2EnvironmentWithOptions(
-                None,
+            let create = webview2_entry_point()?;
+            create(
+                PCWSTR::null(),
                 PCWSTR(udata_wide.0),
-                &options_iface,
-                &env_handler,
-            )
+                options_iface.as_raw(),
+                env_handler.as_raw(),
+            ).ok()
             .map_err(|e| NexoraError::Engine(format!("Failed to invoke CreateCoreWebView2EnvironmentWithOptions: {}", e)))?;
         }
 
@@ -220,7 +261,7 @@ impl WebViewEngine {
         // 1. Ensure destination tab view exists (lazy restore if suspended)
         let exists = self.tab_views.borrow().contains_key(&tab_id);
         if !exists {
-            let (target_url, _) = unsafe {
+            let (target_url, tab_zoom, tab_muted) = unsafe {
                 let ptr = windows::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(
                     self.hwnd,
                     windows::Win32::UI::WindowsAndMessaging::GWLP_USERDATA,
@@ -228,13 +269,17 @@ impl WebViewEngine {
                 if !ptr.is_null() {
                     let tabs = (*ptr).tab_manager.borrow();
                     tabs.get_tab(tab_id)
-                        .map(|t| (t.url.clone(), t.title.clone()))
-                        .unwrap_or(("nexora://home".into(), "Nexora Home".into()))
+                        .map(|t| (t.url.clone(), t.zoom_factor, t.is_muted))
+                        .unwrap_or(("nexora://home".into(), 1.0, false))
                 } else {
-                    ("nexora://home".into(), "Nexora Home".into())
+                    ("nexora://home".into(), 1.0, false)
                 }
             };
             self.create_tab_view(tab_id, &target_url, bounds, true)?;
+            let _ = self.set_tab_zoom(tab_id, tab_zoom);
+            if tab_muted {
+                self.set_tab_muted(tab_id, true);
+            }
         }
 
         // 2. Hide ALL other tab view controllers and display ONLY tab_id
@@ -427,36 +472,74 @@ impl WebViewEngine {
         Ok(())
     }
 
-    pub fn go_back(&self) -> Result<()> {
-        if let Some(active_id) = self.active_tab_id.get() {
-            let views = self.tab_views.borrow();
-            if let Some(view) = views.get(&active_id) {
-                unsafe {
-                    let mut can = BOOL(0);
-                    let _ = view.webview.CanGoBack(&mut can);
-                    if can.as_bool() {
-                        view.webview.GoBack()
-                            .map_err(|e| NexoraError::Engine(format!("GoBack failed: {}", e)))?;
-                    }
+    pub fn can_go_back_tab(&self, tab_id: usize) -> bool {
+        let views = self.tab_views.borrow();
+        if let Some(view) = views.get(&tab_id) {
+            unsafe {
+                let mut can = BOOL(0);
+                if view.webview.CanGoBack(&mut can).is_ok() {
+                    return can.as_bool();
                 }
             }
+        }
+        false
+    }
+
+    pub fn can_go_forward_tab(&self, tab_id: usize) -> bool {
+        let views = self.tab_views.borrow();
+        if let Some(view) = views.get(&tab_id) {
+            unsafe {
+                let mut can = BOOL(0);
+                if view.webview.CanGoForward(&mut can).is_ok() {
+                    return can.as_bool();
+                }
+            }
+        }
+        false
+    }
+
+    pub fn go_back_tab(&self, tab_id: usize) -> Result<bool> {
+        let views = self.tab_views.borrow();
+        if let Some(view) = views.get(&tab_id) {
+            unsafe {
+                let mut can = BOOL(0);
+                let _ = view.webview.CanGoBack(&mut can);
+                if can.as_bool() {
+                    view.webview.GoBack()
+                        .map_err(|e| NexoraError::Engine(format!("GoBack failed: {}", e)))?;
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    pub fn go_forward_tab(&self, tab_id: usize) -> Result<bool> {
+        let views = self.tab_views.borrow();
+        if let Some(view) = views.get(&tab_id) {
+            unsafe {
+                let mut can = BOOL(0);
+                let _ = view.webview.CanGoForward(&mut can);
+                if can.as_bool() {
+                    view.webview.GoForward()
+                        .map_err(|e| NexoraError::Engine(format!("GoForward failed: {}", e)))?;
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    pub fn go_back(&self) -> Result<()> {
+        if let Some(active_id) = self.active_tab_id.get() {
+            let _ = self.go_back_tab(active_id)?;
         }
         Ok(())
     }
 
     pub fn go_forward(&self) -> Result<()> {
         if let Some(active_id) = self.active_tab_id.get() {
-            let views = self.tab_views.borrow();
-            if let Some(view) = views.get(&active_id) {
-                unsafe {
-                    let mut can = BOOL(0);
-                    let _ = view.webview.CanGoForward(&mut can);
-                    if can.as_bool() {
-                        view.webview.GoForward()
-                            .map_err(|e| NexoraError::Engine(format!("GoForward failed: {}", e)))?;
-                    }
-                }
-            }
+            let _ = self.go_forward_tab(active_id)?;
         }
         Ok(())
     }
@@ -540,13 +623,18 @@ impl WebViewEngine {
 
     pub fn execute_script(&self, script: &str) -> Result<()> {
         if let Some(active_id) = self.active_tab_id.get() {
-            let views = self.tab_views.borrow();
-            if let Some(view) = views.get(&active_id) {
-                let wide = pwstr_from_str(script);
-                unsafe {
-                    view.webview.ExecuteScript(PCWSTR(wide.0), None)
-                        .map_err(|e| NexoraError::Engine(format!("ExecuteScript failed: {}", e)))?;
-                }
+            return self.execute_script_tab(active_id, script);
+        }
+        Ok(())
+    }
+
+    pub fn execute_script_tab(&self, tab_id: usize, script: &str) -> Result<()> {
+        let views = self.tab_views.borrow();
+        if let Some(view) = views.get(&tab_id) {
+            let wide = pwstr_from_str(script);
+            unsafe {
+                view.webview.ExecuteScript(PCWSTR(wide.0), None)
+                    .map_err(|e| NexoraError::Engine(format!("ExecuteScript failed: {}", e)))?;
             }
         }
         Ok(())
@@ -615,7 +703,9 @@ impl WebViewEngine {
         1.0
     }
 
-    fn render_internal_page(&self, clean_url: &str) -> String {
+    /// Renders an internal `nexora://` URL statically without requiring a WebView2 instance
+    /// (shared across WebView2, Ultralight, and Servo backends).
+    pub fn resolve_internal_page(clean_url: &str) -> Option<String> {
         let clean = clean_url.trim_end_matches('/');
         if clean == "nexora://home" || clean == "nexora://newtab" || clean == "nexora:" || clean.is_empty() {
             let app_data_dir = crate::app::application::ApplicationPaths::resolve()
@@ -632,14 +722,59 @@ impl WebViewEngine {
             } else {
                 Vec::new()
             };
-            crate::home::HomeUi::render_html(&config, &bookmarks)
+            Some(crate::home::HomeUi::render_html(&config, &bookmarks))
         } else if clean == "nexora://settings" {
             let app_data_dir = crate::app::application::ApplicationPaths::resolve()
                 .map(|p| p.app_data_dir)
                 .unwrap_or_else(|_| std::env::temp_dir());
             let config = crate::app::config::NexoraConfig::load_or_default(&app_data_dir);
-            crate::settings::SettingsUi::render_html(&config)
+            Some(crate::settings::SettingsUi::render_html(&config))
         } else if clean == "nexora://diagnostics" {
+            let snapshot = crate::diagnostics::DiagnosticsSnapshot::capture(
+                1,
+                "Nexora Diagnostics",
+                "nexora://diagnostics",
+                0,
+                1,
+                Default::default(),
+                false,
+            );
+            Some(crate::diagnostics::DiagnosticsUi::render_html(&snapshot))
+        } else if clean == "nexora://bookmarks" {
+            let app_data_dir = crate::app::application::ApplicationPaths::resolve()
+                .map(|p| p.data_dir)
+                .unwrap_or_else(|_| std::env::temp_dir());
+            let db_path = app_data_dir.join("nexora.db");
+            let bookmarks = if let Ok(conn) = crate::storage::SqliteConnection::open(&db_path) {
+                let bm_mgr = crate::storage::BookmarkManager::new(std::sync::Arc::new(conn));
+                bm_mgr.get_all().unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            Some(crate::storage::BookmarksUi::render_html(&bookmarks))
+        } else if clean == "nexora://history" {
+            let app_data_dir = crate::app::application::ApplicationPaths::resolve()
+                .map(|p| p.data_dir)
+                .unwrap_or_else(|_| std::env::temp_dir());
+            let db_path = app_data_dir.join("nexora.db");
+            let history = if let Ok(conn) = crate::storage::SqliteConnection::open(&db_path) {
+                let hist_mgr = crate::storage::HistoryManager::new(std::sync::Arc::new(conn));
+                hist_mgr.get_recent(200).unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            Some(crate::storage::HistoryUi::render_html(&history))
+        } else if clean == "nexora://downloads" {
+            let items = Vec::new();
+            Some(crate::downloads::downloads_ui::DownloadsUi::render_html(&items))
+        } else {
+            None
+        }
+    }
+
+    fn render_internal_page(&self, clean_url: &str) -> String {
+        let clean = clean_url.trim_end_matches('/');
+        if clean == "nexora://diagnostics" {
             let (total_tabs, active_title, active_url, suspended_tabs, adblock_stats) = unsafe {
                 let ptr = windows::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(
                     self.hwnd,
@@ -668,44 +803,24 @@ impl WebViewEngine {
                 adblock_stats,
                 false,
             );
-            crate::diagnostics::DiagnosticsUi::render_html(&snapshot)
-        } else if clean == "nexora://bookmarks" {
-            let app_data_dir = crate::app::application::ApplicationPaths::resolve()
-                .map(|p| p.data_dir)
-                .unwrap_or_else(|_| std::env::temp_dir());
-            let db_path = app_data_dir.join("nexora.db");
-            let bookmarks = if let Ok(conn) = crate::storage::SqliteConnection::open(&db_path) {
-                let bm_mgr = crate::storage::BookmarkManager::new(std::sync::Arc::new(conn));
-                bm_mgr.get_all().unwrap_or_default()
-            } else {
-                Vec::new()
-            };
-            crate::storage::BookmarksUi::render_html(&bookmarks)
-        } else if clean == "nexora://history" {
-            let app_data_dir = crate::app::application::ApplicationPaths::resolve()
-                .map(|p| p.data_dir)
-                .unwrap_or_else(|_| std::env::temp_dir());
-            let db_path = app_data_dir.join("nexora.db");
-            let history = if let Ok(conn) = crate::storage::SqliteConnection::open(&db_path) {
-                let hist_mgr = crate::storage::HistoryManager::new(std::sync::Arc::new(conn));
-                hist_mgr.get_recent(200).unwrap_or_default()
-            } else {
-                Vec::new()
-            };
-            crate::storage::HistoryUi::render_html(&history)
-        } else if clean == "nexora://downloads" {
-            let items = Vec::new();
-            crate::downloads::downloads_ui::DownloadsUi::render_html(&items)
-        } else {
-            format!("<html><body style='background:#121214;color:#f4f4f5;padding:40px;font-family:sans-serif;'>Page not found: {}</body></html>", clean)
+            return crate::diagnostics::DiagnosticsUi::render_html(&snapshot);
         }
+
+        Self::resolve_internal_page(clean).unwrap_or_else(|| {
+            Self::render_error_page(clean, "ERR_INTERNAL_PAGE_NOT_FOUND")
+        })
     }
 
-    /// Renders a native, dark-themed Nexora error page for network/DNS failures,
-    /// completely replacing Microsoft Edge's default error UI.
+    /// Renders a native Nexora error page for network/DNS failures,
+    /// replacing Microsoft Edge's built-in error UI.
     pub fn render_error_page(failed_url: &str, error_code: &str) -> String {
         let clean_url = failed_url.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
         let clean_code = if error_code.is_empty() { "ERR_CONNECTION_FAILED" } else { error_code };
+        let shared_css = crate::ui::design_system::DesignTokens::shared_css(
+            crate::ui::design_system::DesignTokens::current_is_dark(),
+        );
+        let offline_icon = crate::ui::icons::LucideIcon::WifiOff.to_svg(16, 1.5, "currentColor");
+        let retry_icon = crate::ui::icons::LucideIcon::RotateCw.to_svg(16, 1.5, "currentColor");
 
         format!(
             r#"<!DOCTYPE html>
@@ -715,79 +830,57 @@ impl WebViewEngine {
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Unable to Connect - Nexora</title>
     <style>
-        :root {{
-            --bg-base: #0b0c10;
-            --bg-card: #14151b;
-            --border: #232530;
-            --text-primary: #f4f4f5;
-            --text-secondary: #9ca3af;
-            --accent-crimson: #e11d48;
-            --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-            --font-mono: "JetBrains Mono", Consolas, monospace;
-        }}
-        * {{ margin: 0; padding: 0; box-sizing: border-box; }}
+        {shared_css}
         body {{
-            background: var(--bg-base);
-            color: var(--text-primary);
-            font-family: var(--font-sans);
             min-height: 100vh;
             display: flex;
             align-items: center;
             justify-content: center;
             padding: 24px;
-            user-select: none;
         }}
         .error-card {{
-            background: var(--bg-card);
+            background: var(--bg-surface);
             border: 1px solid var(--border);
-            border-radius: 14px;
-            padding: 40px;
-            max-width: 580px;
+            border-radius: var(--radius-lg);
+            padding: 32px;
+            max-width: 560px;
             width: 100%;
-            box-shadow: 0 16px 40px rgba(0,0,0,0.5);
             display: flex;
             flex-direction: column;
             gap: 20px;
         }}
+        .error-header {{
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }}
         .icon-wrap {{
-            width: 56px;
-            height: 56px;
-            border-radius: 12px;
-            background: rgba(225, 29, 72, 0.12);
-            border: 1px solid rgba(225, 29, 72, 0.3);
+            width: 40px;
+            height: 40px;
+            border-radius: var(--radius-md);
+            background: var(--error-dim);
+            border: 1px solid var(--border);
             display: flex;
             align-items: center;
             justify-content: center;
-            color: var(--accent-crimson);
+            color: var(--error);
+            flex-shrink: 0;
         }}
         .title {{
-            font-size: 22px;
-            font-weight: 600;
-            letter-spacing: -0.02em;
-            color: #ffffff;
+            font-size: 20px;
+            font-weight: 500;
+            color: var(--text-primary);
+            line-height: 1.2;
         }}
         .url-box {{
-            background: #0f1015;
-            border: 1px solid #1f2029;
-            border-radius: 8px;
-            padding: 10px 14px;
+            background: var(--bg-base);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-md);
+            padding: 12px 16px;
             font-family: var(--font-mono);
             font-size: 13px;
-            color: #d1d5db;
+            color: var(--text-secondary);
             word-break: break-all;
-        }}
-        .code-pill {{
-            display: inline-block;
-            align-self: flex-start;
-            padding: 3px 10px;
-            border-radius: 6px;
-            background: #1f2029;
-            border: 1px solid #2d2f3d;
-            font-family: var(--font-mono);
-            font-size: 11px;
-            color: #a1a1aa;
-            text-transform: uppercase;
-            letter-spacing: 0.04em;
         }}
         .checklist {{
             display: flex;
@@ -796,108 +889,74 @@ impl WebViewEngine {
             font-size: 13px;
             color: var(--text-secondary);
             line-height: 1.5;
-            padding-left: 4px;
         }}
         .checklist-item {{
             display: flex;
             align-items: center;
-            gap: 10px;
+            gap: 12px;
         }}
         .bullet {{
-            width: 5px;
-            height: 5px;
-            border-radius: 50%;
-            background: var(--accent-crimson);
+            width: 4px;
+            height: 4px;
+            border-radius: 2px;
+            background: var(--text-muted);
             flex-shrink: 0;
         }}
         .actions {{
             display: flex;
             align-items: center;
-            gap: 12px;
-            margin-top: 8px;
-        }}
-        .btn {{
-            padding: 10px 18px;
-            border-radius: 8px;
-            font-size: 13px;
-            font-weight: 500;
-            cursor: pointer;
-            text-decoration: none;
-            display: inline-flex;
-            align-items: center;
             gap: 8px;
-            transition: all 0.15s ease;
-            border: none;
-        }}
-        .btn-primary {{
-            background: var(--accent-crimson);
-            color: #ffffff;
-        }}
-        .btn-primary:hover {{
-            background: #be123c;
-        }}
-        .btn-secondary {{
-            background: #1f2029;
-            color: var(--text-primary);
-            border: 1px solid #2d2f3d;
-        }}
-        .btn-secondary:hover {{
-            background: #2a2c3a;
         }}
         .footer {{
-            margin-top: 4px;
-            font-size: 11px;
-            color: #6b7280;
+            font-size: 12px;
+            color: var(--text-muted);
             display: flex;
             justify-content: space-between;
             align-items: center;
-            border-top: 1px solid #1a1b24;
-            padding-top: 14px;
+            border-top: 1px solid var(--border-subtle);
+            padding-top: 16px;
         }}
     </style>
 </head>
 <body>
     <div class="error-card">
-        <div class="icon-wrap">
-            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <circle cx="12" cy="12" r="10"></circle>
-                <line x1="4.93" y1="4.93" x2="19.07" y2="19.07"></line>
-            </svg>
-        </div>
-        <div>
-            <div class="title">Unable to Connect</div>
-            <div class="code-pill" style="margin-top: 6px;">{clean_code}</div>
+        <div class="error-header">
+            <div class="icon-wrap">{offline_icon}</div>
+            <div>
+                <div class="title">Unable to Connect</div>
+                <div class="badge num" style="margin-top: 6px; font-family: var(--font-mono);">{clean_code}</div>
+            </div>
         </div>
         <div class="url-box">{clean_url}</div>
         <div class="checklist">
             <div class="checklist-item">
                 <div class="bullet"></div>
-                <div>Check your Wi-Fi, Ethernet, or mobile network connection.</div>
+                <div>Verify your Wi-Fi, Ethernet, or network connection</div>
             </div>
             <div class="checklist-item">
                 <div class="bullet"></div>
-                <div>Verify the server address for typos or DNS configuration issues.</div>
+                <div>Check the host address for typos or DNS resolution failures</div>
             </div>
             <div class="checklist-item">
                 <div class="bullet"></div>
-                <div>Ensure your local firewall or proxy allows outbound browser traffic.</div>
+                <div>Ensure your local firewall or proxy permits outbound traffic</div>
             </div>
         </div>
         <div class="actions">
             <button class="btn btn-primary" onclick="window.location.reload()">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/></svg>
+                {retry_icon}
                 Try Again
             </button>
-            <button class="btn btn-secondary" onclick="window.location.href='nexora://home'">
+            <button class="btn btn-ghost" onclick="window.location.href='nexora://home'">
                 Nexora Home
             </button>
-            <button class="btn btn-secondary" onclick="window.location.href='nexora://diagnostics'">
+            <button class="btn btn-ghost" onclick="window.location.href='nexora://diagnostics'">
                 Diagnostics
             </button>
         </div>
         <div class="footer">
-            <span>Nexora Browser Engine</span>
-            <span>Zero Microsoft Edge Branding</span>
+            <span>Nexora Browser</span>
+            <span class="num" style="font-family: var(--font-mono);">{clean_code}</span>
         </div>
     </div>
 </body>
@@ -1110,6 +1169,22 @@ impl WebViewEngine {
                                 let mut tabs = (*ptr).tab_manager.borrow_mut();
                                 tabs.set_loading(tab_id, false);
                                 if let Some(tab) = tabs.get_tab_mut(tab_id) {
+                                    if tab.is_muted {
+                                        if let Ok(wv8) = s.cast::<ICoreWebView2_8>() {
+                                            let _ = wv8.SetIsMuted(BOOL(1));
+                                        }
+                                        let mute_js = crate::media::mute_js_snippet(true);
+                                        let wide_mute = pwstr_from_str(&mute_js);
+                                        let _ = s.ExecuteScript(PCWSTR(wide_mute.0), None);
+                                    }
+                                    if let Some((sx, sy)) = tab.pending_restore_scroll.take() {
+                                        let scroll_js = format!(
+                                            "try {{ requestAnimationFrame(() => window.scrollTo({}, {})); }} catch(e) {{}}",
+                                            sx, sy
+                                        );
+                                        let wide_scroll = pwstr_from_str(&scroll_js);
+                                        let _ = s.ExecuteScript(PCWSTR(wide_scroll.0), None);
+                                    }
                                     if !tab.url.starts_with("nexora://") {
                                         tab.url = url_str.clone();
                                         tab.push_history(&url_str);
@@ -1429,16 +1504,21 @@ impl WebViewEngine {
             let _ = webview.add_PermissionRequested(&perm_handler, &mut perm_token);
         }
 
-        // 10. WebResourceRequested (High-Speed Ad & Tracker Blocker)
+        // 10. WebResourceRequested (High-Speed Ad & Tracker Blocker linked to live WindowContext)
         let env_for_adblock = self.environment.clone();
-        let adblock_instance = crate::privacy::AdBlockEngine::new(true, true);
-        if let Ok(paths) = crate::app::application::ApplicationPaths::resolve() {
-            if let Ok(rules_txt) = std::fs::read_to_string(paths.app_data_dir.join("custom_rules.txt")) {
-                let (doms, pths) = adblock_instance.reload_custom_rules(&rules_txt);
-                log::info!("[AdBlock Tab #{}] Loaded {} custom domains and {} custom path rules", tab_id, doms, pths);
+        let adblock_hwnd = self.hwnd;
+        let fallback_adblock = std::sync::Arc::new({
+            let cfg = crate::app::application::ApplicationPaths::resolve()
+                .map(|p| crate::app::config::NexoraConfig::load_or_default(&p.app_data_dir))
+                .unwrap_or_default();
+            let eng = crate::privacy::AdBlockEngine::new(cfg.ad_block_enabled, cfg.tracker_protection_enabled);
+            if let Ok(paths) = crate::app::application::ApplicationPaths::resolve() {
+                if let Ok(rules_txt) = std::fs::read_to_string(paths.app_data_dir.join("custom_rules.txt")) {
+                    let _ = eng.reload_custom_rules(&rules_txt);
+                }
             }
-        }
-        let adblock = std::sync::Arc::new(adblock_instance);
+            eng
+        });
         let adblock_handler = WebResourceRequestedEventHandler::create(Box::new(move |_sender, args| {
             if let Some(args) = args {
                 unsafe {
@@ -1455,6 +1535,20 @@ impl WebViewEngine {
                                     let _ = headers.SetHeader(PCWSTR(ref_key.0), PCWSTR(ref_val.0));
                                 }
                             }
+
+                            let ptr = if !adblock_hwnd.0.is_null() {
+                                windows::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(
+                                    adblock_hwnd,
+                                    windows::Win32::UI::WindowsAndMessaging::GWLP_USERDATA,
+                                ) as *mut crate::browser::host_window::WindowContext
+                            } else {
+                                std::ptr::null_mut()
+                            };
+                            let adblock = if !ptr.is_null() {
+                                (*ptr).adblock_engine.clone()
+                            } else {
+                                fallback_adblock.clone()
+                            };
 
                             let (should_block, category) = adblock.should_block(&url_str);
                             if should_block {
@@ -1519,7 +1613,7 @@ impl WebViewEngine {
         Ok(())
     }
 
-    fn handle_ipc_message(hwnd: HWND, tab_id: usize, sender: Option<&ICoreWebView2>, msg_str: &str) {
+    pub fn handle_ipc_message(hwnd: HWND, tab_id: usize, sender: Option<&ICoreWebView2>, msg_str: &str) {
         #[derive(serde::Deserialize)]
         struct IpcPayload {
             action: String,
@@ -1528,6 +1622,7 @@ impl WebViewEngine {
             id: Option<i64>,
             key: Option<String>,
             value: Option<serde_json::Value>,
+            command: Option<String>,
             download_url: Option<String>,
             version: Option<String>,
         }
@@ -1636,10 +1731,20 @@ impl WebViewEngine {
                     }
                 }
                 "clear_cache" => {
-                    log::info!("[IPC Action] Clearing browser cache...");
+                    log::info!("[IPC Action] Clearing browser HTTP & disk cache...");
+                    if let Some(s) = sender {
+                        let method = pwstr_from_str("Network.clearBrowserCache");
+                        let params = pwstr_from_str("{}");
+                        unsafe {
+                            let _ = s.CallDevToolsProtocolMethod(
+                                windows::core::PCWSTR(method.0),
+                                windows::core::PCWSTR(params.0),
+                                None,
+                            );
+                        }
+                    }
                     if let Ok(paths) = crate::app::application::ApplicationPaths::resolve() {
-                        let _ = std::fs::remove_dir_all(&paths.engine_data_dir);
-                        let _ = std::fs::create_dir_all(&paths.engine_data_dir);
+                        let _ = crate::storage::CacheManager::clear_cache(&paths.engine_data_dir);
                     }
                 }
                 "reset_defaults" => {
@@ -1647,6 +1752,30 @@ impl WebViewEngine {
                     if let Ok(paths) = crate::app::application::ApplicationPaths::resolve() {
                         let default_cfg = crate::app::config::NexoraConfig::default();
                         let _ = default_cfg.save(&paths.app_data_dir);
+                        let ptr = unsafe {
+                            windows::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(
+                                hwnd,
+                                windows::Win32::UI::WindowsAndMessaging::GWLP_USERDATA,
+                            ) as *mut crate::browser::host_window::WindowContext
+                        };
+                        if !ptr.is_null() {
+                            unsafe {
+                                (*ptr).homepage = default_cfg.homepage.clone();
+                                (*ptr).default_search_engine = default_cfg.default_search_engine.clone();
+                                (*ptr).suspension_engine.enabled = default_cfg.smart_suspension;
+                                (*ptr).suspension_engine.base_timeout_minutes = default_cfg.suspension_timeout_minutes;
+                                (*ptr).memory_governor.config = default_cfg.memory_governor.clone();
+                                (*ptr).streaming_engine_mode = default_cfg.streaming_engine_mode;
+                                (*ptr).layout.orientation = crate::ui::layout::TabOrientation::Horizontal;
+                                (*ptr).adblock_engine = std::sync::Arc::new(crate::privacy::AdBlockEngine::new(
+                                    default_cfg.ad_block_enabled,
+                                    default_cfg.tracker_protection_enabled,
+                                ));
+                                let default_theme = Self::palette_from_config_theme(default_cfg.theme);
+                                (*ptr).apply_theme(hwnd, default_theme);
+                                (*ptr).relayout(hwnd, true);
+                            }
+                        }
                     }
                 }
                 "restart_browser" => {
@@ -1700,7 +1829,11 @@ impl WebViewEngine {
                     }
                 }
                 "command_palette_action" => {
-                    if let Some(cmd) = payload.value.as_ref().and_then(|v| v.as_str()) {
+                    let cmd_str = payload
+                        .command
+                        .as_deref()
+                        .or_else(|| payload.value.as_ref().and_then(|v| v.as_str()));
+                    if let Some(cmd) = cmd_str {
                         log::info!("[IPC Action] Command palette triggered: {}", cmd);
                         let ptr = unsafe {
                             windows::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(
@@ -1713,39 +1846,95 @@ impl WebViewEngine {
                                 if !ptr.is_null() {
                                     unsafe {
                                         let is_dark = (*ptr).theme.is_dark;
-                                        let new_theme = if is_dark {
-                                            crate::ui::theme::ThemePalette::light()
+                                        let next_mode = if is_dark {
+                                            crate::app::config::ThemeMode::Light
                                         } else {
-                                            crate::ui::theme::ThemePalette::dark()
+                                            crate::app::config::ThemeMode::Dark
                                         };
-                                        (*ptr).theme = new_theme;
-                                        crate::ui::theme::ThemePalette::apply_to_window(hwnd, !is_dark);
-                                        let _ = windows::Win32::Graphics::Gdi::InvalidateRect(hwnd, None, false);
+                                        if let Ok(paths) = crate::app::application::ApplicationPaths::resolve() {
+                                            let mut cfg = crate::app::config::NexoraConfig::load_or_default(&paths.app_data_dir);
+                                            cfg.theme = next_mode;
+                                            let _ = cfg.save(&paths.app_data_dir);
+                                        }
+                                        let new_theme = Self::palette_from_config_theme(next_mode);
+                                        (*ptr).apply_theme(hwnd, new_theme);
+                                        if let Some(active_url) = (*ptr).tab_manager.borrow().get_active_tab().map(|t| t.url.clone()) {
+                                            if active_url.starts_with("nexora://") {
+                                                if let Some(ref webview) = (*ptr).webview {
+                                                    let _ = webview.navigate(&active_url);
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
                             "toggle_vertical_tabs" => {
                                 if !ptr.is_null() {
                                     unsafe {
-                                        let new_orient = match (*ptr).layout.orientation {
-                                            crate::ui::layout::TabOrientation::Horizontal => crate::ui::layout::TabOrientation::Vertical { collapsed: false },
-                                            crate::ui::layout::TabOrientation::Vertical { .. } => crate::ui::layout::TabOrientation::Horizontal,
+                                        let next_vertical = !matches!(
+                                            (*ptr).layout.orientation,
+                                            crate::ui::layout::TabOrientation::Vertical { .. }
+                                        );
+                                        let collapsed = crate::app::application::ApplicationPaths::resolve()
+                                            .map(|paths| {
+                                                let mut cfg = crate::app::config::NexoraConfig::load_or_default(&paths.app_data_dir);
+                                                cfg.vertical_tabs = next_vertical;
+                                                let _ = cfg.save(&paths.app_data_dir);
+                                                cfg.vertical_tabs_collapsed
+                                            })
+                                            .unwrap_or(false);
+                                        (*ptr).layout.orientation = if next_vertical {
+                                            crate::ui::layout::TabOrientation::Vertical { collapsed }
+                                        } else {
+                                            crate::ui::layout::TabOrientation::Horizontal
                                         };
-                                        (*ptr).layout.orientation = new_orient;
-                                        let (x, y, w, h) = (*ptr).current_webview_rect();
-                                        if let Some(ref webview) = (*ptr).webview {
-                                            let _ = webview.set_bounds(x, y, w, h);
+                                        (*ptr).relayout(hwnd, true);
+                                    }
+                                }
+                            }
+                            "suspend_inactive_tabs" | "suspend_tabs" => {
+                                if !ptr.is_null() {
+                                    unsafe {
+                                        let mut tabs = (*ptr).tab_manager.borrow_mut();
+                                        let active_id = tabs.active_tab_id();
+                                        let mut suspended_ids = Vec::new();
+                                        for t in tabs.tabs_mut() {
+                                            if Some(t.id) != active_id && !t.is_pinned && !t.is_playing_audio && !t.is_suspended() {
+                                                t.suspend();
+                                                suspended_ids.push(t.id);
+                                            }
                                         }
+                                        drop(tabs);
+                                        if let Some(ref webview) = (*ptr).webview {
+                                            for tid in suspended_ids {
+                                                webview.suspend_tab_view(tid);
+                                            }
+                                        }
+                                        let _ = crate::performance::memory::trim_working_set();
                                         let _ = windows::Win32::Graphics::Gdi::InvalidateRect(hwnd, None, false);
                                     }
                                 }
                             }
-                            "suspend_tabs" => {
+                            "trim_working_set" => {
+                                let _ = crate::performance::memory::trim_working_set();
+                            }
+                            "new_tab" => {
                                 if !ptr.is_null() {
                                     unsafe {
-                                        let mut tabs = (*ptr).tab_manager.borrow_mut();
-                                        let _ = (*ptr).suspension_engine.sweep_and_suspend(&mut tabs);
-                                        let _ = crate::performance::memory::trim_working_set();
+                                        let homepage = (*ptr).homepage.clone();
+                                        let title = if homepage == "nexora://home" || homepage == "nexora://newtab" {
+                                            "Nexora Home"
+                                        } else {
+                                            "New Tab"
+                                        };
+                                        (*ptr).tab_manager.borrow_mut().create_tab(&homepage, Some(title));
+                                        if let Some(ref webview) = (*ptr).webview {
+                                            let _ = webview.navigate(&homepage);
+                                        }
+                                        if let Some(ref chrome) = (*ptr).chrome {
+                                            chrome.set_omnibox_text(&homepage);
+                                        }
+                                        (*ptr).relayout(hwnd, false);
                                     }
                                 }
                             }
@@ -1753,24 +1942,32 @@ impl WebViewEngine {
                                 if let Some(s) = sender {
                                     let wide = pwstr_from_str("nexora://settings");
                                     unsafe { let _ = s.Navigate(windows::core::PCWSTR(wide.0)); }
+                                } else if !ptr.is_null() {
+                                    unsafe { if let Some(ref wv) = (*ptr).webview { let _ = wv.navigate("nexora://settings"); } }
                                 }
                             }
                             "open_bookmarks" => {
                                 if let Some(s) = sender {
                                     let wide = pwstr_from_str("nexora://bookmarks");
                                     unsafe { let _ = s.Navigate(windows::core::PCWSTR(wide.0)); }
+                                } else if !ptr.is_null() {
+                                    unsafe { if let Some(ref wv) = (*ptr).webview { let _ = wv.navigate("nexora://bookmarks"); } }
                                 }
                             }
                             "open_history" => {
                                 if let Some(s) = sender {
                                     let wide = pwstr_from_str("nexora://history");
                                     unsafe { let _ = s.Navigate(windows::core::PCWSTR(wide.0)); }
+                                } else if !ptr.is_null() {
+                                    unsafe { if let Some(ref wv) = (*ptr).webview { let _ = wv.navigate("nexora://history"); } }
                                 }
                             }
                             "open_downloads" => {
                                 if let Some(s) = sender {
                                     let wide = pwstr_from_str("nexora://downloads");
                                     unsafe { let _ = s.Navigate(windows::core::PCWSTR(wide.0)); }
+                                } else if !ptr.is_null() {
+                                    unsafe { if let Some(ref wv) = (*ptr).webview { let _ = wv.navigate("nexora://downloads"); } }
                                 }
                             }
                             _ => {}
@@ -1800,39 +1997,13 @@ impl WebViewEngine {
                         update_service.apply_update_async(
                             target_url,
                             move |percent, status_msg| {
-                                let hwnd_parent = windows::Win32::Foundation::HWND(hwnd_raw as *mut _);
-                                let ptr = unsafe {
-                                    windows::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(
-                                        hwnd_parent,
-                                        windows::Win32::UI::WindowsAndMessaging::GWLP_USERDATA,
-                                    ) as *mut crate::browser::host_window::WindowContext
-                                };
-                                if !ptr.is_null() {
-                                    unsafe {
-                                        if let Some(ref webview) = (*ptr).webview {
-                                            let script = crate::updater::UpdateBanner::script_update_progress(percent, &status_msg);
-                                            let _ = webview.execute_script(&script);
-                                        }
-                                    }
-                                }
+                                let script = crate::updater::UpdateBanner::script_update_progress(percent, &status_msg);
+                                crate::browser::HostWindow::post_execute_script(hwnd_raw, script);
                             },
                             move |err_msg| {
                                 log::error!("[Update IPC] Update error: {}", err_msg);
-                                let hwnd_parent = windows::Win32::Foundation::HWND(hwnd_raw as *mut _);
-                                let ptr = unsafe {
-                                    windows::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(
-                                        hwnd_parent,
-                                        windows::Win32::UI::WindowsAndMessaging::GWLP_USERDATA,
-                                    ) as *mut crate::browser::host_window::WindowContext
-                                };
-                                if !ptr.is_null() {
-                                    unsafe {
-                                        if let Some(ref webview) = (*ptr).webview {
-                                            let script = crate::updater::UpdateBanner::script_update_progress(0.0, &format!("Update failed: {}", err_msg));
-                                            let _ = webview.execute_script(&script);
-                                        }
-                                    }
-                                }
+                                let script = crate::updater::UpdateBanner::script_update_progress(0.0, &format!("Update failed: {}", err_msg));
+                                crate::browser::HostWindow::post_execute_script(hwnd_raw, script);
                             },
                         );
                     }
@@ -1862,20 +2033,42 @@ impl WebViewEngine {
                     if !ptr.is_null() {
                         let update_service = unsafe { (*ptr).update_service.clone() };
                         let hwnd_raw = hwnd.0 as isize;
-                        update_service.check_in_background(move |release| {
-                            let hwnd_parent = windows::Win32::Foundation::HWND(hwnd_raw as *mut _);
-                            let ptr = unsafe {
-                                windows::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(
-                                    hwnd_parent,
-                                    windows::Win32::UI::WindowsAndMessaging::GWLP_USERDATA,
-                                ) as *mut crate::browser::host_window::WindowContext
+                        update_service.check_in_background_with_outcome(true, move |outcome| {
+                            let escape_js = |s: &str| -> String {
+                                s.replace('\\', "\\\\")
+                                    .replace('\'', "\\'")
+                                    .replace('\n', " ")
+                                    .replace('\r', "")
                             };
-                            if !ptr.is_null() {
-                                unsafe {
-                                    if let Some(ref webview) = (*ptr).webview {
-                                        let script = crate::updater::UpdateBanner::script_show(&release);
-                                        let _ = webview.execute_script(&script);
-                                    }
+                            match outcome {
+                                crate::updater::UpdateCheckOutcome::UpdateAvailable(release) => {
+                                    let banner_script = crate::updater::UpdateBanner::script_show(&release);
+                                    crate::browser::HostWindow::post_execute_script(hwnd_raw, banner_script);
+                                    let ui_script = format!(
+                                        "if (window.__nexora_on_update_check_result) {{ window.__nexora_on_update_check_result('available', 'v{} available', '{}'); }}",
+                                        escape_js(&release.version),
+                                        escape_js(&release.version)
+                                    );
+                                    crate::browser::HostWindow::post_execute_script(hwnd_raw, ui_script);
+                                }
+                                crate::updater::UpdateCheckOutcome::UpToDate { current, latest } => {
+                                    let detail = match latest {
+                                        Some(ref l) => format!("Current v{} (GitHub latest: v{})", current, l),
+                                        None => format!("Current v{} (no releases found)", current),
+                                    };
+                                    let ui_script = format!(
+                                        "if (window.__nexora_on_update_check_result) {{ window.__nexora_on_update_check_result('uptodate', '{}', '{}'); }}",
+                                        escape_js(&detail),
+                                        escape_js(&current)
+                                    );
+                                    crate::browser::HostWindow::post_execute_script(hwnd_raw, ui_script);
+                                }
+                                crate::updater::UpdateCheckOutcome::Error(err) => {
+                                    let ui_script = format!(
+                                        "if (window.__nexora_on_update_check_result) {{ window.__nexora_on_update_check_result('error', '{}', ''); }}",
+                                        escape_js(&err)
+                                    );
+                                    crate::browser::HostWindow::post_execute_script(hwnd_raw, ui_script);
                                 }
                             }
                         });
@@ -1889,6 +2082,15 @@ impl WebViewEngine {
                 log::error!("[WebView2 IPC] Failed to parse message JSON: {} (raw: {})", e, msg_str);
             }
         }
+    }
+
+    fn palette_from_config_theme(mode: crate::app::config::ThemeMode) -> crate::ui::theme::ThemePalette {
+        let ui_mode = match mode {
+            crate::app::config::ThemeMode::System => crate::ui::theme::ThemeMode::System,
+            crate::app::config::ThemeMode::Dark => crate::ui::theme::ThemeMode::Dark,
+            crate::app::config::ThemeMode::Light => crate::ui::theme::ThemeMode::Light,
+        };
+        crate::ui::theme::ThemePalette::from_mode(ui_mode)
     }
 
     fn apply_and_save_setting(hwnd: HWND, key: &str, val: &serde_json::Value) {
@@ -2034,25 +2236,57 @@ impl WebViewEngine {
                     "default_search_engine" => {
                         (*ptr).default_search_engine = config.default_search_engine.clone();
                     }
+                    "theme" => {
+                        let new_theme = Self::palette_from_config_theme(config.theme);
+                        (*ptr).apply_theme(hwnd, new_theme);
+                        if let Some(active_url) = (*ptr).tab_manager.borrow().get_active_tab().map(|t| t.url.clone()) {
+                            if active_url.starts_with("nexora://") {
+                                if let Some(ref webview) = (*ptr).webview {
+                                    let _ = webview.navigate(&active_url);
+                                }
+                            }
+                        }
+                    }
+                    "vertical_tabs" => {
+                        (*ptr).layout.orientation = if config.vertical_tabs {
+                            crate::ui::layout::TabOrientation::Vertical {
+                                collapsed: config.vertical_tabs_collapsed,
+                            }
+                        } else {
+                            crate::ui::layout::TabOrientation::Horizontal
+                        };
+                        (*ptr).relayout(hwnd, true);
+                    }
                     "smart_suspension" => {
                         (*ptr).suspension_engine.enabled = config.smart_suspension;
                     }
                     "suspension_timeout_minutes" => {
                         (*ptr).suspension_engine.base_timeout_minutes = config.suspension_timeout_minutes;
                     }
-                    "ad_block_enabled" => {
-                        let block_trackers = (&(*ptr).adblock_engine).block_trackers;
-                        (*ptr).adblock_engine = std::sync::Arc::new(crate::privacy::AdBlockEngine::new(
-                            config.ad_block_enabled,
-                            block_trackers,
-                        ));
+                    "memory_governor_enabled" => {
+                        (*ptr).memory_governor.config.enabled = config.memory_governor.enabled;
                     }
-                    "tracker_protection_enabled" => {
-                        let enabled = (&(*ptr).adblock_engine).enabled;
-                        (*ptr).adblock_engine = std::sync::Arc::new(crate::privacy::AdBlockEngine::new(
-                            enabled,
+                    "pressure_threshold_percent" => {
+                        (*ptr).memory_governor.config.pressure_threshold_percent = config.memory_governor.pressure_threshold_percent;
+                    }
+                    "auto_trim_working_set" => {
+                        (*ptr).memory_governor.config.auto_trim_working_set = config.memory_governor.auto_trim_working_set;
+                    }
+                    "disk_cache_limit_mb" => {
+                        let _ = crate::storage::CacheManager::enforce_boundary(
+                            &paths.engine_data_dir,
+                            config.disk_cache_limit_mb,
+                        );
+                    }
+                    "ad_block_enabled" | "tracker_protection_enabled" => {
+                        let eng = crate::privacy::AdBlockEngine::new(
+                            config.ad_block_enabled,
                             config.tracker_protection_enabled,
-                        ));
+                        );
+                        if let Ok(rules_txt) = std::fs::read_to_string(paths.app_data_dir.join("custom_rules.txt")) {
+                            let _ = eng.reload_custom_rules(&rules_txt);
+                        }
+                        (*ptr).adblock_engine = std::sync::Arc::new(eng);
                     }
                     "streaming_engine_mode" => {
                         (*ptr).streaming_engine_mode = config.streaming_engine_mode;
