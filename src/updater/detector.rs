@@ -18,6 +18,12 @@ pub struct ReleaseInfo {
     pub asset_size: Option<u64>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CheckStatus {
+    UpdateAvailable(ReleaseInfo),
+    UpToDate { current: String, latest: Option<String> },
+}
+
 pub struct UpdateDetector;
 
 impl UpdateDetector {
@@ -27,57 +33,128 @@ impl UpdateDetector {
         repo_name: &str,
         current_version: &str,
     ) -> Result<Option<ReleaseInfo>> {
-        let primary_url = format!(
+        match Self::check_for_updates_detailed(repo_owner, repo_name, current_version)? {
+            CheckStatus::UpdateAvailable(rel) => Ok(Some(rel)),
+            CheckStatus::UpToDate { .. } => Ok(None),
+        }
+    }
+
+    /// Detailed release check returning either a newer `ReleaseInfo` or current vs latest version info.
+    pub fn check_for_updates_detailed(
+        repo_owner: &str,
+        repo_name: &str,
+        current_version: &str,
+    ) -> Result<CheckStatus> {
+        // Query full releases feed first so both standard releases and pre-releases/tags are inspected,
+        // selecting the highest semantic version among non-draft releases.
+        let releases_url = format!(
+            "https://api.github.com/repos/{}/{}/releases?per_page=25",
+            repo_owner, repo_name
+        );
+        let latest_url = format!(
             "https://api.github.com/repos/{}/{}/releases/latest",
             repo_owner, repo_name
         );
-        let fallback_url = format!(
-            "https://api.github.com/repos/{}/{}/releases",
-            repo_owner, repo_name
-        );
 
-        log::info!("[Updater] Checking for updates at: {}", primary_url);
+        log::info!("[Updater] Checking GitHub releases at: {}", releases_url);
 
-        let json_body = match Self::fetch_http(&primary_url) {
-            Ok(body) if !body.contains(r#""message":"Not Found""#) => body,
-            _ => {
-                log::info!("[Updater] Latest endpoint not found, falling back to: {}", fallback_url);
-                Self::fetch_http(&fallback_url)?
+        let candidate = match Self::fetch_http(&releases_url).and_then(|b| Self::parse_release_json(&b)) {
+            Ok(Some(rel)) => Some(rel),
+            Ok(None) => {
+                log::info!("[Updater] Releases list empty; checking latest endpoint: {}", latest_url);
+                let latest_body = Self::fetch_http(&latest_url)?;
+                Self::parse_release_json(&latest_body)?
+            }
+            Err(first_err) => {
+                log::warn!("[Updater] Releases endpoint failed ({}); trying latest endpoint: {}", first_err, latest_url);
+                let latest_body = Self::fetch_http(&latest_url).map_err(|_| first_err)?;
+                Self::parse_release_json(&latest_body)?
             }
         };
 
-        if let Some(release) = Self::parse_release_json(&json_body)? {
+        if let Some(release) = candidate {
             if Self::is_newer_version(current_version, &release.version) {
                 log::info!(
                     "[Updater] New version detected: {} (Current: {})",
                     release.version,
                     current_version
                 );
-                return Ok(Some(release));
-            } else {
-                log::info!(
-                    "[Updater] Up to date (Current: {}, Latest: {})",
-                    current_version,
-                    release.version
-                );
+                return Ok(CheckStatus::UpdateAvailable(release));
             }
+            log::info!(
+                "[Updater] Up to date (Current: {}, Latest on GitHub: {})",
+                current_version,
+                release.version
+            );
+            return Ok(CheckStatus::UpToDate {
+                current: current_version.to_string(),
+                latest: Some(release.version),
+            });
         }
 
-        Ok(None)
+        Ok(CheckStatus::UpToDate {
+            current: current_version.to_string(),
+            latest: None,
+        })
     }
 
     /// Fetches response text using Windows built-in curl.exe with WinINet fallback.
     pub fn fetch_http(url: &str) -> Result<String> {
-        // 1. Try Windows built-in curl.exe (present in System32 on Windows 10/11)
-        if let Ok(output) = Self::fetch_with_curl(url) {
+        // 1. Try unauthenticated request first (works reliably for public repos even if local gh CLI token is stale)
+        if let Ok(output) = Self::fetch_with_curl(url, false) {
+            if !Self::is_auth_or_not_found_error(&output) {
+                return Ok(output);
+            }
+        }
+
+        // 2. Retry with auth token (for private repos or authenticated rate limits)
+        if let Ok(output) = Self::fetch_with_curl(url, true) {
             return Ok(output);
         }
 
-        // 2. WinINet native fallback
+        // 3. WinINet native fallback
         Self::fetch_with_wininet(url)
     }
 
-    fn fetch_with_curl(url: &str) -> Result<String> {
+    fn is_auth_or_not_found_error(body: &str) -> bool {
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(body) {
+            if let Some(msg) = val.get("message").and_then(|m| m.as_str()) {
+                let lower = msg.to_lowercase();
+                return lower.contains("not found")
+                    || lower.contains("bad credentials")
+                    || lower.contains("requires authentication")
+                    || lower.contains("rate limit");
+            }
+        }
+        false
+    }
+
+    fn resolve_github_token() -> Option<String> {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+        if let Ok(token) = std::env::var("GITHUB_TOKEN").or_else(|_| std::env::var("GH_TOKEN")) {
+            let trimmed = token.trim().to_string();
+            if !trimmed.is_empty() {
+                return Some(trimmed);
+            }
+        }
+        if let Ok(out) = std::process::Command::new("gh.exe")
+            .args(["auth", "token"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+        {
+            if out.status.success() {
+                let token = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                if !token.is_empty() {
+                    return Some(token);
+                }
+            }
+        }
+        None
+    }
+
+    fn fetch_with_curl(url: &str, use_auth: bool) -> Result<String> {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x08000000;
 
@@ -91,18 +168,14 @@ impl UpdateDetector {
             "User-Agent: Nexora-Browser",
             "-H",
             "Accept: application/vnd.github.v3+json",
+            "-H",
+            "Cache-Control: no-cache",
         ]);
 
-        // Support private repositories via environment variable or local GitHub CLI
-        if let Ok(token) = std::env::var("GITHUB_TOKEN").or_else(|_| std::env::var("GH_TOKEN")) {
-            cmd.arg("-H").arg(format!("Authorization: Bearer {}", token.trim()));
-        } else if let Ok(out) = std::process::Command::new("gh.exe").args(["auth", "token"]).creation_flags(CREATE_NO_WINDOW).output() {
-            if out.status.success() {
-                let token = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                if !token.is_empty() {
-                    cmd.arg("-H").arg(format!("Authorization: Bearer {}", token));
-                }
-            }
+        if use_auth {
+            let token = Self::resolve_github_token()
+                .ok_or_else(|| NexoraError::Other("No GitHub authentication token available".into()))?;
+            cmd.arg("-H").arg(format!("Authorization: Bearer {}", token));
         }
 
         let output = cmd
@@ -184,82 +257,118 @@ impl UpdateDetector {
         }
     }
 
-    /// Parses a GitHub Release JSON object or array of release objects into `ReleaseInfo`.
+    /// Parses a GitHub Release JSON object or array of release objects into the highest-version non-draft `ReleaseInfo`.
     pub fn parse_release_json(json_str: &str) -> Result<Option<ReleaseInfo>> {
         let val: serde_json::Value = serde_json::from_str(json_str)
             .map_err(|e| NexoraError::Other(format!("JSON parse error: {}", e)))?;
 
-        let release_obj = if val.is_array() {
-            val.as_array().and_then(|arr| arr.first()).cloned()
-        } else if val.is_object() {
-            Some(val)
-        } else {
-            None
-        };
-
-        let obj = match release_obj {
-            Some(o) => o,
-            None => return Ok(None),
-        };
-
-        let tag_name = obj
-            .get("tag_name")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
-
-        if tag_name.is_empty() {
-            return Ok(None);
+        // Check for GitHub API error object (e.g. rate limit, bad credentials, not found)
+        if let Some(msg) = val.get("message").and_then(|v| v.as_str()) {
+            return Err(NexoraError::Other(format!("GitHub API error: {}", msg)));
         }
 
-        let clean_version = tag_name.trim_start_matches('v').trim_start_matches('V').to_string();
-        let name = obj
-            .get("name")
-            .and_then(|v| v.as_str())
-            .unwrap_or(&tag_name)
-            .to_string();
-        let body = obj
-            .get("body")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
-        let html_url = obj
-            .get("html_url")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
+        let candidates: Vec<serde_json::Value> = if let Some(arr) = val.as_array() {
+            arr.clone()
+        } else if val.is_object() {
+            vec![val]
+        } else {
+            return Ok(None);
+        };
 
-        let mut download_url = None;
-        let mut asset_name = None;
-        let mut asset_size = None;
+        let mut best_release: Option<ReleaseInfo> = None;
 
-        if let Some(assets) = obj.get("assets").and_then(|a| a.as_array()) {
-            for asset in assets {
-                let a_name = asset.get("name").and_then(|n| n.as_str()).unwrap_or("");
-                if a_name.ends_with(".exe") {
-                    asset_name = Some(a_name.to_string());
-                    download_url = asset
-                        .get("browser_download_url")
-                        .and_then(|u| u.as_str())
-                        .map(String::from);
-                    asset_size = asset.get("size").and_then(|s| s.as_u64());
-                    if a_name.eq_ignore_ascii_case("Nexora.exe") {
-                        break;
+        for obj in candidates {
+            // Skip unpublished drafts
+            if obj.get("draft").and_then(|d| d.as_bool()).unwrap_or(false) {
+                continue;
+            }
+
+            let tag_name = obj
+                .get("tag_name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+
+            if tag_name.is_empty() {
+                continue;
+            }
+
+            let clean_version = tag_name
+                .trim()
+                .trim_start_matches('v')
+                .trim_start_matches('V')
+                .to_string();
+            let name = obj
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or(&tag_name)
+                .to_string();
+            let body = obj
+                .get("body")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let html_url = obj
+                .get("html_url")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+
+            let mut download_url = None;
+            let mut asset_name = None;
+            let mut asset_size = None;
+
+            if let Some(assets) = obj.get("assets").and_then(|a| a.as_array()) {
+                // Priority: exact Nexora.exe -> any non-setup .exe -> any .exe
+                let mut fallback_exe: Option<(String, Option<String>, Option<u64>)> = None;
+                for asset in assets {
+                    let a_name = asset.get("name").and_then(|n| n.as_str()).unwrap_or("");
+                    if a_name.to_ascii_lowercase().ends_with(".exe") {
+                        let a_url = asset
+                            .get("browser_download_url")
+                            .and_then(|u| u.as_str())
+                            .map(String::from);
+                        let a_size = asset.get("size").and_then(|s| s.as_u64());
+                        if a_name.eq_ignore_ascii_case("Nexora.exe") {
+                            asset_name = Some(a_name.to_string());
+                            download_url = a_url;
+                            asset_size = a_size;
+                            break;
+                        } else if !a_name.to_ascii_lowercase().contains("setup") || fallback_exe.is_none() {
+                            fallback_exe = Some((a_name.to_string(), a_url, a_size));
+                        }
+                    }
+                }
+                if download_url.is_none() {
+                    if let Some((n, u, s)) = fallback_exe {
+                        asset_name = Some(n);
+                        download_url = u;
+                        asset_size = s;
                     }
                 }
             }
+
+            let info = ReleaseInfo {
+                tag_name,
+                version: clean_version,
+                name,
+                body,
+                html_url,
+                download_url,
+                asset_name,
+                asset_size,
+            };
+
+            let replace = match &best_release {
+                None => true,
+                Some(current_best) => Self::is_newer_version(&current_best.version, &info.version),
+            };
+            if replace {
+                best_release = Some(info);
+            }
         }
 
-        Ok(Some(ReleaseInfo {
-            tag_name,
-            version: clean_version,
-            name,
-            body,
-            html_url,
-            download_url,
-            asset_name,
-            asset_size,
-        }))
+        Ok(best_release)
     }
 
     /// Compares two semantic version strings (e.g. "0.1.0" and "0.2.0" or "v0.1.0" and "v0.1.1").
@@ -286,7 +395,7 @@ impl UpdateDetector {
 
     /// Parses version components into (major, minor, patch).
     pub fn parse_semver(v: &str) -> Option<(u32, u32, u32)> {
-        let clean = v.trim().trim_start_matches('v').trim_start_matches('V');
+        let clean = v.trim().trim_start_matches(|c: char| !c.is_ascii_digit());
         let parts: Vec<&str> = clean.split('.').collect();
         if parts.is_empty() {
             return None;
@@ -353,5 +462,39 @@ mod tests {
         assert_eq!(info.asset_name.as_deref(), Some("Nexora.exe"));
         assert_eq!(info.asset_size, Some(1646080));
         assert!(info.download_url.unwrap().contains("Nexora.exe"));
+    }
+
+    #[test]
+    fn test_parse_release_array_picks_highest_non_draft() {
+        let json = r#"[
+            {
+                "tag_name": "v0.9.9",
+                "draft": true,
+                "assets": []
+            },
+            {
+                "tag_name": "v0.1.1",
+                "draft": false,
+                "prerelease": false,
+                "assets": []
+            },
+            {
+                "tag_name": "v0.2.0",
+                "draft": false,
+                "prerelease": true,
+                "assets": [
+                    { "name": "Nexora.exe", "browser_download_url": "https://example.com/Nexora.exe", "size": 1000000 }
+                ]
+            }
+        ]"#;
+        let info = UpdateDetector::parse_release_json(json).unwrap().unwrap();
+        assert_eq!(info.version, "0.2.0");
+        assert!(UpdateDetector::is_newer_version("0.1.1", &info.version));
+    }
+
+    #[test]
+    fn test_parse_release_error_object_returns_err() {
+        let json = r#"{"message": "Bad credentials", "documentation_url": "https://docs.github.com"}"#;
+        assert!(UpdateDetector::parse_release_json(json).is_err());
     }
 }
