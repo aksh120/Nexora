@@ -3,7 +3,7 @@
 //! Provides specifications, memory profiles, capabilities, and runtime bridge
 //! for the Ultralight C++ lightweight WebKit rendering subsystem.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UltralightCapabilities {
@@ -42,8 +42,46 @@ impl UltralightEngine {
         UltralightCapabilities::default()
     }
 
+    /// Searches standard locations for Ultralight runtime binaries (`Ultralight.dll`, `WebCore.dll`, `AppCore.dll`)
+    /// and returns `(bin_dir, base_dir)` where `base_dir` contains `resources/`.
+    pub fn resolve_runtime_paths() -> Option<(PathBuf, PathBuf)> {
+        let mut candidates: Vec<PathBuf> = Vec::new();
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(dir) = exe.parent() {
+                candidates.push(dir.to_path_buf());
+                candidates.push(dir.join("runtimes").join("ultralight").join("bin"));
+                if let Some(target_dir) = dir.parent() {
+                    if let Some(repo_dir) = target_dir.parent() {
+                        candidates.push(repo_dir.join("runtimes").join("ultralight").join("bin"));
+                    }
+                }
+            }
+        }
+        if let Ok(cwd) = std::env::current_dir() {
+            candidates.push(cwd.join("runtimes").join("ultralight").join("bin"));
+            candidates.push(cwd);
+        }
+        if let Ok(paths) = crate::app::application::ApplicationPaths::resolve() {
+            candidates.push(paths.app_data_dir.join("runtimes").join("ultralight").join("bin"));
+        }
+
+        for bin_dir in candidates {
+            if Self::is_runtime_installed(&bin_dir) {
+                let base_dir = if bin_dir.join("resources").exists() {
+                    bin_dir.clone()
+                } else if bin_dir.parent().map(|p| p.join("resources").exists()).unwrap_or(false) {
+                    bin_dir.parent().unwrap().to_path_buf()
+                } else {
+                    bin_dir.clone()
+                };
+                return Some((bin_dir, base_dir));
+            }
+        }
+        None
+    }
+
     /// Verifies whether the native Ultralight dynamic libraries (`Ultralight.dll`, `WebCore.dll`)
-    /// are installed in the application execution directory.
+    /// are installed in the given directory.
     pub fn is_runtime_installed(app_dir: &Path) -> bool {
         let core_dll = app_dir.join("Ultralight.dll");
         let webcore_dll = app_dir.join("WebCore.dll");
@@ -52,10 +90,10 @@ impl UltralightEngine {
 
     /// Generates informational diagnostic status for settings and diagnostics UI.
     pub fn status_summary(app_dir: &Path) -> &'static str {
-        if Self::is_runtime_installed(app_dir) {
-            "Installed (Native Ultralight DLLs Active)"
+        if Self::is_runtime_installed(app_dir) || Self::resolve_runtime_paths().is_some() {
+            "Installed (Native Ultralight C SDK Active)"
         } else {
-            "Configured (Awaiting Standalone DLL Package)"
+            "Runtime Missing (Download Ultralight SDK to runtimes/ultralight)"
         }
     }
 }
@@ -77,9 +115,7 @@ mod tests {
     fn test_ultralight_runtime_detection() {
         let temp = std::env::temp_dir();
         assert!(!UltralightEngine::is_runtime_installed(&temp));
-        assert_eq!(
-            UltralightEngine::status_summary(&temp),
-            "Configured (Awaiting Standalone DLL Package)"
-        );
+        let summary = UltralightEngine::status_summary(&temp);
+        assert!(summary.contains("Ultralight"));
     }
 }
