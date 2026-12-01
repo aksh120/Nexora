@@ -9,6 +9,16 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.1.2] - 2026-12-01
+
+### Multi-Engine Stabilization, Controls & All-In-One Installer
+- **All-In-One Setup**: Bundled Ultralight WebKit and Servo Rust runtime engines alongside Nexora Core into a single unified `Nexora-Setup-v0.1.2.exe` installer.
+- **Everyday Controls & Cross-Engine History**: Per-tab WASAPI + DOM mute, zoom persistence across reload/suspension/handoff, native Back/Forward with scroll restoration across Ultralight and Servo.
+- **Smooth Option 1 Scrolling & Play-Intent Gating**: Fractional trackpad delta accumulation, horizontal wheel support, adaptive render cadence throttling, and explicit Play-intent media handoff without `WebView2Loader.dll` dependency.
+- **Persistent Servo Profiles & Crash Recovery**: Shared `--config-dir` vs `--temporary-storage` private isolation, process crash detection with one-click tab reload, and background polling optimization.
+
+---
+
 ## [0.1.0] - 2026-11-07
 
 ### Initial Production Release - Ultra-Lightweight, Streaming-First Desktop Browser
