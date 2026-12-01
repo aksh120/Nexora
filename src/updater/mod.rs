@@ -7,9 +7,16 @@ pub mod detector;
 pub mod installer;
 pub mod banner;
 
-pub use detector::{ReleaseInfo, UpdateDetector};
+pub use detector::{CheckStatus, ReleaseInfo, UpdateDetector};
 pub use installer::UpdateInstaller;
 pub use banner::UpdateBanner;
+
+#[derive(Debug, Clone)]
+pub enum UpdateCheckOutcome {
+    UpdateAvailable(ReleaseInfo),
+    UpToDate { current: String, latest: Option<String> },
+    Error(String),
+}
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -66,8 +73,23 @@ impl UpdateService {
     where
         F: Fn(ReleaseInfo) + Send + 'static,
     {
+        self.check_in_background_with_outcome(false, move |outcome| {
+            if let UpdateCheckOutcome::UpdateAvailable(rel) = outcome {
+                on_update_found(rel);
+            }
+        });
+    }
+
+    /// Spawns an asynchronous background check returning detailed status (Available / Up-to-date / Error).
+    pub fn check_in_background_with_outcome<F>(&self, reset_dismissed: bool, on_complete: F)
+    where
+        F: Fn(UpdateCheckOutcome) + Send + 'static,
+    {
         if self.is_checking.swap(true, Ordering::SeqCst) {
             return; // Check already in flight
+        }
+        if reset_dismissed {
+            self.dismissed.store(false, Ordering::SeqCst);
         }
 
         let owner = self.repo_owner.clone();
@@ -80,25 +102,29 @@ impl UpdateService {
             .name("nexora-update-checker".into())
             .spawn(move || {
                 log::info!("[UpdateService] Querying GitHub releases for {}/{}...", owner, name);
-                match UpdateDetector::check_for_updates(&owner, &name, &current_version) {
-                    Ok(Some(release)) => {
+                let outcome = match UpdateDetector::check_for_updates_detailed(&owner, &name, &current_version) {
+                    Ok(CheckStatus::UpdateAvailable(release)) => {
                         log::info!("[UpdateService] Found update: {}", release.version);
                         if let Ok(mut g) = cached.lock() {
                             *g = Some(release.clone());
                         }
-                        on_update_found(release);
+                        UpdateCheckOutcome::UpdateAvailable(release)
                     }
-                    Ok(None) => {
-                        log::info!("[UpdateService] Current version {} is up to date.", current_version);
+                    Ok(CheckStatus::UpToDate { current, latest }) => {
+                        log::info!("[UpdateService] Current version {} is up to date (latest: {:?}).", current, latest);
                         if let Ok(mut g) = cached.lock() {
                             *g = None;
                         }
+                        UpdateCheckOutcome::UpToDate { current, latest }
                     }
                     Err(e) => {
-                        log::warn!("[UpdateService] Update check failed: {}", e);
+                        let msg = e.to_string();
+                        log::warn!("[UpdateService] Update check failed: {}", msg);
+                        UpdateCheckOutcome::Error(msg)
                     }
-                }
+                };
                 is_checking.store(false, Ordering::SeqCst);
+                on_complete(outcome);
             })
             .expect("Failed to spawn update checker thread");
     }

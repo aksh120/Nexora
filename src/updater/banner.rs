@@ -15,31 +15,34 @@ impl UpdateBanner {
         let _name_escaped = js_escape(&release.name);
         let notes_raw: String = release.body.lines().take(3).collect::<Vec<&str>>().join(" ");
         let notes_escaped = js_escape(&notes_raw);
-        let download_url = release
-            .download_url
-            .as_deref()
-            .unwrap_or("");
+        let download_url = release.download_url.as_deref().unwrap_or("");
         let download_url_escaped = js_escape(download_url);
+        let html_url_escaped = js_escape(&release.html_url);
+        let has_binary = release.download_url.as_deref().map(|u| !u.is_empty()).unwrap_or(false);
+        let action_label = if has_binary { "Update & Restart" } else { "View Release" };
 
         format!(
             r###"(function() {{
-    if (document.getElementById('nexora-update-banner')) return;
+    const existing = document.getElementById('nexora-update-banner');
+    if (existing) existing.remove();
+    const existingStyle = document.getElementById('nexora-update-banner-styles');
+    if (existingStyle) existingStyle.remove();
 
     const banner = document.createElement('div');
     banner.id = 'nexora-update-banner';
     banner.innerHTML = `
         <div class="nexora-banner-wrap">
             <div class="nexora-banner-left">
-                <span class="nexora-badge">UPDATE AVAILABLE</span>
+                <span class="nexora-badge">Update available</span>
                 <span class="nexora-banner-title">Nexora <strong>v{version}</strong> is ready to install</span>
                 <span class="nexora-banner-notes">{notes}</span>
             </div>
             <div class="nexora-banner-actions">
                 <button id="nexora-update-action-btn" class="nexora-btn-primary" onclick="window.__nexora_start_update()">
-                    Update & Restart
+                    {action_label}
                 </button>
                 <button class="nexora-btn-dismiss" onclick="window.__nexora_dismiss_update()" title="Dismiss update notification">
-                    &times;
+                    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
                 </button>
             </div>
         </div>
@@ -47,7 +50,7 @@ impl UpdateBanner {
             <div class="nexora-progress-bar">
                 <div id="nexora-update-progress-fill" class="nexora-progress-fill" style="width: 0%;"></div>
             </div>
-            <div id="nexora-update-status" class="nexora-status-text">Starting download...</div>
+            <div id="nexora-update-status" class="nexora-status-text">Preparing download</div>
         </div>
     `;
 
@@ -60,19 +63,17 @@ impl UpdateBanner {
             left: 0 !important;
             right: 0 !important;
             z-index: 2147483646 !important;
-            background: rgba(15, 15, 18, 0.96) !important;
-            backdrop-filter: blur(16px) !important;
-            border-bottom: 1px solid rgba(225, 29, 72, 0.35) !important;
-            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.6) !important;
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
-            color: #f4f4f5 !important;
+            background: #19191B !important;
+            border-bottom: 1px solid rgba(237, 237, 237, 0.12) !important;
+            font-family: "Segoe UI Variable Text", "Segoe UI", "Inter", -apple-system, BlinkMacSystemFont, sans-serif !important;
+            color: #EDEDED !important;
             padding: 8px 16px !important;
             box-sizing: border-box !important;
-            animation: nexoraBannerSlideDown 0.22s ease-out !important;
+            animation: nexoraBannerSlideDown 200ms cubic-bezier(0.22, 1, 0.36, 1) !important;
         }}
 
         @keyframes nexoraBannerSlideDown {{
-            from {{ transform: translateY(-100%); opacity: 0; }}
+            from {{ transform: translateY(-8px); opacity: 0; }}
             to {{ transform: translateY(0); opacity: 1; }}
         }}
 
@@ -86,35 +87,36 @@ impl UpdateBanner {
         .nexora-banner-left {{
             display: flex !important;
             align-items: center !important;
-            gap: 10px !important;
+            gap: 12px !important;
             overflow: hidden !important;
         }}
 
         .nexora-badge {{
-            background: rgba(225, 29, 72, 0.15) !important;
-            border: 1px solid rgba(225, 29, 72, 0.45) !important;
-            color: #f43f5e !important;
-            padding: 2px 7px !important;
+            background: #19191B !important;
+            border: 1px solid rgba(237, 237, 237, 0.08) !important;
+            color: #A1A1A6 !important;
+            padding: 4px 8px !important;
             border-radius: 4px !important;
-            font-size: 10px !important;
-            font-weight: 700 !important;
-            letter-spacing: 0.5px !important;
+            font-size: 12px !important;
+            font-weight: 500 !important;
             flex-shrink: 0 !important;
         }}
 
         .nexora-banner-title {{
             font-size: 13px !important;
-            color: #e4e4e7 !important;
+            color: #EDEDED !important;
             flex-shrink: 0 !important;
         }}
 
         .nexora-banner-title strong {{
-            color: #ffffff !important;
+            color: #EDEDED !important;
+            font-weight: 500 !important;
+            font-variant-numeric: tabular-nums !important;
         }}
 
         .nexora-banner-notes {{
             font-size: 12px !important;
-            color: #a1a1aa !important;
+            color: #85858B !important;
             white-space: nowrap !important;
             overflow: hidden !important;
             text-overflow: ellipsis !important;
@@ -129,36 +131,45 @@ impl UpdateBanner {
         }}
 
         .nexora-btn-primary {{
-            background: #e11d48 !important;
-            color: #ffffff !important;
-            border: none !important;
-            padding: 5px 12px !important;
-            border-radius: 5px !important;
+            background: #E11D48 !important;
+            color: #FFFFFF !important;
+            border: 1px solid #E11D48 !important;
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12) !important;
+            height: 32px !important;
+            padding: 0 12px !important;
+            border-radius: 6px !important;
             font-size: 12px !important;
-            font-weight: 600 !important;
+            font-weight: 500 !important;
             cursor: pointer !important;
-            transition: all 0.12s ease !important;
+            transition: background-color 150ms cubic-bezier(0.22, 1, 0.36, 1), transform 150ms cubic-bezier(0.22, 1, 0.36, 1) !important;
         }}
 
         .nexora-btn-primary:hover {{
-            background: #be123c !important;
+            background: #BE123C !important;
+            border-color: #BE123C !important;
+        }}
+
+        .nexora-btn-primary:active {{
+            transform: scale(0.98) !important;
         }}
 
         .nexora-btn-dismiss {{
             background: transparent !important;
-            color: #71717a !important;
+            color: #85858B !important;
             border: none !important;
-            font-size: 18px !important;
-            line-height: 1 !important;
-            padding: 4px 6px !important;
+            width: 32px !important;
+            height: 32px !important;
+            display: inline-flex !important;
+            align-items: center !important;
+            justify-content: center !important;
             cursor: pointer !important;
-            border-radius: 4px !important;
-            transition: color 0.12s ease !important;
+            border-radius: 6px !important;
+            transition: color 150ms cubic-bezier(0.22, 1, 0.36, 1), background-color 150ms cubic-bezier(0.22, 1, 0.36, 1) !important;
         }}
 
         .nexora-btn-dismiss:hover {{
-            color: #ffffff !important;
-            background: rgba(255, 255, 255, 0.08) !important;
+            color: #EDEDED !important;
+            background: rgba(237, 237, 237, 0.06) !important;
         }}
 
         .nexora-progress-container {{
@@ -170,7 +181,7 @@ impl UpdateBanner {
 
         .nexora-progress-bar {{
             height: 4px !important;
-            background: #27272a !important;
+            background: #232325 !important;
             border-radius: 2px !important;
             overflow: hidden !important;
             width: 100% !important;
@@ -178,14 +189,15 @@ impl UpdateBanner {
 
         .nexora-progress-fill {{
             height: 100% !important;
-            background: #f43f5e !important;
+            background: #E11D48 !important;
             border-radius: 2px !important;
-            transition: width 0.15s ease !important;
+            transition: width 150ms cubic-bezier(0.22, 1, 0.36, 1) !important;
         }}
 
         .nexora-status-text {{
-            font-size: 11px !important;
-            color: #a1a1aa !important;
+            font-size: 12px !important;
+            font-variant-numeric: tabular-nums !important;
+            color: #A1A1A6 !important;
         }}
     `;
 
@@ -193,10 +205,21 @@ impl UpdateBanner {
     document.body.appendChild(banner);
 
     window.__nexora_start_update = function() {{
+        const downloadUrl = "{download_url}";
+        const releaseUrl = "{html_url}";
+        if (!downloadUrl) {{
+            if (window.chrome && window.chrome.webview && releaseUrl) {{
+                window.chrome.webview.postMessage(JSON.stringify({{
+                    action: "navigate",
+                    url: releaseUrl
+                }}));
+            }}
+            return;
+        }}
         const btn = document.getElementById('nexora-update-action-btn');
         if (btn) {{
             btn.disabled = true;
-            btn.textContent = "Downloading...";
+            btn.textContent = "Downloading";
             btn.style.opacity = "0.7";
         }}
         const prog = document.getElementById('nexora-update-progress-container');
@@ -205,7 +228,7 @@ impl UpdateBanner {
         if (window.chrome && window.chrome.webview) {{
             window.chrome.webview.postMessage(JSON.stringify({{
                 action: "trigger_update",
-                download_url: "{download_url}",
+                download_url: downloadUrl,
                 version: "{version}"
             }}));
         }}
@@ -234,7 +257,9 @@ impl UpdateBanner {
 "###,
             version = version_escaped,
             notes = notes_escaped,
+            action_label = action_label,
             download_url = download_url_escaped,
+            html_url = html_url_escaped,
         )
     }
 
