@@ -111,10 +111,14 @@ impl SmartSuspensionEngine {
         }
     }
 
-    /// Generates lightweight, standalone HTML markup for a suspended tab placeholder
+    /// Generates standalone HTML markup for a suspended tab placeholder
     pub fn generate_suspended_html(tab: &Tab) -> String {
         let title_escaped = html_escape(&tab.title);
         let url_escaped = html_escape(&tab.url);
+        let shared_css = crate::ui::design_system::DesignTokens::shared_css(
+            crate::ui::design_system::DesignTokens::current_is_dark(),
+        );
+        let moon_icon = crate::ui::icons::LucideIcon::Moon.to_svg(16, 1.5, "currentColor");
 
         format!(
             r#"<!DOCTYPE html>
@@ -124,115 +128,67 @@ impl SmartSuspensionEngine {
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Suspended: {title_escaped}</title>
     <style>
-        :root {{
-            --bg-color: #000000;
-            --card-bg: #0C0708;
-            --text-main: #F7F0F1;
-            --text-dim: #997F83;
-            --accent: #E11D48;
-            --accent-hover: #F43F5E;
-            --border: #291518;
-        }}
-        @media (prefers-color-scheme: light) {{
-            :root {{
-                --bg-color: #F3F3F3;
-                --card-bg: #FFFFFF;
-                --text-main: #202124;
-                --text-dim: #5F6368;
-                --accent: #0078D4;
-                --accent-hover: #106EBE;
-                --border: #E0E0E0;
-            }}
-        }}
+        {shared_css}
         body {{
-            margin: 0;
-            padding: 0;
-            height: 100vh;
+            min-height: 100vh;
             display: flex;
             align-items: center;
             justify-content: center;
-            font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
-            background-color: var(--bg-color);
-            color: var(--text-main);
-            user-select: none;
+            padding: 24px;
             cursor: pointer;
-            -webkit-font-smoothing: antialiased;
         }}
         .card {{
-            background-color: var(--card-bg);
-            border: 1px solid var(--border);
-            border-radius: 8px;
-            padding: 32px 40px;
             max-width: 460px;
+            width: 100%;
+            padding: 32px;
             text-align: center;
-            box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 16px;
         }}
         .icon-wrap {{
-            width: 44px;
-            height: 44px;
-            margin: 0 auto 16px auto;
-            border-radius: 50%;
-            background: rgba(225, 29, 72, 0.12);
+            width: 40px;
+            height: 40px;
+            border-radius: var(--radius-md);
+            background: var(--bg-base);
+            border: 1px solid var(--border);
             display: flex;
             align-items: center;
             justify-content: center;
-            color: var(--accent);
+            color: var(--text-secondary);
         }}
         h2 {{
-            margin: 0 0 8px 0;
-            font-size: 17px;
-            font-weight: 600;
+            font-size: 18px;
+            font-weight: 500;
+            color: var(--text-primary);
+            word-break: break-word;
         }}
         .meta-url {{
-            color: var(--text-dim);
-            font-size: 12.5px;
+            color: var(--text-muted);
+            font-family: var(--font-mono);
+            font-size: 12px;
             word-break: break-all;
-            margin-bottom: 20px;
-        }}
-        .badge {{
-            display: inline-block;
-            background: rgba(255, 255, 255, 0.06);
-            color: var(--text-dim);
+            background: var(--bg-base);
             border: 1px solid var(--border);
-            border-radius: 4px;
-            padding: 2px 8px;
-            font-size: 11px;
-            font-weight: 500;
-            margin-bottom: 16px;
-        }}
-        .wake-btn {{
-            background-color: var(--accent);
-            color: #ffffff;
-            border: none;
-            border-radius: 5px;
-            padding: 8px 20px;
-            font-size: 13px;
-            font-weight: 500;
-            cursor: pointer;
-            transition: background-color 0.1s ease;
-        }}
-        .wake-btn:hover {{
-            background-color: var(--accent-hover);
+            border-radius: var(--radius-sm);
+            padding: 8px 12px;
+            width: 100%;
         }}
         .hint {{
-            margin-top: 14px;
-            color: var(--text-dim);
-            font-size: 11.5px;
+            color: var(--text-muted);
+            font-size: 12px;
         }}
     </style>
 </head>
 <body onclick="wakeTab()">
     <div class="card" onclick="event.stopPropagation(); wakeTab();">
-        <div class="icon-wrap">
-            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
-            </svg>
-        </div>
+        <div class="icon-wrap">{moon_icon}</div>
         <div class="badge">Tab Suspended by Nexora</div>
         <h2>{title_escaped}</h2>
         <div class="meta-url">{url_escaped}</div>
-        <button class="wake-btn" onclick="wakeTab()">Wake Tab</button>
-        <div class="hint">Suspended to conserve CPU &amp; RAM. Click anywhere to restore.</div>
+        <button class="btn btn-primary" onclick="wakeTab()">Wake Tab</button>
+        <div class="hint">Suspended to conserve CPU and RAM. Click anywhere to restore</div>
     </div>
     <script>
         function wakeTab() {{

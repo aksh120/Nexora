@@ -161,19 +161,28 @@ impl MemoryGovernor {
             return 0;
         }
 
-        let mut suspended_count = 0;
-        let candidate_ids: Vec<usize> = tab_manager
+        let active_id = tab_manager.active_tab_id();
+        let mut candidates: Vec<(usize, std::time::Instant)> = tab_manager
             .tabs()
             .iter()
-            .filter(|t| !t.is_pinned && !t.is_playing_audio && !t.is_suspended())
-            .map(|t| t.id)
+            .filter(|t| {
+                Some(t.id) != active_id
+                    && !t.is_pinned
+                    && !t.is_playing_audio
+                    && !t.has_active_pip
+                    && !t.is_suspended()
+            })
+            .map(|t| (t.id, t.last_accessed))
             .collect();
 
-        let active_id = tab_manager.active_tab_id();
-        for id in candidate_ids {
-            if Some(id) == active_id {
-                continue; // Never hibernate the active tab
-            }
+        // Keep the most recently used inactive tab ready; suspend oldest inactive tabs first
+        candidates.sort_by_key(|&(_, accessed)| accessed);
+        if candidates.len() > 1 {
+            candidates.pop();
+        }
+
+        let mut suspended_count = 0;
+        for (id, _) in candidates {
             if tab_manager.suspend_tab(id) {
                 suspended_count += 1;
             }
@@ -245,5 +254,28 @@ mod tests {
         assert_eq!(monitor.calculate_adaptive_timeout(base_timeout, MemoryPressureLevel::Normal), 10);
         assert_eq!(monitor.calculate_adaptive_timeout(base_timeout, MemoryPressureLevel::Moderate), 5);
         assert_eq!(monitor.calculate_adaptive_timeout(base_timeout, MemoryPressureLevel::Critical), 3);
+    }
+
+    #[test]
+    fn test_memory_governor_preserves_most_recent_inactive_tab() {
+        use crate::tabs::TabManager;
+        let mut tabs = TabManager::new();
+        let t_old = tabs.create_tab("https://oldest.example", Some("Oldest"));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let t_mru = tabs.create_tab("https://recent.example", Some("MRU"));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let t_active = tabs.create_tab("https://active.example", Some("Active"));
+        tabs.switch_tab(t_active);
+
+        let gov = MemoryGovernor::new(crate::app::config::MemoryGovernorConfig {
+            enabled: true,
+            pressure_threshold_percent: 100,
+            auto_trim_working_set: false,
+            max_tab_idle_seconds: 1,
+        });
+        let _reclaimed = gov.check_and_reclaim(&mut tabs);
+        assert!(tabs.get_tab(t_old).unwrap().is_suspended(), "oldest tab should suspend");
+        assert!(!tabs.get_tab(t_mru).unwrap().is_suspended(), "MRU inactive tab must remain warm");
+        assert!(!tabs.get_tab(t_active).unwrap().is_suspended(), "active tab must stay awake");
     }
 }
