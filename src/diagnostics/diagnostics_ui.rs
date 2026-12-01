@@ -37,6 +37,8 @@ pub struct DiagnosticsSnapshot {
     pub db_wal_active: bool,
     pub cache_limit_mb: usize,
     pub streaming_engine_mode: String,
+    pub engine_variant: crate::app::config::StreamingEngineMode,
+    pub privacy_guard_active: bool,
 }
 
 impl DiagnosticsSnapshot {
@@ -73,6 +75,7 @@ impl DiagnosticsSnapshot {
             crate::app::config::StreamingEngineMode::Ultralight => "Option 1: Ultralight (Lightweight WebKit)",
             crate::app::config::StreamingEngineMode::Servo => "Option 2: Servo (Pure Rust Engine)",
         }.to_string();
+        let gpu_caps = crate::media::GpuCapabilities::detect(cfg.hardware_acceleration);
 
         Self {
             host_memory_bytes: if host_ws > 0 { host_ws } else { host_info.working_set_bytes },
@@ -90,13 +93,15 @@ impl DiagnosticsSnapshot {
             suspended_tabs,
             resident_views,
             adblock_stats,
-            gpu_adapter: "NVIDIA GeForce GT 730".to_string(),
-            d3d11_active: true,
+            gpu_adapter: gpu_caps.adapter_name,
+            d3d11_active: cfg.hardware_acceleration && gpu_caps.d3d11_supported,
             priority_boosted,
             db_schema_version: 2,
             db_wal_active: true,
-            cache_limit_mb: 256,
+            cache_limit_mb: cfg.disk_cache_limit_mb as usize,
             streaming_engine_mode: engine_str,
+            engine_variant: cfg.streaming_engine_mode,
+            privacy_guard_active: cfg.ad_block_enabled || cfg.tracker_protection_enabled,
         }
     }
 }
@@ -107,7 +112,7 @@ pub struct DiagnosticsUi;
 impl DiagnosticsUi {
     /// Generates modern, truthful HTML dashboard for diagnostics inspection
     pub fn render_html(snapshot: &DiagnosticsSnapshot) -> String {
-        let shared_css = DesignTokens::shared_css(true);
+        let shared_css = DesignTokens::shared_css(DesignTokens::current_is_dark());
 
         // Memory calculations
         let host_ws_mb = snapshot.host_memory_bytes as f64 / (1024.0 * 1024.0);
@@ -122,7 +127,7 @@ impl DiagnosticsUi {
 
         let pressure_badge = match snapshot.pressure_level {
             MemoryPressureLevel::Normal => "<span class='badge badge-success'>Normal (&lt; 75%)</span>",
-            MemoryPressureLevel::Moderate => "<span class='badge badge-warn'>Moderate (75-85%)</span>",
+            MemoryPressureLevel::Moderate => "<span class='badge badge-warn'>Moderate (75–85%)</span>",
             MemoryPressureLevel::Critical => "<span class='badge badge-danger'>Critical (&gt; 85%)</span>",
         };
 
@@ -135,7 +140,38 @@ impl DiagnosticsUi {
         let webview_mem_str = if snapshot.child_process_count > 0 {
             format!("{:.1} MB ({} child processes)", children_mb, snapshot.child_process_count)
         } else {
-            "Unavailable (In-process or dormant)".to_string()
+            "In-process (0 children)".to_string()
+        };
+
+        let (process_model_str, hw_accel_str, drm_str, swapchain_str) = match snapshot.engine_variant {
+            crate::app::config::StreamingEngineMode::Standard => (
+                "Multi-Controller Views",
+                if snapshot.d3d11_active { "Direct3D 11 NVDEC Active" } else { "Software Fallback" },
+                "Widevine CDM & PlayReady",
+                if snapshot.d3d11_active { "D3D11 Swapchain" } else { "Disabled" },
+            ),
+            crate::app::config::StreamingEngineMode::Ultralight => (
+                "In-Process C SDK FFI",
+                "CPU Surface (Ultralight 1.4)",
+                "Unsupported (No DRM)",
+                "GDI DIB Blit",
+            ),
+            crate::app::config::StreamingEngineMode::Servo => (
+                "Isolated Child Process (WebDriver)",
+                "WebRender ANGLE / D3D11",
+                "Unsupported (No DRM)",
+                "Winit Child Compositor",
+            ),
+        };
+        let privacy_status_badge = if snapshot.privacy_guard_active {
+            "<span class='badge badge-success'>Active</span>"
+        } else {
+            "<span class='badge badge-warn'>Disabled</span>"
+        };
+        let child_tree_kpi = if snapshot.child_process_count > 0 {
+            format!("{:.1} MB", children_mb)
+        } else {
+            "0.0 MB".to_string()
         };
 
         let active_title_escaped = html_escape(&snapshot.active_tab_title);
@@ -144,14 +180,14 @@ impl DiagnosticsUi {
         let total_blocked = snapshot.adblock_stats.total_blocked();
         let version = BrandIdentity::version();
 
-        // Lucide SVG Icons
-        let cpu_icon = LucideIcon::Cpu.to_svg(16, 1.8, "currentColor");
-        let layers_icon = LucideIcon::Layers.to_svg(16, 1.8, "currentColor");
-        let monitor_icon = LucideIcon::Monitor.to_svg(16, 1.8, "currentColor");
-        let shield_icon = LucideIcon::ShieldCheck.to_svg(16, 1.8, "currentColor");
-        let refresh_icon = LucideIcon::RotateCw.to_svg(14, 2.0, "currentColor");
-        let copy_icon = LucideIcon::Copy.to_svg(14, 2.0, "currentColor");
-        let download_icon = LucideIcon::Download.to_svg(14, 2.0, "currentColor");
+        // Lucide SVG Icons (uniform 16px, stroke 1.5)
+        let cpu_icon = LucideIcon::Cpu.to_svg(16, 1.5, "currentColor");
+        let layers_icon = LucideIcon::Layers.to_svg(16, 1.5, "currentColor");
+        let monitor_icon = LucideIcon::Monitor.to_svg(16, 1.5, "currentColor");
+        let shield_icon = LucideIcon::ShieldCheck.to_svg(16, 1.5, "currentColor");
+        let refresh_icon = LucideIcon::RotateCw.to_svg(16, 1.5, "currentColor");
+        let copy_icon = LucideIcon::Copy.to_svg(16, 1.5, "currentColor");
+        let download_icon = LucideIcon::Download.to_svg(16, 1.5, "currentColor");
         let logo_svg = BrandIdentity::monogram_svg(24);
 
         format!(
@@ -165,8 +201,8 @@ impl DiagnosticsUi {
         {shared_css}
 
         body {{
-            padding: 36px 32px 64px 32px;
-            max-width: 1040px;
+            padding: 32px 32px 64px 32px;
+            max-width: 1080px;
             margin: 0 auto;
         }}
 
@@ -174,9 +210,10 @@ impl DiagnosticsUi {
             display: flex;
             align-items: center;
             justify-content: space-between;
-            margin-bottom: 28px;
+            margin-bottom: 24px;
             padding-bottom: 20px;
             border-bottom: 1px solid var(--border);
+            gap: 16px;
         }}
 
         .brand-cluster {{
@@ -186,19 +223,20 @@ impl DiagnosticsUi {
         }}
 
         .brand-title {{
-            font-size: 20px;
-            font-weight: 600;
+            font-size: 24px;
+            font-weight: 500;
             color: var(--text-primary);
-            letter-spacing: -0.2px;
+            line-height: 1.15;
         }}
 
         .badge-version {{
-            font-size: 11px;
+            font-size: 12px;
             font-family: var(--font-mono);
-            padding: 3px 8px;
-            background: rgba(255, 255, 255, 0.06);
+            font-variant-numeric: tabular-nums;
+            padding: 4px 8px;
+            background: var(--bg-surface);
             border: 1px solid var(--border);
-            border-radius: var(--radius-sm);
+            border-radius: var(--radius-xs);
             color: var(--text-secondary);
         }}
 
@@ -208,6 +246,50 @@ impl DiagnosticsUi {
             gap: 8px;
         }}
 
+        .kpi-strip {{
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 16px;
+            margin-bottom: 20px;
+        }}
+
+        @media (max-width: 768px) {{
+            .kpi-strip {{
+                grid-template-columns: repeat(2, 1fr);
+            }}
+        }}
+
+        .kpi-card {{
+            background: var(--bg-surface);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-lg);
+            padding: 16px 20px;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }}
+
+        .kpi-label {{
+            font-size: 12px;
+            color: var(--text-muted);
+        }}
+
+        .kpi-value {{
+            font-family: var(--font-mono);
+            font-variant-numeric: tabular-nums;
+            font-size: 24px;
+            font-weight: 500;
+            line-height: 1.1;
+            color: var(--text-primary);
+        }}
+
+        .kpi-sub {{
+            font-family: var(--font-mono);
+            font-variant-numeric: tabular-nums;
+            font-size: 12px;
+            color: var(--text-secondary);
+        }}
+
         .diag-grid {{
             display: grid;
             grid-template-columns: repeat(2, 1fr);
@@ -215,15 +297,59 @@ impl DiagnosticsUi {
         }}
 
         @media (max-width: 768px) {{
-            .diag-grid {{
+            .kpi-strip {{
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 16px;
+            margin-bottom: 20px;
+        }}
+
+        @media (max-width: 768px) {{
+            .kpi-strip {{
+                grid-template-columns: repeat(2, 1fr);
+            }}
+        }}
+
+        .kpi-card {{
+            background: var(--bg-surface);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-lg);
+            padding: 16px 20px;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }}
+
+        .kpi-label {{
+            font-size: 12px;
+            color: var(--text-muted);
+        }}
+
+        .kpi-value {{
+            font-family: var(--font-mono);
+            font-variant-numeric: tabular-nums;
+            font-size: 24px;
+            font-weight: 500;
+            line-height: 1.1;
+            color: var(--text-primary);
+        }}
+
+        .kpi-sub {{
+            font-family: var(--font-mono);
+            font-variant-numeric: tabular-nums;
+            font-size: 12px;
+            color: var(--text-secondary);
+        }}
+
+        .diag-grid {{
                 grid-template-columns: 1fr;
             }}
         }}
 
         .diag-card {{
-            background: var(--bg-card);
+            background: var(--bg-surface);
             border: 1px solid var(--border);
-            border-radius: var(--radius-md);
+            border-radius: var(--radius-lg);
             overflow: hidden;
             display: flex;
             flex-direction: column;
@@ -232,17 +358,18 @@ impl DiagnosticsUi {
         .diag-card-header {{
             display: flex;
             align-items: center;
-            gap: 10px;
-            padding: 13px 18px;
-            background: rgba(255, 255, 255, 0.02);
+            gap: 8px;
+            padding: 12px 20px;
+            background: var(--bg-deep);
             border-bottom: 1px solid var(--border-subtle);
-            font-size: 13.5px;
-            font-weight: 600;
+            font-size: 14px;
+            font-weight: 500;
             color: var(--text-primary);
         }}
 
         .diag-card-header svg {{
-            color: var(--text-secondary);
+            color: var(--text-muted);
+            flex-shrink: 0;
         }}
 
         .diag-card-body {{
@@ -254,9 +381,10 @@ impl DiagnosticsUi {
             display: flex;
             justify-content: space-between;
             align-items: center;
-            padding: 10px 18px;
-            font-size: 12.5px;
+            padding: 12px 20px;
+            font-size: 13px;
             border-bottom: 1px solid var(--border-subtle);
+            gap: 16px;
         }}
 
         .diag-row:last-child {{
@@ -269,10 +397,11 @@ impl DiagnosticsUi {
 
         .diag-value {{
             font-family: var(--font-mono);
-            font-size: 12.5px;
+            font-variant-numeric: tabular-nums;
+            font-size: 13px;
             color: var(--text-primary);
             text-align: right;
-            font-weight: 500;
+            font-weight: 400;
         }}
 
         .diag-value.truncate {{
@@ -282,59 +411,24 @@ impl DiagnosticsUi {
             white-space: nowrap;
         }}
 
-        .badge {{
-            padding: 2px 7px;
-            border-radius: 4px;
-            font-size: 11.5px;
-            font-weight: 500;
-            background: rgba(255, 255, 255, 0.06);
-            color: var(--text-secondary);
-            border: 1px solid var(--border);
-        }}
-
-        .badge-success {{
-            background: rgba(16, 185, 129, 0.12);
-            color: #34D399;
-            border-color: rgba(16, 185, 129, 0.25);
-        }}
-
-        .badge-warn {{
-            background: rgba(245, 158, 11, 0.12);
-            color: #FBBF24;
-            border-color: rgba(245, 158, 11, 0.25);
-        }}
-
-        .badge-danger {{
-            background: rgba(239, 68, 68, 0.12);
-            color: #F87171;
-            border-color: rgba(239, 68, 68, 0.25);
-        }}
-
         .badge-active {{
             background: var(--accent-dim);
-            color: #FB7185;
-            border-color: rgba(225, 29, 72, 0.3);
+            color: var(--accent);
+            border-color: var(--border);
         }}
 
         #toast {{
             position: fixed;
             bottom: 24px;
             right: 24px;
-            background: var(--bg-card);
-            border: 1px solid var(--border);
+            background: var(--bg-card-hover);
+            border: 1px solid var(--border-strong);
             color: var(--text-primary);
-            padding: 10px 16px;
-            border-radius: var(--radius-sm);
+            padding: 12px 16px;
+            border-radius: var(--radius-md);
             font-size: 13px;
-            box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
             display: none;
             z-index: 1000;
-            animation: fadeIn 0.15s ease;
-        }}
-
-        @keyframes fadeIn {{
-            from {{ opacity: 0; transform: translateY(6px); }}
-            to {{ opacity: 1; transform: translateY(0); }}
         }}
     </style>
 </head>
@@ -361,6 +455,29 @@ impl DiagnosticsUi {
         </div>
     </header>
 
+    <div class="kpi-strip">
+        <div class="kpi-card">
+            <div class="kpi-label">Host working set</div>
+            <div class="kpi-value">{host_ws_mb:.1} MB</div>
+            <div class="kpi-sub">Peak {host_peak_mb:.1} MB</div>
+        </div>
+        <div class="kpi-card">
+            <div class="kpi-label">Child process tree</div>
+            <div class="kpi-value">{child_tree_kpi}</div>
+            <div class="kpi-sub">{child_count} processes</div>
+        </div>
+        <div class="kpi-card">
+            <div class="kpi-label">System memory load</div>
+            <div class="kpi-value">{sys_load_pct}%</div>
+            <div class="kpi-sub">{avail_sys_gb:.1} GB free of {total_sys_gb:.1} GB</div>
+        </div>
+        <div class="kpi-card">
+            <div class="kpi-label">Requests blocked</div>
+            <div class="kpi-value">{total_blocked}</div>
+            <div class="kpi-sub">{block_rate:.1}% of {total_inspected} inspected</div>
+        </div>
+    </div>
+
     <div class="diag-grid">
         <!-- 1. MEMORY OVERVIEW -->
         <div class="diag-card">
@@ -382,7 +499,7 @@ impl DiagnosticsUi {
                     <span class="diag-value">{host_pagefile_mb:.1} MB</span>
                 </div>
                 <div class="diag-row">
-                    <span class="diag-label">WebView2 Renderer Tree</span>
+                    <span class="diag-label">Child Process Tree</span>
                     <span class="diag-value">{webview_mem_str}</span>
                 </div>
                 <div class="diag-row">
@@ -445,7 +562,7 @@ impl DiagnosticsUi {
                 </div>
                 <div class="diag-row">
                     <span class="diag-label">Process Model</span>
-                    <span class="diag-value">Multi-Controller Persistent Views</span>
+                    <span class="diag-value">{process_model_str}</span>
                 </div>
             </div>
         </div>
@@ -458,16 +575,16 @@ impl DiagnosticsUi {
             </div>
             <div class="diag-card-body">
                 <div class="diag-row">
-                    <span class="diag-label">Engine Architecture</span>
-                    <span class="diag-value"><span class="badge badge-success">{streaming_engine_mode}</span></span>
+                    <span class="diag-label">Browser Engine</span>
+                    <span class="diag-value"><span class="badge">{streaming_engine_mode}</span></span>
                 </div>
                 <div class="diag-row">
                     <span class="diag-label">GPU Adapter</span>
                     <span class="diag-value">{gpu_adapter}</span>
                 </div>
                 <div class="diag-row">
-                    <span class="diag-label">Hardware Acceleration</span>
-                    <span class="diag-value"><span class="badge badge-success">Direct3D 11 NVDEC Active</span></span>
+                    <span class="diag-label">Rendering Pipeline</span>
+                    <span class="diag-value">{hw_accel_str}</span>
                 </div>
                 <div class="diag-row">
                     <span class="diag-label">Media Priority Tier</span>
@@ -475,11 +592,11 @@ impl DiagnosticsUi {
                 </div>
                 <div class="diag-row">
                     <span class="diag-label">DRM Content Pipelines</span>
-                    <span class="diag-value"><span class="badge badge-success">Widevine CDM &amp; PlayReady Certified</span></span>
+                    <span class="diag-value">{drm_str}</span>
                 </div>
                 <div class="diag-row">
-                    <span class="diag-label">Hardware Zero-Copy</span>
-                    <span class="diag-value"><span class="badge badge-success">Enabled (D3D11 Swapchain)</span></span>
+                    <span class="diag-label">Surface Presentation</span>
+                    <span class="diag-value">{swapchain_str}</span>
                 </div>
             </div>
         </div>
@@ -493,7 +610,7 @@ impl DiagnosticsUi {
             <div class="diag-card-body">
                 <div class="diag-row">
                     <span class="diag-label">Privacy Guard Status</span>
-                    <span class="diag-value"><span class="badge badge-success">Active (&lt; 15&mu;s Evaluation)</span></span>
+                    <span class="diag-value">{privacy_status_badge}</span>
                 </div>
                 <div class="diag-row">
                     <span class="diag-label">Total Requests Inspected</span>
@@ -636,6 +753,12 @@ impl DiagnosticsUi {
             db_schema_version = snapshot.db_schema_version,
             cache_limit_mb = snapshot.cache_limit_mb,
             streaming_engine_mode = snapshot.streaming_engine_mode.as_str(),
+            process_model_str = process_model_str,
+            hw_accel_str = hw_accel_str,
+            drm_str = drm_str,
+            swapchain_str = swapchain_str,
+            privacy_status_badge = privacy_status_badge,
+            child_tree_kpi = child_tree_kpi,
         )
     }
 }
@@ -683,7 +806,7 @@ mod tests {
         assert!(html.contains("Memory Overview"));
         assert!(html.contains("Tab and Process State"));
         assert!(html.contains("Media and Hardware Acceleration"));
-        assert!(html.contains("Engine Architecture"));
+        assert!(html.contains("Browser Engine"));
         assert!(html.contains("Privacy and Local Storage"));
         assert!(html.contains("Copy JSON"));
         assert!(html.contains("Export Report"));
