@@ -1,6 +1,6 @@
 [package]
 name = "nexora"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 authors = ["Akshat Apoorv"]
 description = "Ultra-Lightweight, Streaming-First Desktop Browser"
@@ -19,10 +19,12 @@ windows = { version = "0.58", features = [
     "Win32_UI_Controls",
     "Win32_Graphics_Gdi",
     "Win32_Graphics_Dwm",
+    "Win32_Graphics_Imaging",
     "Win32_System_Com",
     "Win32_System_LibraryLoader",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
+    "Win32_System_JobObjects",
     "Win32_System_ProcessStatus",
     "Win32_System_Diagnostics_Debug",
     "Win32_System_Diagnostics_ToolHelp",
@@ -31,6 +33,7 @@ windows = { version = "0.58", features = [
     "Win32_Security",
     "Win32_UI_Shell",
     "Win32_Networking_WinInet",
+    "Win32_Media_Audio",
 ] }
 webview2-com = "0.33"
 # rusqlite = { version = "0.32", features = ["bundled-windows"] }
