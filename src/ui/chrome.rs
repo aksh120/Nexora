@@ -4,7 +4,7 @@ use windows::Win32::Graphics::Gdi::{
     AlphaBlend, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateDIBSection, CreateFontW,
     CreatePen, CreateSolidBrush, DeleteDC, DeleteObject, DrawTextW, FillRect, GetDC, LineTo, MoveToEx,
     ReleaseDC, SelectObject, SetBkMode, SetTextColor, AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO,
-    BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, DIB_RGB_COLORS, DT_END_ELLIPSIS, DT_LEFT,
+    BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, DIB_RGB_COLORS, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT,
     DT_SINGLELINE, DT_VCENTER, FW_NORMAL, HBITMAP, HDC, HFONT, PS_SOLID, SRCCOPY, TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -18,7 +18,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::core::error::{NexoraError, Result};
 use crate::tabs::Tab;
-use crate::ui::layout::{BrowserLayout, OMNIBOX_HEIGHT, TAB_BAR_HEIGHT, TOP_CHROME_HEIGHT};
+use crate::ui::layout::{
+    BrowserLayout, TabOrientation, OMNIBOX_HEIGHT, TAB_BAR_HEIGHT, TOOLBAR_HEIGHT, TOP_CHROME_HEIGHT,
+};
 use crate::ui::theme::{rgb, ThemePalette};
 
 pub const IDC_OMNIBOX: usize = 1005;
@@ -73,6 +75,7 @@ pub const ICON_SEARCH_FIND: usize = 39;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChromeHitResult {
     BrandLogo,
+    ToggleSidebar,
     Tab(usize),
     TabClose(usize),
     TabAudio(usize),
@@ -129,7 +132,7 @@ impl BrowserChrome {
                 .into();
 
             let font = CreateFontW(
-                -13, // ~10pt Segoe UI
+                -14, // 14px Segoe UI matching HTML interface scale
                 0,
                 0,
                 0,
@@ -231,6 +234,13 @@ impl BrowserChrome {
         self.is_current_page_bookmarked = bookmarked;
     }
 
+    pub fn set_theme(&mut self, theme: ThemePalette) {
+        self.theme = theme;
+        unsafe {
+            let _ = windows::Win32::Graphics::Gdi::InvalidateRect(self.hwnd_omnibox, None, true);
+        }
+    }
+
     pub fn update_hover(&mut self, new_hover: ChromeHitResult) -> bool {
         if self.hovered_item != new_hover {
             self.hovered_item = new_hover;
@@ -323,16 +333,51 @@ impl BrowserChrome {
             }
 
             let omnibox = layout.omnibox_rect();
-            // Inset edit control inside the rendered omnibox container frame, leaving 28px on left for ShieldCheck
+            // Inset edit control inside the rendered omnibox container frame, leaving 32px on left for ShieldCheck
             let _ = MoveWindow(
                 self.hwnd_omnibox,
-                omnibox.0 + 28,
-                omnibox.1 + 4,
-                omnibox.2 - 36,
-                omnibox.3 - 8,
+                omnibox.0 + 32,
+                omnibox.1 + 6,
+                (omnibox.2 - 40).max(40),
+                (omnibox.3 - 12).max(16),
                 true,
             );
         }
+    }
+
+    fn hit_test_rect(x: i32, y: i32, rect: (i32, i32, i32, i32)) -> bool {
+        x >= rect.0 && x < rect.0 + rect.2 && y >= rect.1 && y < rect.1 + rect.3
+    }
+
+    fn hit_test_toolbar_controls(&self, x: i32, y: i32, layout: &BrowserLayout) -> Option<ChromeHitResult> {
+        if let Some(toggle) = layout.sidebar_toggle_rect() {
+            if Self::hit_test_rect(x, y, toggle) {
+                return Some(ChromeHitResult::ToggleSidebar);
+            }
+        }
+        if Self::hit_test_rect(x, y, layout.back_button_rect()) {
+            return Some(ChromeHitResult::BtnBack);
+        }
+        if Self::hit_test_rect(x, y, layout.forward_button_rect()) {
+            return Some(ChromeHitResult::BtnForward);
+        }
+        if Self::hit_test_rect(x, y, layout.reload_button_rect()) {
+            return Some(ChromeHitResult::BtnReload);
+        }
+        if Self::hit_test_rect(x, y, layout.home_button_rect()) {
+            return Some(ChromeHitResult::BtnHome);
+        }
+        if Self::hit_test_rect(x, y, layout.bookmark_button_rect()) {
+            return Some(ChromeHitResult::BtnBookmark);
+        }
+        if Self::hit_test_rect(x, y, layout.menu_button_rect()) {
+            return Some(ChromeHitResult::BtnMenu);
+        }
+        let omnibox = layout.omnibox_rect();
+        if x >= omnibox.0 + 2 && x <= omnibox.0 + 28 && y >= omnibox.1 && y <= omnibox.1 + omnibox.3 {
+            return Some(ChromeHitResult::BtnShield);
+        }
+        None
     }
 
     pub fn hit_test(
@@ -342,105 +387,133 @@ impl BrowserChrome {
         layout: &BrowserLayout,
         tabs: &[Tab],
     ) -> ChromeHitResult {
-        // 1. Top Title Bar & Tab Strip
-        if y >= 0 && y <= TAB_BAR_HEIGHT {
-            // Brand Logo
-            let logo = layout.brand_logo_rect();
-            if x >= logo.0 && x < logo.0 + logo.2 && y >= logo.1 && y < logo.1 + logo.3 {
-                return ChromeHitResult::BrandLogo;
-            }
+        match layout.orientation {
+            TabOrientation::Horizontal => {
+                // 1. Top Title Bar & Tab Strip
+                if y >= 0 && y <= TAB_BAR_HEIGHT {
+                    if Self::hit_test_rect(x, y, layout.brand_logo_rect()) {
+                        return ChromeHitResult::BrandLogo;
+                    }
+                    let close_rect = layout.caption_close_rect();
+                    if x >= close_rect.0 && x < close_rect.0 + close_rect.2 {
+                        return ChromeHitResult::CaptionClose;
+                    }
+                    let max_rect = layout.caption_maximize_rect();
+                    if x >= max_rect.0 && x < max_rect.0 + max_rect.2 {
+                        return ChromeHitResult::CaptionMaximize;
+                    }
+                    let min_rect = layout.caption_minimize_rect();
+                    if x >= min_rect.0 && x < min_rect.0 + min_rect.2 {
+                        return ChromeHitResult::CaptionMinimize;
+                    }
 
-            // Caption Buttons on Top-Right
-            let close_rect = layout.caption_close_rect();
-            if x >= close_rect.0 && x < close_rect.0 + close_rect.2 {
-                return ChromeHitResult::CaptionClose;
-            }
-            let max_rect = layout.caption_maximize_rect();
-            if x >= max_rect.0 && x < max_rect.0 + max_rect.2 {
-                return ChromeHitResult::CaptionMaximize;
-            }
-            let min_rect = layout.caption_minimize_rect();
-            if x >= min_rect.0 && x < min_rect.0 + min_rect.2 {
-                return ChromeHitResult::CaptionMinimize;
-            }
+                    // Tabs
+                    let rects = layout.calculate_tab_rects_for_tabs(tabs);
+                    for (i, (tx, ty, tw, th)) in rects.iter().enumerate() {
+                        if x >= *tx && x < tx + tw && y >= *ty && y < ty + th {
+                            let tab = &tabs[i];
+                            let tab_id = tab.id;
 
-            // Tabs
-            let rects = layout.calculate_tab_rects_for_tabs(tabs);
-            for (i, (tx, ty, tw, th)) in rects.iter().enumerate() {
-                if x >= *tx && x < tx + tw && y >= *ty && y < ty + th {
-                    let tab = &tabs[i];
-                    let tab_id = tab.id;
+                            if tab.is_pinned {
+                                if tab.is_playing_audio || tab.is_muted {
+                                    return ChromeHitResult::TabAudio(tab_id);
+                                }
+                                return ChromeHitResult::Tab(tab_id);
+                            }
 
-                    if tab.is_pinned {
-                        // In pinned tab: audio button hit if playing or muted
-                        if tab.is_playing_audio || tab.is_muted {
-                            return ChromeHitResult::TabAudio(tab_id);
+                            let has_audio = tab.is_playing_audio || tab.is_muted;
+                            if x >= (tx + tw - 24) {
+                                return ChromeHitResult::TabClose(tab_id);
+                            }
+                            if has_audio && x >= (tx + tw - 44) && x < (tx + tw - 24) {
+                                return ChromeHitResult::TabAudio(tab_id);
+                            }
+                            return ChromeHitResult::Tab(tab_id);
                         }
-                        return ChromeHitResult::Tab(tab_id);
                     }
 
-                    // In normal tab:
-                    let has_audio = tab.is_playing_audio || tab.is_muted;
-                    // Close button is in rightmost 24px of tab
-                    if x >= (tx + tw - 24) {
-                        return ChromeHitResult::TabClose(tab_id);
+                    if Self::hit_test_rect(x, y, layout.new_tab_button_rect_for_tabs(tabs)) {
+                        return ChromeHitResult::NewTab;
                     }
-                    if has_audio && x >= (tx + tw - 44) && x < (tx + tw - 24) {
-                        return ChromeHitResult::TabAudio(tab_id);
+
+                    if x < min_rect.0 {
+                        return ChromeHitResult::TitleBarDrag;
                     }
-                    return ChromeHitResult::Tab(tab_id);
+                }
+
+                // 2. Navigation Toolbar
+                if y > TAB_BAR_HEIGHT && y <= TOP_CHROME_HEIGHT {
+                    if let Some(res) = self.hit_test_toolbar_controls(x, y, layout) {
+                        return res;
+                    }
                 }
             }
+            TabOrientation::Vertical { collapsed } => {
+                // 1. Unified Top Bar (Brand + Sidebar Toggle + Nav + Omnibox + Caption Buttons)
+                if y >= 0 && y <= TOOLBAR_HEIGHT {
+                    if Self::hit_test_rect(x, y, layout.brand_logo_rect()) {
+                        return ChromeHitResult::BrandLogo;
+                    }
+                    let close_rect = layout.caption_close_rect();
+                    if x >= close_rect.0 && x < close_rect.0 + close_rect.2 {
+                        return ChromeHitResult::CaptionClose;
+                    }
+                    let max_rect = layout.caption_maximize_rect();
+                    if x >= max_rect.0 && x < max_rect.0 + max_rect.2 {
+                        return ChromeHitResult::CaptionMaximize;
+                    }
+                    let min_rect = layout.caption_minimize_rect();
+                    if x >= min_rect.0 && x < min_rect.0 + min_rect.2 {
+                        return ChromeHitResult::CaptionMinimize;
+                    }
+                    if let Some(res) = self.hit_test_toolbar_controls(x, y, layout) {
+                        return res;
+                    }
 
-            // New Tab button hit
-            let new_tab_rect = layout.new_tab_button_rect_for_tabs(tabs);
-            if x >= new_tab_rect.0 && x < new_tab_rect.0 + new_tab_rect.2
-                && y >= new_tab_rect.1 && y < new_tab_rect.1 + new_tab_rect.3
-            {
-                return ChromeHitResult::NewTab;
-            }
+                    let omnibox = layout.omnibox_rect();
+                    let in_omnibox = Self::hit_test_rect(x, y, omnibox);
+                    if !in_omnibox && x < min_rect.0 {
+                        return ChromeHitResult::TitleBarDrag;
+                    }
+                }
 
-            // Empty space in tab bar / title bar -> draggable area
-            if x < min_rect.0 {
-                return ChromeHitResult::TitleBarDrag;
-            }
-        }
-
-        // 2. Navigation Toolbar
-        if y > TAB_BAR_HEIGHT && y <= TOP_CHROME_HEIGHT {
-            let back = layout.back_button_rect();
-            if x >= back.0 && x < back.0 + back.2 && y >= back.1 && y < back.1 + back.3 {
-                return ChromeHitResult::BtnBack;
-            }
-
-            let fwd = layout.forward_button_rect();
-            if x >= fwd.0 && x < fwd.0 + fwd.2 && y >= fwd.1 && y < fwd.1 + fwd.3 {
-                return ChromeHitResult::BtnForward;
-            }
-
-            let reload = layout.reload_button_rect();
-            if x >= reload.0 && x < reload.0 + reload.2 && y >= reload.1 && y < reload.1 + reload.3 {
-                return ChromeHitResult::BtnReload;
-            }
-
-            let home = layout.home_button_rect();
-            if x >= home.0 && x < home.0 + home.2 && y >= home.1 && y < home.1 + home.3 {
-                return ChromeHitResult::BtnHome;
-            }
-
-            let bm = layout.bookmark_button_rect();
-            if x >= bm.0 && x < bm.0 + bm.2 && y >= bm.1 && y < bm.1 + bm.3 {
-                return ChromeHitResult::BtnBookmark;
-            }
-
-            let menu = layout.menu_button_rect();
-            if x >= menu.0 && x < menu.0 + menu.2 && y >= menu.1 && y < menu.1 + menu.3 {
-                return ChromeHitResult::BtnMenu;
-            }
-
-            let omnibox = layout.omnibox_rect();
-            if x >= omnibox.0 + 2 && x <= omnibox.0 + 28 && y >= omnibox.1 && y <= omnibox.1 + omnibox.3 {
-                return ChromeHitResult::BtnShield;
+                // 2. Vertical Left Tab Sidebar
+                if let Some(sidebar) = layout.vertical_sidebar_rect() {
+                    if Self::hit_test_rect(x, y, sidebar) {
+                        if let Some(new_tab_rect) = layout.vertical_new_tab_button_rect(tabs.len()) {
+                            if Self::hit_test_rect(x, y, new_tab_rect) {
+                                return ChromeHitResult::NewTab;
+                            }
+                        }
+                        let vrects = layout.calculate_vertical_tab_rects(tabs.len());
+                        for (i, (tx, ty, tw, th)) in vrects.iter().enumerate() {
+                            if i >= tabs.len() {
+                                break;
+                            }
+                            if x >= *tx && x < tx + tw && y >= *ty && y < ty + th {
+                                let tab = &tabs[i];
+                                let tab_id = tab.id;
+                                if collapsed {
+                                    return ChromeHitResult::Tab(tab_id);
+                                }
+                                let has_audio = tab.is_playing_audio || tab.is_muted;
+                                if tab.is_pinned {
+                                    if has_audio && x >= (tx + tw - 26) {
+                                        return ChromeHitResult::TabAudio(tab_id);
+                                    }
+                                    return ChromeHitResult::Tab(tab_id);
+                                }
+                                if x >= (tx + tw - 24) {
+                                    return ChromeHitResult::TabClose(tab_id);
+                                }
+                                if has_audio && x >= (tx + tw - 44) && x < (tx + tw - 24) {
+                                    return ChromeHitResult::TabAudio(tab_id);
+                                }
+                                return ChromeHitResult::Tab(tab_id);
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -456,32 +529,60 @@ impl BrowserChrome {
         is_maximized: bool,
     ) {
         unsafe {
+            let is_vertical = matches!(layout.orientation, TabOrientation::Vertical { .. });
+            let is_collapsed = matches!(layout.orientation, TabOrientation::Vertical { collapsed: true });
+            let sidebar_w = layout.vertical_sidebar_width();
+            let bmp_height = if is_vertical { layout.window_height } else { TOP_CHROME_HEIGHT };
+
             let mem_dc = CreateCompatibleDC(hdc);
-            let mem_bmp = CreateCompatibleBitmap(hdc, layout.window_width, TOP_CHROME_HEIGHT);
+            let mem_bmp = CreateCompatibleBitmap(hdc, layout.window_width, bmp_height);
             let old_bmp = SelectObject(mem_dc, mem_bmp);
             let old_font = SelectObject(mem_dc, self.font);
 
-            // 1. Draw Tab Bar Background
-            let tab_bar_brush = CreateSolidBrush(self.theme.tab_bar_bg);
-            let tab_bar_rect = RECT {
-                left: 0,
-                top: 0,
-                right: layout.window_width,
-                bottom: TAB_BAR_HEIGHT,
-            };
-            FillRect(mem_dc, &tab_bar_rect, tab_bar_brush);
-            let _ = DeleteObject(tab_bar_brush);
+            if is_vertical {
+                // 1. Vertical Mode Backgrounds: Sidebar (left) + Top Toolbar (right of sidebar)
+                let sidebar_brush = CreateSolidBrush(self.theme.tab_bar_bg);
+                let sidebar_bg = RECT {
+                    left: 0,
+                    top: 0,
+                    right: sidebar_w,
+                    bottom: layout.window_height,
+                };
+                FillRect(mem_dc, &sidebar_bg, sidebar_brush);
+                let _ = DeleteObject(sidebar_brush);
 
-            // 2. Draw Toolbar Background
-            let toolbar_brush = CreateSolidBrush(self.theme.toolbar_bg);
-            let toolbar_rect = RECT {
-                left: 0,
-                top: TAB_BAR_HEIGHT,
-                right: layout.window_width,
-                bottom: TOP_CHROME_HEIGHT,
-            };
-            FillRect(mem_dc, &toolbar_rect, toolbar_brush);
-            let _ = DeleteObject(toolbar_brush);
+                let toolbar_brush = CreateSolidBrush(self.theme.toolbar_bg);
+                let toolbar_bg = RECT {
+                    left: sidebar_w,
+                    top: 0,
+                    right: layout.window_width,
+                    bottom: TOOLBAR_HEIGHT,
+                };
+                FillRect(mem_dc, &toolbar_bg, toolbar_brush);
+                let _ = DeleteObject(toolbar_brush);
+            } else {
+                // 1. Draw Tab Bar Background
+                let tab_bar_brush = CreateSolidBrush(self.theme.tab_bar_bg);
+                let tab_bar_rect = RECT {
+                    left: 0,
+                    top: 0,
+                    right: layout.window_width,
+                    bottom: TAB_BAR_HEIGHT,
+                };
+                FillRect(mem_dc, &tab_bar_rect, tab_bar_brush);
+                let _ = DeleteObject(tab_bar_brush);
+
+                // 2. Draw Toolbar Background
+                let toolbar_brush = CreateSolidBrush(self.theme.toolbar_bg);
+                let toolbar_rect = RECT {
+                    left: 0,
+                    top: TAB_BAR_HEIGHT,
+                    right: layout.window_width,
+                    bottom: TOP_CHROME_HEIGHT,
+                };
+                FillRect(mem_dc, &toolbar_rect, toolbar_brush);
+                let _ = DeleteObject(toolbar_brush);
+            }
 
             // 3. Draw Divider Line / Sliding Page Loader below toolbar
             let is_active_loading = self.is_loading
@@ -490,250 +591,426 @@ impl BrowserChrome {
             let div_pen = CreatePen(PS_SOLID, 1, self.theme.divider_color);
             let old_pen = SelectObject(mem_dc, div_pen);
 
+            let (loader_left, loader_right, loader_bottom) = if is_vertical {
+                (sidebar_w, layout.window_width, TOOLBAR_HEIGHT)
+            } else {
+                (0, layout.window_width, TOP_CHROME_HEIGHT)
+            };
+
+            if is_vertical {
+                let _ = MoveToEx(mem_dc, sidebar_w - 1, 0, None);
+                let _ = LineTo(mem_dc, sidebar_w - 1, layout.window_height);
+            }
+
             if show_loader {
-                let loader_top = TOP_CHROME_HEIGHT - 3;
-                let loader_bottom = TOP_CHROME_HEIGHT;
-                let track_brush = CreateSolidBrush(rgb(24, 24, 30));
+                let loader_top = loader_bottom - 2;
+                let span_w = (loader_right - loader_left).max(40) as f32;
+                let track_brush = CreateSolidBrush(self.theme.divider_color);
                 let track_rect = RECT {
-                    left: 0,
+                    left: loader_left,
                     top: loader_top,
-                    right: layout.window_width,
+                    right: loader_right,
                     bottom: loader_bottom,
                 };
                 FillRect(mem_dc, &track_rect, track_brush);
                 let _ = DeleteObject(track_brush);
 
-                if self.loader_completed_fade > 0 && !is_active_loading {
-                    let done_brush = CreateSolidBrush(self.theme.accent_color);
-                    let done_rect = RECT {
-                        left: 0,
-                        top: loader_top,
-                        right: layout.window_width,
-                        bottom: loader_bottom,
-                    };
-                    FillRect(mem_dc, &done_rect, done_brush);
-                    let _ = DeleteObject(done_brush);
+                let prog_w = if self.loader_completed_fade > 0 && !is_active_loading {
+                    loader_right - loader_left
                 } else {
-                    let width_f = layout.window_width as f32;
-                    let prog_w = ((width_f * self.loader_progress.clamp(0.08, 0.95)) as i32).max(40);
-                    let base_brush = CreateSolidBrush(self.theme.accent_color);
-                    let base_rect = RECT {
-                        left: 0,
-                        top: loader_top,
-                        right: prog_w,
-                        bottom: loader_bottom,
-                    };
-                    FillRect(mem_dc, &base_rect, base_brush);
-                    let _ = DeleteObject(base_brush);
-
-                    let shimmer_len = (width_f * 0.28).max(90.0);
-                    let cycle = (self.loader_anim_tick % 90) as f32 / 90.0;
-                    let sweep_start = -shimmer_len + (width_f + shimmer_len) * cycle;
-                    let s_left = sweep_start.clamp(0.0, prog_w as f32) as i32;
-                    let s_right = (sweep_start + shimmer_len).clamp(0.0, prog_w as f32) as i32;
-                    if s_right > s_left {
-                        let shimmer_brush = CreateSolidBrush(rgb(251, 113, 133));
-                        let shimmer_rect = RECT {
-                            left: s_left,
-                            top: loader_top,
-                            right: s_right,
-                            bottom: loader_bottom,
-                        };
-                        FillRect(mem_dc, &shimmer_rect, shimmer_brush);
-                        let _ = DeleteObject(shimmer_brush);
-                    }
-                }
+                    ((span_w * self.loader_progress.clamp(0.08, 0.95)) as i32).max(40)
+                };
+                let bar_brush = CreateSolidBrush(self.theme.accent_color);
+                let bar_rect = RECT {
+                    left: loader_left,
+                    top: loader_top,
+                    right: loader_left + prog_w,
+                    bottom: loader_bottom,
+                };
+                FillRect(mem_dc, &bar_rect, bar_brush);
+                let _ = DeleteObject(bar_brush);
             } else {
-                let _ = MoveToEx(mem_dc, 0, TOP_CHROME_HEIGHT - 1, None);
-                let _ = LineTo(mem_dc, layout.window_width, TOP_CHROME_HEIGHT - 1);
+                let _ = MoveToEx(mem_dc, loader_left, loader_bottom - 1, None);
+                let _ = LineTo(mem_dc, loader_right, loader_bottom - 1);
             }
 
             // 4. Render Brand Logo (Official Orbital Ribbon N from Master Vector Atlas)
             let logo = layout.brand_logo_rect();
             Self::draw_atlas_icon(mem_dc, self.atlas_dc, ICON_LOGO, logo.0, logo.1, logo.2, logo.3);
 
-            // 5. Render Tabs
-            let tab_rects = layout.calculate_tab_rects_for_tabs(tabs);
             SetBkMode(mem_dc, TRANSPARENT);
-
-            for (i, tab) in tabs.iter().enumerate() {
-                if i >= tab_rects.len() {
-                    break;
-                }
-                let (tx, ty, tw, th) = tab_rects[i];
-                let is_active = Some(tab.id) == active_tab_id;
-                let is_hovered = self.hovered_item == ChromeHitResult::Tab(tab.id);
-
-                let tab_bg = if is_active {
-                    self.theme.tab_active_bg
-                } else if is_hovered {
-                    self.theme.tab_hover_bg
-                } else {
-                    self.theme.tab_inactive_bg
+            if is_vertical && !is_collapsed {
+                SetTextColor(mem_dc, self.theme.tab_text_active);
+                let mut brand_txt: Vec<u16> = "Nexora".encode_utf16().chain(std::iter::once(0)).collect();
+                let mut brand_rect = RECT {
+                    left: logo.0 + logo.2 + 8,
+                    top: 0,
+                    right: sidebar_w - 8,
+                    bottom: TOOLBAR_HEIGHT,
                 };
+                let blen = brand_txt.len() - 1;
+                DrawTextW(mem_dc, &mut brand_txt[..blen], &mut brand_rect, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            }
 
-                let brush = CreateSolidBrush(tab_bg);
-                let r = RECT {
-                    left: tx,
-                    top: ty,
-                    right: tx + tw,
-                    bottom: ty + th,
-                };
-                FillRect(mem_dc, &r, brush);
-                let _ = DeleteObject(brush);
+            if let Some(toggle_rect) = layout.sidebar_toggle_rect() {
+                let is_toggle_hover = self.hovered_item == ChromeHitResult::ToggleSidebar;
+                Self::render_sidebar_toggle_button(
+                    mem_dc,
+                    toggle_rect,
+                    is_toggle_hover,
+                    self.theme.button_hover_bg,
+                    self.theme.tab_text_active,
+                    is_collapsed,
+                );
+            }
 
-                // Active tab top accent line
-                if is_active {
-                    let accent_pen = CreatePen(PS_SOLID, 2, self.theme.accent_color);
-                    let _ = SelectObject(mem_dc, accent_pen);
-                    let _ = MoveToEx(mem_dc, tx, ty, None);
-                    let _ = LineTo(mem_dc, tx + tw, ty);
-                    let _ = SelectObject(mem_dc, div_pen);
-                    let _ = DeleteObject(accent_pen);
-                }
-
-                if tab.is_pinned {
-                    // Pinned tab rendering (compact 38px width, centered icon, no close button)
-                    let has_audio = tab.is_playing_audio || tab.is_muted;
-                    let is_audio_hover = self.hovered_item == ChromeHitResult::TabAudio(tab.id);
-                    let icon_cx = tx + (tw - 16) / 2;
-                    let icon_cy = ty + (th - 16) / 2;
-
-                    if has_audio {
-                        let audio_idx = if tab.is_muted {
-                            if is_audio_hover { ICON_VOLUMEX_HOVER } else { ICON_VOLUMEX_NORMAL }
-                        } else {
-                            if is_audio_hover { ICON_VOLUME2_HOVER } else { ICON_VOLUME2_NORMAL }
-                        };
-                        Self::draw_atlas_icon(mem_dc, self.atlas_dc, audio_idx, icon_cx, icon_cy, 16, 16);
-                    } else {
-                        let pin_idx = if is_hovered { ICON_PIN_HOVER } else { ICON_PIN_NORMAL };
-                        Self::draw_atlas_icon(mem_dc, self.atlas_dc, pin_idx, icon_cx, icon_cy, 16, 16);
+            // 5. Render Tabs & New Tab Button (Horizontal Strip OR Vertical Left Sidebar)
+            if is_vertical {
+                let vrects = layout.calculate_vertical_tab_rects(tabs.len());
+                for (i, tab) in tabs.iter().enumerate() {
+                    if i >= vrects.len() {
+                        break;
                     }
-                } else {
-                    // Normal Tab Title Text
-                    let text_color = if is_active {
-                        self.theme.tab_text_active
-                    } else {
-                        self.theme.tab_text_inactive
-                    };
-                    SetTextColor(mem_dc, text_color);
+                    let (tx, ty, tw, th) = vrects[i];
+                    let is_active = Some(tab.id) == active_tab_id;
+                    let is_hovered = self.hovered_item == ChromeHitResult::Tab(tab.id);
 
-                    let mut title = tab.title.clone();
-                    if tab.is_suspended() {
-                        title = format!("[Zz] {}", title);
-                    }
-
-                    let has_audio = tab.is_playing_audio || tab.is_muted;
-                    let right_text_limit = if has_audio {
-                        tx + tw - 44
+                    let tab_bg = if is_active {
+                        self.theme.tab_active_bg
+                    } else if is_hovered {
+                        self.theme.tab_hover_bg
                     } else {
-                        tx + tw - 24
+                        self.theme.tab_inactive_bg
                     };
 
-                    let mut wide_title: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
-                    let mut text_rect = RECT {
-                        left: tx + 10,
+                    let brush = CreateSolidBrush(tab_bg);
+                    let r = RECT {
+                        left: tx,
                         top: ty,
-                        right: right_text_limit,
+                        right: tx + tw,
                         bottom: ty + th,
                     };
-                    let title_slice_len = wide_title.len() - 1;
-                    DrawTextW(
-                        mem_dc,
-                        &mut wide_title[..title_slice_len],
-                        &mut text_rect,
-                        DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
-                    );
+                    FillRect(mem_dc, &r, brush);
+                    let _ = DeleteObject(brush);
 
-                    // Tab Audio Indicator/Button if active audio or muted
-                    if has_audio {
-                        let is_audio_hover = self.hovered_item == ChromeHitResult::TabAudio(tab.id);
-                        let audio_cx = tx + tw - 34;
-                        let audio_cy = ty + th / 2;
-                        if is_audio_hover {
-                            let hover_brush = CreateSolidBrush(self.theme.button_hover_bg);
-                            let r = RECT {
-                                left: audio_cx - 8,
-                                top: audio_cy - 8,
-                                right: audio_cx + 8,
-                                bottom: audio_cy + 8,
+                    // Left crimson accent bar on active vertical tab
+                    if is_active {
+                        let accent_brush = CreateSolidBrush(self.theme.accent_color);
+                        let bar = RECT {
+                            left: tx,
+                            top: ty + 4,
+                            right: tx + 2,
+                            bottom: ty + th - 4,
+                        };
+                        FillRect(mem_dc, &bar, accent_brush);
+                        let _ = DeleteObject(accent_brush);
+                    }
+
+                    let has_audio = tab.is_playing_audio || tab.is_muted;
+                    if is_collapsed {
+                        let icon_cx = tx + (tw - 16) / 2;
+                        let icon_cy = ty + (th - 16) / 2;
+                        if has_audio {
+                            let audio_idx = if tab.is_muted { ICON_VOLUMEX_NORMAL } else { ICON_VOLUME2_NORMAL };
+                            Self::draw_atlas_icon(mem_dc, self.atlas_dc, audio_idx, icon_cx, icon_cy, 16, 16);
+                        } else if tab.is_pinned {
+                            let pin_idx = if is_hovered { ICON_PIN_HOVER } else { ICON_PIN_NORMAL };
+                            Self::draw_atlas_icon(mem_dc, self.atlas_dc, pin_idx, icon_cx, icon_cy, 16, 16);
+                        } else {
+                            let ch = tab
+                                .title
+                                .chars()
+                                .find(|c| c.is_alphanumeric())
+                                .unwrap_or('N')
+                                .to_uppercase()
+                                .collect::<String>();
+                            SetTextColor(mem_dc, if is_active { self.theme.tab_text_active } else { self.theme.tab_text_inactive });
+                            let mut wide_ch: Vec<u16> = ch.encode_utf16().chain(std::iter::once(0)).collect();
+                            let mut ch_rect = RECT { left: tx, top: ty, right: tx + tw, bottom: ty + th };
+                            let clen = wide_ch.len() - 1;
+                            DrawTextW(mem_dc, &mut wide_ch[..clen], &mut ch_rect, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                        }
+                    } else {
+                        let mut text_left = tx + 10;
+                        if tab.is_pinned {
+                            let pin_idx = if is_hovered { ICON_PIN_HOVER } else { ICON_PIN_NORMAL };
+                            Self::draw_atlas_icon(mem_dc, self.atlas_dc, pin_idx, tx + 8, ty + (th - 14) / 2, 14, 14);
+                            text_left = tx + 26;
+                        }
+
+                        SetTextColor(
+                            mem_dc,
+                            if is_active && !tab.is_suspended() {
+                                self.theme.tab_text_active
+                            } else {
+                                self.theme.tab_text_inactive
+                            },
+                        );
+                        let title = tab.title.clone();
+                        let right_text_limit = if tab.is_pinned {
+                            if has_audio { tx + tw - 28 } else { tx + tw - 8 }
+                        } else if has_audio {
+                            tx + tw - 44
+                        } else {
+                            tx + tw - 24
+                        };
+                        let mut wide_title: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+                        let mut text_rect = RECT {
+                            left: text_left,
+                            top: ty,
+                            right: right_text_limit,
+                            bottom: ty + th,
+                        };
+                        let tlen = wide_title.len() - 1;
+                        DrawTextW(mem_dc, &mut wide_title[..tlen], &mut text_rect, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+
+                        if has_audio {
+                            let is_audio_hover = self.hovered_item == ChromeHitResult::TabAudio(tab.id);
+                            let audio_cx = if tab.is_pinned { tx + tw - 14 } else { tx + tw - 34 };
+                            let audio_cy = ty + th / 2;
+                            if is_audio_hover {
+                                let hover_brush = CreateSolidBrush(self.theme.button_hover_bg);
+                                let hr = RECT { left: audio_cx - 8, top: audio_cy - 8, right: audio_cx + 8, bottom: audio_cy + 8 };
+                                FillRect(mem_dc, &hr, hover_brush);
+                                let _ = DeleteObject(hover_brush);
+                            }
+                            let audio_idx = if tab.is_muted {
+                                if is_audio_hover { ICON_VOLUMEX_HOVER } else { ICON_VOLUMEX_NORMAL }
+                            } else {
+                                if is_audio_hover { ICON_VOLUME2_HOVER } else { ICON_VOLUME2_NORMAL }
                             };
+                            Self::draw_atlas_icon(mem_dc, self.atlas_dc, audio_idx, audio_cx - 8, audio_cy - 8, 16, 16);
+                        }
+
+                        if !tab.is_pinned {
+                            let is_close_hovered = self.hovered_item == ChromeHitResult::TabClose(tab.id);
+                            let close_cx = tx + tw - 13;
+                            let close_cy = ty + th / 2;
+                            if is_close_hovered {
+                                let hover_brush = CreateSolidBrush(self.theme.button_hover_bg);
+                                let hr = RECT { left: close_cx - 8, top: close_cy - 8, right: close_cx + 8, bottom: close_cy + 8 };
+                                FillRect(mem_dc, &hr, hover_brush);
+                                let _ = DeleteObject(hover_brush);
+                            }
+                            let close_idx = if is_close_hovered {
+                                ICON_CLOSE_HOVER
+                            } else if is_active {
+                                ICON_CLOSE_ACTIVE
+                            } else {
+                                ICON_CLOSE_NORMAL
+                            };
+                            Self::draw_atlas_icon(mem_dc, self.atlas_dc, close_idx, close_cx - 8, close_cy - 8, 16, 16);
+                        }
+                    }
+                }
+
+                // Vertical tab drag insertion horizontal line
+                if let Some(insert_idx) = self.drag_insert_idx {
+                    let insert_y = if insert_idx == 0 {
+                        vrects.first().map(|r| r.1 - 2).unwrap_or(TOOLBAR_HEIGHT + 6)
+                    } else if insert_idx <= vrects.len() {
+                        let prev = vrects[insert_idx - 1];
+                        prev.1 + prev.3 + 2
+                    } else {
+                        0
+                    };
+                    if insert_y > 0 {
+                        let ins_pen = CreatePen(PS_SOLID, 2, self.theme.accent_color);
+                        let _ = SelectObject(mem_dc, ins_pen);
+                        let _ = MoveToEx(mem_dc, 8, insert_y, None);
+                        let _ = LineTo(mem_dc, sidebar_w - 8, insert_y);
+                        let _ = SelectObject(mem_dc, div_pen);
+                        let _ = DeleteObject(ins_pen);
+                    }
+                }
+
+                // Vertical "+ New Tab" Button
+                if let Some(new_tab) = layout.vertical_new_tab_button_rect(tabs.len()) {
+                    let is_new_tab_hovered = self.hovered_item == ChromeHitResult::NewTab;
+                    let btn_bg = if is_new_tab_hovered {
+                        self.theme.button_hover_bg
+                    } else {
+                        self.theme.tab_inactive_bg
+                    };
+                    let nb_brush = CreateSolidBrush(btn_bg);
+                    let r = RECT {
+                        left: new_tab.0,
+                        top: new_tab.1,
+                        right: new_tab.0 + new_tab.2,
+                        bottom: new_tab.1 + new_tab.3,
+                    };
+                    FillRect(mem_dc, &r, nb_brush);
+                    let _ = DeleteObject(nb_brush);
+
+                    let plus_idx = if is_new_tab_hovered { ICON_PLUS_HOVER } else { ICON_PLUS_NORMAL };
+                    if is_collapsed {
+                        let plus_x = new_tab.0 + (new_tab.2 - 18) / 2;
+                        let plus_y = new_tab.1 + (new_tab.3 - 18) / 2;
+                        Self::draw_atlas_icon(mem_dc, self.atlas_dc, plus_idx, plus_x, plus_y, 18, 18);
+                    } else {
+                        Self::draw_atlas_icon(mem_dc, self.atlas_dc, plus_idx, new_tab.0 + 10, new_tab.1 + (new_tab.3 - 16) / 2, 16, 16);
+                        SetTextColor(mem_dc, self.theme.tab_text_inactive);
+                        let mut label: Vec<u16> = "New Tab".encode_utf16().chain(std::iter::once(0)).collect();
+                        let mut lr = RECT { left: new_tab.0 + 32, top: new_tab.1, right: new_tab.0 + new_tab.2 - 8, bottom: new_tab.1 + new_tab.3 };
+                        let llen = label.len() - 1;
+                        DrawTextW(mem_dc, &mut label[..llen], &mut lr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                    }
+                }
+            } else {
+                // Horizontal Mode Tabs
+                let tab_rects = layout.calculate_tab_rects_for_tabs(tabs);
+
+                for (i, tab) in tabs.iter().enumerate() {
+                    if i >= tab_rects.len() {
+                        break;
+                    }
+                    let (tx, ty, tw, th) = tab_rects[i];
+                    let is_active = Some(tab.id) == active_tab_id;
+                    let is_hovered = self.hovered_item == ChromeHitResult::Tab(tab.id);
+
+                    let tab_bg = if is_active {
+                        self.theme.tab_active_bg
+                    } else if is_hovered {
+                        self.theme.tab_hover_bg
+                    } else {
+                        self.theme.tab_inactive_bg
+                    };
+
+                    let brush = CreateSolidBrush(tab_bg);
+                    let r = RECT {
+                        left: tx,
+                        top: ty,
+                        right: tx + tw,
+                        bottom: ty + th,
+                    };
+                    FillRect(mem_dc, &r, brush);
+                    let _ = DeleteObject(brush);
+
+                    if is_active {
+                        let accent_pen = CreatePen(PS_SOLID, 2, self.theme.accent_color);
+                        let _ = SelectObject(mem_dc, accent_pen);
+                        let _ = MoveToEx(mem_dc, tx, ty, None);
+                        let _ = LineTo(mem_dc, tx + tw, ty);
+                        let _ = SelectObject(mem_dc, div_pen);
+                        let _ = DeleteObject(accent_pen);
+                    }
+
+                    if tab.is_pinned {
+                        let has_audio = tab.is_playing_audio || tab.is_muted;
+                        let is_audio_hover = self.hovered_item == ChromeHitResult::TabAudio(tab.id);
+                        let icon_cx = tx + (tw - 16) / 2;
+                        let icon_cy = ty + (th - 16) / 2;
+
+                        if has_audio {
+                            let audio_idx = if tab.is_muted {
+                                if is_audio_hover { ICON_VOLUMEX_HOVER } else { ICON_VOLUMEX_NORMAL }
+                            } else {
+                                if is_audio_hover { ICON_VOLUME2_HOVER } else { ICON_VOLUME2_NORMAL }
+                            };
+                            Self::draw_atlas_icon(mem_dc, self.atlas_dc, audio_idx, icon_cx, icon_cy, 16, 16);
+                        } else {
+                            let pin_idx = if is_hovered { ICON_PIN_HOVER } else { ICON_PIN_NORMAL };
+                            Self::draw_atlas_icon(mem_dc, self.atlas_dc, pin_idx, icon_cx, icon_cy, 16, 16);
+                        }
+                    } else {
+                        let text_color = if is_active && !tab.is_suspended() {
+                            self.theme.tab_text_active
+                        } else {
+                            self.theme.tab_text_inactive
+                        };
+                        SetTextColor(mem_dc, text_color);
+
+                        let title = tab.title.clone();
+
+                        let has_audio = tab.is_playing_audio || tab.is_muted;
+                        let right_text_limit = if has_audio { tx + tw - 44 } else { tx + tw - 24 };
+
+                        let mut wide_title: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+                        let mut text_rect = RECT {
+                            left: tx + 10,
+                            top: ty,
+                            right: right_text_limit,
+                            bottom: ty + th,
+                        };
+                        let title_slice_len = wide_title.len() - 1;
+                        DrawTextW(
+                            mem_dc,
+                            &mut wide_title[..title_slice_len],
+                            &mut text_rect,
+                            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+                        );
+
+                        if has_audio {
+                            let is_audio_hover = self.hovered_item == ChromeHitResult::TabAudio(tab.id);
+                            let audio_cx = tx + tw - 34;
+                            let audio_cy = ty + th / 2;
+                            if is_audio_hover {
+                                let hover_brush = CreateSolidBrush(self.theme.button_hover_bg);
+                                let r = RECT { left: audio_cx - 8, top: audio_cy - 8, right: audio_cx + 8, bottom: audio_cy + 8 };
+                                FillRect(mem_dc, &r, hover_brush);
+                                let _ = DeleteObject(hover_brush);
+                            }
+                            let audio_idx = if tab.is_muted {
+                                if is_audio_hover { ICON_VOLUMEX_HOVER } else { ICON_VOLUMEX_NORMAL }
+                            } else {
+                                if is_audio_hover { ICON_VOLUME2_HOVER } else { ICON_VOLUME2_NORMAL }
+                            };
+                            Self::draw_atlas_icon(mem_dc, self.atlas_dc, audio_idx, audio_cx - 8, audio_cy - 8, 16, 16);
+                        }
+
+                        let is_close_hovered = self.hovered_item == ChromeHitResult::TabClose(tab.id);
+                        let close_cx = tx + tw - 13;
+                        let close_cy = ty + th / 2;
+                        if is_close_hovered {
+                            let hover_brush = CreateSolidBrush(self.theme.button_hover_bg);
+                            let r = RECT { left: close_cx - 8, top: close_cy - 8, right: close_cx + 8, bottom: close_cy + 8 };
                             FillRect(mem_dc, &r, hover_brush);
                             let _ = DeleteObject(hover_brush);
                         }
-                        let audio_idx = if tab.is_muted {
-                            if is_audio_hover { ICON_VOLUMEX_HOVER } else { ICON_VOLUMEX_NORMAL }
+                        let close_idx = if is_close_hovered {
+                            ICON_CLOSE_HOVER
+                        } else if is_active {
+                            ICON_CLOSE_ACTIVE
                         } else {
-                            if is_audio_hover { ICON_VOLUME2_HOVER } else { ICON_VOLUME2_NORMAL }
+                            ICON_CLOSE_NORMAL
                         };
-                        Self::draw_atlas_icon(mem_dc, self.atlas_dc, audio_idx, audio_cx - 8, audio_cy - 8, 16, 16);
+                        Self::draw_atlas_icon(mem_dc, self.atlas_dc, close_idx, close_cx - 8, close_cy - 8, 16, 16);
                     }
+                }
 
-                    // Tab Close Button (Lucide X with Smooth Subpixel Antialiasing)
-                    let is_close_hovered = self.hovered_item == ChromeHitResult::TabClose(tab.id);
-                    let close_cx = tx + tw - 13;
-                    let close_cy = ty + th / 2;
-                    if is_close_hovered {
-                        let hover_brush = CreateSolidBrush(self.theme.button_hover_bg);
-                        let r = RECT {
-                            left: close_cx - 8,
-                            top: close_cy - 8,
-                            right: close_cx + 8,
-                            bottom: close_cy + 8,
-                        };
-                        FillRect(mem_dc, &r, hover_brush);
-                        let _ = DeleteObject(hover_brush);
-                    }
-                    let close_idx = if is_close_hovered {
-                        ICON_CLOSE_HOVER
-                    } else if is_active {
-                        ICON_CLOSE_ACTIVE
+                if let Some(insert_idx) = self.drag_insert_idx {
+                    let insert_x = if insert_idx == 0 {
+                        if !tab_rects.is_empty() { tab_rects[0].0 } else { 0 }
+                    } else if insert_idx <= tab_rects.len() {
+                        let prev = &tab_rects[insert_idx - 1];
+                        prev.0 + prev.2
                     } else {
-                        ICON_CLOSE_NORMAL
+                        0
                     };
-                    Self::draw_atlas_icon(mem_dc, self.atlas_dc, close_idx, close_cx - 8, close_cy - 8, 16, 16);
+                    if insert_x > 0 {
+                        let ins_pen = CreatePen(PS_SOLID, 2, self.theme.accent_color);
+                        let _ = SelectObject(mem_dc, ins_pen);
+                        let _ = MoveToEx(mem_dc, insert_x, 2, None);
+                        let _ = LineTo(mem_dc, insert_x, TAB_BAR_HEIGHT - 2);
+                        let _ = SelectObject(mem_dc, div_pen);
+                        let _ = DeleteObject(ins_pen);
+                    }
                 }
-            }
 
-            // Draw Drag Insertion Indicator Line if actively dragging a tab
-            if let Some(insert_idx) = self.drag_insert_idx {
-                let insert_x = if insert_idx == 0 {
-                    if !tab_rects.is_empty() { tab_rects[0].0 } else { 0 }
-                } else if insert_idx <= tab_rects.len() {
-                    let prev = &tab_rects[insert_idx - 1];
-                    prev.0 + prev.2
-                } else {
-                    0
-                };
-                if insert_x > 0 {
-                    let ins_pen = CreatePen(PS_SOLID, 2, self.theme.accent_color);
-                    let _ = SelectObject(mem_dc, ins_pen);
-                    let _ = MoveToEx(mem_dc, insert_x, 2, None);
-                    let _ = LineTo(mem_dc, insert_x, TAB_BAR_HEIGHT - 2);
-                    let _ = SelectObject(mem_dc, div_pen);
-                    let _ = DeleteObject(ins_pen);
+                // 6. Render New Tab "+" Button (Lucide Plus)
+                let new_tab = layout.new_tab_button_rect_for_tabs(tabs);
+                let is_new_tab_hovered = self.hovered_item == ChromeHitResult::NewTab;
+                if is_new_tab_hovered {
+                    let hover_brush = CreateSolidBrush(self.theme.button_hover_bg);
+                    let r = RECT { left: new_tab.0, top: new_tab.1, right: new_tab.0 + new_tab.2, bottom: new_tab.1 + new_tab.3 };
+                    FillRect(mem_dc, &r, hover_brush);
+                    let _ = DeleteObject(hover_brush);
                 }
+                let plus_idx = if is_new_tab_hovered { ICON_PLUS_HOVER } else { ICON_PLUS_NORMAL };
+                let plus_x = new_tab.0 + (new_tab.2 - 18) / 2;
+                let plus_y = new_tab.1 + (new_tab.3 - 18) / 2;
+                Self::draw_atlas_icon(mem_dc, self.atlas_dc, plus_idx, plus_x, plus_y, 18, 18);
             }
-
-            // 6. Render New Tab "+" Button (Lucide Plus)
-            let new_tab = layout.new_tab_button_rect_for_tabs(tabs);
-            let is_new_tab_hovered = self.hovered_item == ChromeHitResult::NewTab;
-            if is_new_tab_hovered {
-                let hover_brush = CreateSolidBrush(self.theme.button_hover_bg);
-                let r = RECT {
-                    left: new_tab.0,
-                    top: new_tab.1,
-                    right: new_tab.0 + new_tab.2,
-                    bottom: new_tab.1 + new_tab.3,
-                };
-                FillRect(mem_dc, &r, hover_brush);
-                let _ = DeleteObject(hover_brush);
-            }
-            let plus_idx = if is_new_tab_hovered { ICON_PLUS_HOVER } else { ICON_PLUS_NORMAL };
-            let plus_x = new_tab.0 + (new_tab.2 - 18) / 2;
-            let plus_y = new_tab.1 + (new_tab.3 - 18) / 2;
-            Self::draw_atlas_icon(mem_dc, self.atlas_dc, plus_idx, plus_x, plus_y, 18, 18);
 
             // 7. Render Custom Caption Buttons on Top-Right
             let min_rect = layout.caption_minimize_rect();
@@ -871,24 +1148,81 @@ impl BrowserChrome {
             let _ = SelectObject(mem_dc, old_pen);
             let _ = DeleteObject(div_pen);
 
-            // BitBlt double buffer to screen HDC
-            let _ = BitBlt(
-                hdc,
-                0,
-                0,
-                layout.window_width,
-                TOP_CHROME_HEIGHT,
-                mem_dc,
-                0,
-                0,
-                SRCCOPY,
-            );
+            // BitBlt double buffer to screen HDC (split regions in vertical mode so WebView2 child HWND isn't overdrawn)
+            if is_vertical {
+                let _ = BitBlt(hdc, 0, 0, layout.window_width, TOOLBAR_HEIGHT, mem_dc, 0, 0, SRCCOPY);
+                let _ = BitBlt(
+                    hdc,
+                    0,
+                    TOOLBAR_HEIGHT,
+                    sidebar_w,
+                    (layout.window_height - TOOLBAR_HEIGHT).max(0),
+                    mem_dc,
+                    0,
+                    TOOLBAR_HEIGHT,
+                    SRCCOPY,
+                );
+            } else {
+                let _ = BitBlt(
+                    hdc,
+                    0,
+                    0,
+                    layout.window_width,
+                    TOP_CHROME_HEIGHT,
+                    mem_dc,
+                    0,
+                    0,
+                    SRCCOPY,
+                );
+            }
 
             let _ = SelectObject(mem_dc, old_bmp);
             let _ = SelectObject(mem_dc, old_font);
             let _ = DeleteObject(mem_bmp);
             let _ = DeleteDC(mem_dc);
         }
+    }
+
+    unsafe fn render_sidebar_toggle_button(
+        mem_dc: HDC,
+        rect: (i32, i32, i32, i32),
+        is_hovered: bool,
+        hover_bg: windows::Win32::Foundation::COLORREF,
+        stroke_color: windows::Win32::Foundation::COLORREF,
+        is_collapsed: bool,
+    ) {
+        if is_hovered {
+            let h_brush = CreateSolidBrush(hover_bg);
+            let r = RECT {
+                left: rect.0 + 2,
+                top: rect.1 + 2,
+                right: rect.0 + rect.2 - 2,
+                bottom: rect.1 + rect.3 - 2,
+            };
+            FillRect(mem_dc, &r, h_brush);
+            let _ = DeleteObject(h_brush);
+        }
+
+        // Draw crisp 14x12 sidebar panel icon in GDI (box with vertical split line)
+        let pen = CreatePen(PS_SOLID, 1, stroke_color);
+        let old = SelectObject(mem_dc, pen);
+        let left = rect.0 + (rect.2 - 14) / 2;
+        let top = rect.1 + (rect.3 - 12) / 2;
+        let right = left + 14;
+        let bottom = top + 12;
+
+        let _ = MoveToEx(mem_dc, left, top, None);
+        let _ = LineTo(mem_dc, right, top);
+        let _ = LineTo(mem_dc, right, bottom);
+        let _ = LineTo(mem_dc, left, bottom);
+        let _ = LineTo(mem_dc, left, top);
+
+        let split_x = if is_collapsed { left + 4 } else { left + 6 };
+        let _ = MoveToEx(mem_dc, split_x, top + 1, None);
+        let _ = LineTo(mem_dc, split_x, bottom);
+
+        let _ = SelectObject(mem_dc, old);
+        let _ = DeleteObject(pen);
     }
 
     // --- Vector Icon Atlas Drawing Helpers ---
