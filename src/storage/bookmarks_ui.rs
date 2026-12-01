@@ -1,23 +1,30 @@
 use crate::storage::bookmarks::BookmarkEntry;
+use crate::ui::design_system::DesignTokens;
+use crate::ui::icons::LucideIcon;
 
 pub struct BookmarksUi;
 
 impl BookmarksUi {
     pub fn render_html(bookmarks: &[BookmarkEntry]) -> String {
-        let logo_svg = crate::ui::branding::BrandIdentity::monogram_svg(22);
+        let shared_css = DesignTokens::shared_css(DesignTokens::current_is_dark());
+        let logo_svg = crate::ui::branding::BrandIdentity::monogram_svg(24);
+        let globe_icon = LucideIcon::Globe.to_svg(16, 1.5, "currentColor");
+        let trash_icon = LucideIcon::Trash2.to_svg(16, 1.5, "currentColor");
+        let search_icon = LucideIcon::Search.to_svg(16, 1.5, "currentColor");
+        let empty_icon = LucideIcon::Bookmark.to_svg(16, 1.5, "currentColor");
         let mut bookmark_cards = String::new();
         let total_count = bookmarks.len();
 
         if bookmarks.is_empty() {
-            bookmark_cards.push_str(r###"
+            bookmark_cards.push_str(&format!(
+                r###"
                 <div class="empty-state">
-                    <svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="#70757A" stroke-width="1.75">
-                        <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
-                    </svg>
-                    <h3>No Bookmarks Saved Yet</h3>
-                    <p>Click the Star icon on the address bar or use the Add button above to bookmark your favorite sites.</p>
+                    <div class="empty-icon">{empty_icon}</div>
+                    <h3>No bookmarks saved</h3>
+                    <p>Select Add Bookmark above or press Ctrl+D to save sites</p>
                 </div>
-            "###);
+            "###
+            ));
         } else {
             for bm in bookmarks {
                 let escaped_title = escape_html(&bm.title);
@@ -28,26 +35,17 @@ impl BookmarksUi {
                 bookmark_cards.push_str(&format!(
                     r###"
                     <div class="bookmark-row" data-id="{id}" data-search="{search_term}">
-                        <div class="icon-col">
-                            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#9AA0A6" stroke-width="2">
-                                <circle cx="12" cy="12" r="10"/>
-                                <line x1="2" y1="12" x2="22" y2="12"/>
-                                <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>
-                            </svg>
-                        </div>
+                        <div class="icon-col">{globe_icon}</div>
                         <div class="info-col">
                             <div class="title-text" onclick="openBookmark('{escaped_url}')" title="{escaped_title}">{escaped_title}</div>
                             <div class="url-text">{escaped_domain}</div>
                         </div>
                         <div class="actions-col">
-                            <button class="btn-action" onclick="openBookmark('{escaped_url}')" title="Open in active tab">
+                            <button class="btn btn-sm" onclick="openBookmark('{escaped_url}')" title="Open in active tab">
                                 Open
                             </button>
-                            <button class="btn-icon" onclick="deleteBookmark({id})" title="Delete bookmark">
-                                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
-                                    <polyline points="3 6 5 6 21 6"/>
-                                    <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
-                                </svg>
+                            <button class="btn-icon btn-del" onclick="deleteBookmark({id})" title="Delete bookmark">
+                                {trash_icon}
                             </button>
                         </div>
                     </div>
@@ -56,6 +54,8 @@ impl BookmarksUi {
                     escaped_title = escaped_title,
                     escaped_url = escaped_url,
                     escaped_domain = escaped_domain,
+                    globe_icon = globe_icon,
+                    trash_icon = trash_icon,
                     search_term = format!("{} {}", escaped_title.to_lowercase(), escaped_url.to_lowercase()),
                 ));
             }
@@ -69,64 +69,26 @@ impl BookmarksUi {
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Bookmarks - Nexora</title>
     <style>
-        :root {{
-            --bg-base: #000000;
-            --bg-header: #050304;
-            --bg-card: #0C0708;
-            --bg-hover: #160D0F;
-            --border: #291518;
-            --border-subtle: #190B0D;
-            --border-focus: #E11D48;
-            --text-primary: #F7F0F1;
-            --text-secondary: #997F83;
-            --text-muted: #665256;
-            --accent: #E11D48;
-            --accent-hover: #F43F5E;
-            --danger: #E11D48;
-            --font-stack: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
-        }}
-
-        @media (prefers-color-scheme: light) {{
-            :root {{
-                --bg-base: #F3F3F3;
-                --bg-header: #EBEBEB;
-                --bg-card: #FFFFFF;
-                --bg-hover: #F9F9F9;
-                --border: #E0E0E0;
-                --border-subtle: #EEEEEE;
-                --border-focus: #0078D4;
-                --text-primary: #202124;
-                --text-secondary: #5F6368;
-                --text-muted: #80868B;
-            }}
-        }}
-
-        * {{
-            box-sizing: border-box;
-            margin: 0;
-            padding: 0;
-        }}
+        {shared_css}
 
         body {{
-            font-family: var(--font-stack);
-            background-color: var(--bg-base);
-            color: var(--text-primary);
             min-height: 100vh;
             display: flex;
             flex-direction: column;
-            -webkit-font-smoothing: antialiased;
         }}
 
         .top-bar {{
-            background: var(--bg-header);
+            background: var(--bg-deep);
             border-bottom: 1px solid var(--border);
-            padding: 14px 32px;
+            height: 60px;
+            padding: 0 32px;
             display: flex;
             align-items: center;
             justify-content: space-between;
             position: sticky;
             top: 0;
             z-index: 100;
+            gap: 16px;
         }}
 
         .brand-section {{
@@ -137,16 +99,8 @@ impl BookmarksUi {
 
         .brand-section h1 {{
             font-size: 16px;
-            font-weight: 600;
+            font-weight: 500;
             color: var(--text-primary);
-        }}
-
-        .count-pill {{
-            font-size: 11px;
-            padding: 2px 7px;
-            background: rgba(255, 255, 255, 0.08);
-            border-radius: 4px;
-            color: var(--text-secondary);
         }}
 
         .search-box {{
@@ -155,27 +109,16 @@ impl BookmarksUi {
         }}
 
         .search-box input {{
-            width: 100%;
-            background: var(--bg-card);
-            border: 1px solid var(--border);
-            border-radius: 6px;
-            padding: 7px 12px 7px 34px;
-            color: var(--text-primary);
-            font-size: 13px;
-            outline: none;
-            transition: border-color 0.15s ease;
-        }}
-
-        .search-box input:focus {{
-            border-color: var(--border-focus);
+            padding-left: 36px;
         }}
 
         .search-box svg {{
             position: absolute;
-            left: 10px;
+            left: 12px;
             top: 50%;
             transform: translateY(-50%);
-            stroke: var(--text-muted);
+            color: var(--text-muted);
+            pointer-events: none;
         }}
 
         .header-actions {{
@@ -184,35 +127,9 @@ impl BookmarksUi {
             gap: 8px;
         }}
 
-        .btn {{
-            background: #2D2D2D;
-            border: 1px solid var(--border);
-            color: var(--text-primary);
-            padding: 6px 14px;
-            border-radius: 5px;
-            font-size: 12.5px;
-            font-weight: 500;
-            cursor: pointer;
-            transition: background 0.1s ease;
-        }}
-
-        .btn:hover {{
-            background: #383838;
-        }}
-
-        .btn-primary {{
-            background: var(--accent);
-            border-color: var(--accent);
-            color: #FFFFFF;
-        }}
-
-        .btn-primary:hover {{
-            background: var(--accent-hover);
-        }}
-
         .content-container {{
             flex: 1;
-            padding: 28px 32px 60px 32px;
+            padding: 24px 32px 64px 32px;
             max-width: 900px;
             width: 100%;
             margin: 0 auto;
@@ -220,10 +137,10 @@ impl BookmarksUi {
 
         /* Inline Add Card */
         .add-card {{
-            background: var(--bg-card);
+            background: var(--bg-surface);
             border: 1px solid var(--border);
-            border-radius: 8px;
-            padding: 16px 20px;
+            border-radius: var(--radius-lg);
+            padding: 20px 24px;
             margin-bottom: 20px;
             display: none;
         }}
@@ -234,7 +151,7 @@ impl BookmarksUi {
 
         .add-card h3 {{
             font-size: 14px;
-            font-weight: 600;
+            font-weight: 500;
             margin-bottom: 12px;
             color: var(--text-primary);
         }}
@@ -242,38 +159,23 @@ impl BookmarksUi {
         .form-row {{
             display: flex;
             gap: 12px;
-            margin-bottom: 12px;
-        }}
-
-        .form-row input {{
-            flex: 1;
-            background: var(--bg-base);
-            border: 1px solid var(--border);
-            border-radius: 5px;
-            padding: 7px 10px;
-            color: var(--text-primary);
-            font-size: 13px;
-            outline: none;
-        }}
-
-        .form-row input:focus {{
-            border-color: var(--border-focus);
+            margin-bottom: 16px;
         }}
 
         .bookmarks-list {{
-            background: var(--bg-card);
+            background: var(--bg-surface);
             border: 1px solid var(--border);
-            border-radius: 8px;
+            border-radius: var(--radius-lg);
             overflow: hidden;
         }}
 
         .bookmark-row {{
             display: flex;
             align-items: center;
-            padding: 11px 18px;
+            padding: 12px 20px;
             border-bottom: 1px solid var(--border-subtle);
-            transition: background 0.1s ease;
-            gap: 14px;
+            transition: background-color 150ms var(--ease-out);
+            gap: 12px;
         }}
 
         .bookmark-row:last-child {{
@@ -281,13 +183,16 @@ impl BookmarksUi {
         }}
 
         .bookmark-row:hover {{
-            background: var(--bg-hover);
+            background: var(--bg-card-hover);
         }}
 
         .icon-col {{
+            width: 16px;
             flex-shrink: 0;
             display: flex;
             align-items: center;
+            justify-content: center;
+            color: var(--text-muted);
         }}
 
         .info-col {{
@@ -296,25 +201,24 @@ impl BookmarksUi {
         }}
 
         .title-text {{
-            font-size: 13.5px;
+            font-size: 14px;
             font-weight: 500;
             color: var(--text-primary);
             cursor: pointer;
             white-space: nowrap;
             overflow: hidden;
             text-overflow: ellipsis;
-            transition: color 0.1s ease;
+            transition: color 150ms var(--ease-out);
         }}
 
         .title-text:hover {{
             color: var(--accent);
-            text-decoration: underline;
         }}
 
         .url-text {{
             font-size: 12px;
-            color: var(--text-secondary);
-            margin-top: 1px;
+            color: var(--text-muted);
+            margin-top: 2px;
             white-space: nowrap;
             overflow: hidden;
             text-overflow: ellipsis;
@@ -323,73 +227,40 @@ impl BookmarksUi {
         .actions-col {{
             display: flex;
             align-items: center;
-            gap: 6px;
+            gap: 8px;
             flex-shrink: 0;
         }}
 
-        .btn-action {{
-            background: transparent;
-            border: 1px solid var(--border);
-            color: var(--text-secondary);
-            padding: 4px 10px;
-            border-radius: 4px;
-            font-size: 12px;
-            cursor: pointer;
-            transition: background 0.1s ease, color 0.1s ease;
-        }}
-
-        .btn-action:hover {{
-            background: rgba(255, 255, 255, 0.06);
-            color: var(--text-primary);
-        }}
-
-        .btn-icon {{
-            background: transparent;
-            border: none;
-            color: var(--text-muted);
-            padding: 5px;
-            border-radius: 4px;
-            cursor: pointer;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            transition: color 0.1s ease;
-        }}
-
-        .btn-icon:hover {{
-            color: var(--danger);
+        .btn-del:hover {{
+            color: var(--error);
+            background: var(--error-dim);
         }}
 
         .empty-state {{
-            padding: 60px 20px;
+            padding: 48px 24px;
             text-align: center;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 8px;
+        }}
+
+        .empty-icon {{
+            color: var(--text-muted);
+            display: flex;
+            align-items: center;
+            justify-content: center;
         }}
 
         .empty-state h3 {{
-            font-size: 15px;
+            font-size: 14px;
             font-weight: 500;
             color: var(--text-primary);
-            margin: 12px 0 6px 0;
         }}
 
         .empty-state p {{
             font-size: 13px;
-            color: var(--text-secondary);
-        }}
-
-        #toast {{
-            position: fixed;
-            bottom: 24px;
-            right: 24px;
-            background: #2B2B2B;
-            border: 1px solid var(--border);
-            color: #FFFFFF;
-            padding: 10px 16px;
-            border-radius: 6px;
-            font-size: 13px;
-            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
-            display: none;
-            z-index: 1000;
+            color: var(--text-muted);
         }}
     </style>
 </head>
@@ -398,30 +269,30 @@ impl BookmarksUi {
         <div class="brand-section">
             {logo_svg}
             <h1>Bookmarks</h1>
-            <span class="count-pill">{total_count} Bookmarks</span>
+            <span class="badge num">{total_count} saved</span>
         </div>
 
         <div class="search-box">
-            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-            <input type="text" id="bm-search" placeholder="Search bookmarks" oninput="filterBookmarks(this.value)" />
+            {search_icon}
+            <input type="text" id="bm-search" class="input-text" placeholder="Search bookmarks" oninput="filterBookmarks(this.value)" />
         </div>
 
         <div class="header-actions">
-            <button class="btn btn-primary" onclick="toggleAddForm()">Add Bookmark</button>
+            <button class="btn btn-primary btn-sm" onclick="toggleAddForm()">Add Bookmark</button>
         </div>
     </div>
 
     <div class="content-container">
         <!-- Add Bookmark Form -->
         <div class="add-card" id="add-form">
-            <h3>Add New Bookmark</h3>
+            <h3>Add bookmark</h3>
             <div class="form-row">
-                <input type="text" id="new-title" placeholder="Name" />
-                <input type="text" id="new-url" placeholder="URL (https://...)" />
+                <input type="text" id="new-title" class="input-text" placeholder="Name" />
+                <input type="text" id="new-url" class="input-text" placeholder="https://example.com" />
             </div>
             <div style="display: flex; gap: 8px; justify-content: flex-end;">
-                <button class="btn" onclick="toggleAddForm()">Cancel</button>
-                <button class="btn btn-primary" onclick="submitBookmark()">Save</button>
+                <button class="btn btn-ghost btn-sm" onclick="toggleAddForm()">Cancel</button>
+                <button class="btn btn-primary btn-sm" onclick="submitBookmark()">Save</button>
             </div>
         </div>
 
@@ -430,7 +301,7 @@ impl BookmarksUi {
         </div>
     </div>
 
-    <div id="toast"></div>
+    <div id="toast" class="toast"></div>
 
     <script>
         function showToast(msg) {{
@@ -517,8 +388,10 @@ impl BookmarksUi {
     </script>
 </body>
 </html>"###,
+            shared_css = shared_css,
             total_count = total_count,
             logo_svg = logo_svg,
+            search_icon = search_icon,
             bookmark_cards = bookmark_cards,
         )
     }
@@ -575,7 +448,7 @@ mod tests {
         let html = BookmarksUi::render_html(&items);
         assert!(html.contains("YouTube"));
         assert!(html.contains("GitHub"));
-        assert!(html.contains("2 Bookmarks"));
+        assert!(html.contains("2 saved"));
         assert!(html.contains("openBookmark"));
         assert!(html.contains("deleteBookmark"));
     }
