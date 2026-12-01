@@ -17,6 +17,14 @@ impl TabManager {
     }
 
     pub fn create_tab(&mut self, url: &str, title: Option<&str>) -> usize {
+        self.create_tab_with_privacy(url, title, false)
+    }
+
+    pub fn create_private_tab(&mut self, url: &str, title: Option<&str>) -> usize {
+        self.create_tab_with_privacy(url, title, true)
+    }
+
+    fn create_tab_with_privacy(&mut self, url: &str, title: Option<&str>, is_private: bool) -> usize {
         let id = self.next_tab_id;
         self.next_tab_id += 1;
 
@@ -30,12 +38,13 @@ impl TabManager {
         }
 
         let mut new_tab = Tab::new(id, url, title);
+        new_tab.is_private = is_private;
         new_tab.state = TabState::Active;
 
         self.tabs.push(new_tab);
         self.active_tab_id = Some(id);
 
-        log::info!("Created tab #{} ({})", id, url);
+        log::info!("Created {}tab #{} ({})", if is_private { "private " } else { "" }, id, url);
         id
     }
 
@@ -259,9 +268,9 @@ impl TabManager {
 
     // --- Duplicate Tab ---
     pub fn duplicate_tab(&mut self, id: usize) -> Option<usize> {
-        let (source_idx, source_url, source_title, zoom, muted) = {
+        let (source_idx, source_url, source_title, zoom, muted, is_private) = {
             let (idx, tab) = self.tabs.iter().enumerate().find(|(_, t)| t.id == id)?;
-            (idx, tab.url.clone(), tab.title.clone(), tab.zoom_factor, tab.is_muted)
+            (idx, tab.url.clone(), tab.title.clone(), tab.zoom_factor, tab.is_muted, tab.is_private)
         };
 
         let new_id = self.next_tab_id;
@@ -270,6 +279,7 @@ impl TabManager {
         let mut new_tab = Tab::new(new_id, &source_url, Some(&source_title));
         new_tab.zoom_factor = zoom;
         new_tab.is_muted = muted;
+        new_tab.is_private = is_private;
         new_tab.state = TabState::Inactive;
 
         // Insert immediately after source tab
@@ -535,5 +545,37 @@ mod tests {
         assert_eq!(closed2, vec![t1]);
         assert_eq!(manager.tab_count(), 1);
         assert_eq!(manager.tabs()[0].id, t2);
+    }
+
+    #[test]
+    fn test_cross_engine_history_scroll_and_private_tabs() {
+        use crate::tabs::tab::EngineKind;
+        let mut manager = TabManager::new();
+        let priv_id = manager.create_private_tab("https://article.example/post", Some("Article"));
+        assert!(manager.get_tab(priv_id).unwrap().is_private);
+
+        if let Some(t) = manager.get_tab_mut(priv_id) {
+            t.push_history_for("https://article.example/post", EngineKind::Ultralight);
+            t.update_scroll(0, 640);
+            t.push_history_for("https://youtu.be/xyz", EngineKind::Servo);
+        }
+
+        let (back_entry, _) = manager
+            .get_tab_mut(priv_id)
+            .unwrap()
+            .go_back_with_engine()
+            .unwrap();
+        assert_eq!(back_entry.url, "https://article.example/post");
+        assert_eq!(back_entry.engine, EngineKind::Ultralight);
+        assert_eq!(back_entry.scroll_x, 0);
+        assert_eq!(back_entry.scroll_y, 640);
+
+        let (fwd_entry, _) = manager
+            .get_tab_mut(priv_id)
+            .unwrap()
+            .go_forward_with_engine()
+            .unwrap();
+        assert_eq!(fwd_entry.url, "https://youtu.be/xyz");
+        assert_eq!(fwd_entry.engine, EngineKind::Servo);
     }
 }
