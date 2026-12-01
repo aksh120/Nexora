@@ -19,6 +19,10 @@
 # Nexora local run data (keep out of git)
 AppData/
 EngineData/
+runtimes/
+default/
+installer/payload.zip
+installer/_stage/
 *.db
 *.db-wal
 *.db-shm
