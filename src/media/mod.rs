@@ -1,6 +1,7 @@
 // Video Streaming, Hardware Acceleration and Picture-in-Picture
 #![allow(unused_imports)]
 
+pub mod audio_mute;
 pub mod drm;
 pub mod fullscreen;
 pub mod gpu;
@@ -10,6 +11,8 @@ pub mod player_ui;
 pub mod servo_engine;
 pub mod stream_engine;
 pub mod ultralight_engine;
+
+pub use audio_mute::{mute_js_snippet, set_process_audio_muted};
 
 pub use drm::{DrmDiagnostics, DrmSupportStatus, DrmSystem};
 pub use fullscreen::FullscreenController;
