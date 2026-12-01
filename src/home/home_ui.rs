@@ -6,34 +6,62 @@ use crate::ui::icons::LucideIcon;
 pub struct HomeUi;
 
 impl HomeUi {
-    /// Renders a modern, refined start page for `nexora://home` and `nexora://newtab`.
-    /// Follows clean desktop browser aesthetics with zero futuristic AI clichés.
+    /// Renders the start page for `nexora://home` and `nexora://newtab`.
     pub fn render_html(config: &NexoraConfig, bookmarks: &[BookmarkEntry]) -> String {
         let version = env!("CARGO_PKG_VERSION");
         let default_engine = &config.default_search_engine;
+        let is_dark = DesignTokens::is_dark_for_theme(config.theme);
+        // Servo needs an explicit stroke to paint these icons in dark mode.
+        let icon_ink = if is_dark { "#B7B7BD" } else { "#565961" };
 
-        let search_icon_svg = LucideIcon::Search.to_svg(18, 2.0, "currentColor");
-        let plus_icon_svg = LucideIcon::Plus.to_svg(14, 2.0, "currentColor");
-        let bookmark_icon_svg = LucideIcon::Bookmark.to_svg(14, 2.0, "currentColor");
-        let settings_icon_svg = LucideIcon::Settings.to_svg(14, 2.0, "currentColor");
-        let history_icon_svg = LucideIcon::History.to_svg(14, 2.0, "currentColor");
-        let diagnostics_icon_svg = LucideIcon::Cpu.to_svg(14, 2.0, "currentColor");
-        let arrow_right_svg = LucideIcon::ArrowRight.to_svg(16, 2.0, "#FFFFFF");
-        let logo_svg = crate::ui::branding::BrandIdentity::monogram_svg(36);
-        let shared_css = DesignTokens::shared_css(true);
+        let search_icon_svg = LucideIcon::Search.to_svg(16, 1.5, "#53575C");
+        let plus_icon_svg = LucideIcon::Plus.to_svg(16, 1.5, icon_ink);
+        let bookmark_icon_svg = LucideIcon::Bookmark.to_svg(16, 1.5, icon_ink);
+        let settings_icon_svg = LucideIcon::Settings.to_svg(16, 1.5, "#FFFFFF");
+        let history_icon_svg = LucideIcon::History.to_svg(16, 1.5, "#FFFFFF");
+        let diagnostics_icon_svg = LucideIcon::Cpu.to_svg(16, 1.5, icon_ink);
+        let arrow_right_svg = LucideIcon::ArrowRight.to_svg(16, 1.5, "#FFFFFF");
+        let close_icon_svg = LucideIcon::X.to_svg(16, 1.5, icon_ink);
+        let logo_svg = crate::ui::branding::BrandIdentity::monogram_svg(32);
+        let shared_css = DesignTokens::shared_css(is_dark);
+        let color_scheme = if is_dark { "dark" } else { "light" };
+        let home_css = include_str!("home.css");
+        let shortcut_css = include_str!("shortcut_icons.css");
+        // Cropped display of NASA, ESA, CSA and STScI's NIRCam image of NGC 3324.
+        let wallpaper = include_str!("../../assets/branding/carina_b64.txt");
+
+        let engine_short = match config.streaming_engine_mode {
+            crate::app::config::StreamingEngineMode::Standard => "Standard (WebView2)",
+            crate::app::config::StreamingEngineMode::Ultralight => "Ultralight (WebKit)",
+            crate::app::config::StreamingEngineMode::Servo => "Servo (Rust)",
+        };
+        let shield_status = if config.ad_block_enabled && config.tracker_protection_enabled {
+            "Shield: AdBlock + Tracker"
+        } else if config.ad_block_enabled {
+            "Shield: AdBlock"
+        } else if config.tracker_protection_enabled {
+            "Shield: Tracker"
+        } else {
+            "Shield: Off"
+        };
+        let suspend_status = if config.smart_suspension {
+            format!("Suspend: {}m", config.suspension_timeout_minutes)
+        } else {
+            "Suspend: Off".to_string()
+        };
 
         // Pre-render up to 8 user bookmarks
         let mut bookmarks_html = String::new();
         if bookmarks.is_empty() {
-            bookmarks_html.push_str(r#"
+            bookmarks_html.push_str(&format!(
+                r#"
                 <div class="empty-state">
-                    <div class="empty-icon">
-                        <svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></svg>
-                    </div>
-                    <div class="empty-text">No bookmarks saved yet</div>
-                    <div class="empty-subtext">Click the bookmark icon in the toolbar or press Ctrl+D to bookmark any site.</div>
+                    <div class="empty-icon">{bookmark_icon_svg}</div>
+                    <div><div class="empty-text">No bookmarks yet</div>
+                    <div class="empty-subtext">Press Ctrl+D on a page to save it here.</div></div>
                 </div>
-            "#);
+            "#
+            ));
         } else {
             bookmarks_html.push_str("<div class=\"bookmarks-grid\">");
             for bm in bookmarks.iter().take(8) {
@@ -45,18 +73,18 @@ impl HomeUi {
 
                 bookmarks_html.push_str(&format!(
                     r###"
-                    <div class="bookmark-card" onclick="openUrl('{esc_url}')" title="{esc_title}">
+                    <button class="bookmark-card" data-url="{esc_url}" onclick="openUrl(this.dataset.url)" title="{esc_title}">
                         <div class="site-avatar">{initial}</div>
                         <div class="site-details">
                             <div class="site-title">{esc_title}</div>
                             <div class="site-domain">{esc_domain}</div>
                         </div>
-                    </div>
+                    </button>
                     "###,
                     esc_url = esc_url,
                     esc_title = esc_title,
                     esc_domain = esc_domain,
-                    initial = initial,
+                    initial = html_escape(&initial.to_string()),
                 ));
             }
             bookmarks_html.push_str("</div>");
@@ -64,7 +92,7 @@ impl HomeUi {
 
         format!(
             r###"<!DOCTYPE html>
-<html lang="en">
+<html lang="en" style="color-scheme: {color_scheme}">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -72,381 +100,8 @@ impl HomeUi {
     <style>
         {shared_css}
 
-        body {{
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            min-height: 100vh;
-            padding: 48px 24px 64px 24px;
-        }}
-
-        .home-container {{
-            width: 100%;
-            max-width: 780px;
-            display: flex;
-            flex-direction: column;
-            gap: 36px;
-        }}
-
-        /* Welcome Branding Header */
-        .header-brand {{
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            text-align: center;
-            gap: 12px;
-            margin-top: 24px;
-        }}
-
-        .brand-logo-wrap {{
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            width: 48px;
-            height: 48px;
-            background: var(--bg-surface);
-            border: 1px solid var(--border);
-            border-radius: var(--radius-lg);
-        }}
-
-        .greeting-title {{
-            font-size: 24px;
-            font-weight: 600;
-            color: var(--text-primary);
-            letter-spacing: -0.3px;
-        }}
-
-        .greeting-date {{
-            font-size: 13px;
-            color: var(--text-secondary);
-        }}
-
-        /* Main Search Field */
-        .search-wrapper {{
-            display: flex;
-            flex-direction: column;
-            gap: 8px;
-        }}
-
-        .search-box {{
-            display: flex;
-            align-items: center;
-            background: var(--bg-surface);
-            border: 1px solid var(--border);
-            border-radius: var(--radius-lg);
-            padding: 4px 6px 4px 16px;
-            transition: all 0.15s ease;
-            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.2);
-        }}
-
-        .search-box:focus-within {{
-            border-color: var(--accent);
-            box-shadow: 0 4px 24px rgba(225, 29, 72, 0.12);
-        }}
-
-        .search-icon {{
-            display: flex;
-            align-items: center;
-            color: var(--text-muted);
-            margin-right: 12px;
-            flex-shrink: 0;
-        }}
-
-        .search-input {{
-            flex: 1;
-            background: transparent;
-            border: none;
-            outline: none;
-            font-size: 15px;
-            font-family: var(--font-sans);
-            color: var(--text-primary);
-            padding: 10px 0;
-        }}
-
-        .search-input::placeholder {{
-            color: var(--text-muted);
-        }}
-
-        .search-actions {{
-            display: flex;
-            align-items: center;
-            gap: 8px;
-        }}
-
-        .engine-select {{
-            background: var(--bg-card);
-            border: 1px solid var(--border);
-            border-radius: var(--radius-sm);
-            color: var(--text-secondary);
-            font-size: 12px;
-            padding: 6px 24px 6px 10px;
-            cursor: pointer;
-            outline: none;
-            appearance: none;
-            background-image: url("data:image/svg+xml;charset=UTF-8,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23A1A1AA' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3e%3cpolyline points='6 9 12 15 18 9'%3e%3c/polyline%3e%3c/svg%3e");
-            background-repeat: no-repeat;
-            background-position: right 6px center;
-            background-size: 12px;
-        }}
-
-        .search-submit-btn {{
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            width: 36px;
-            height: 36px;
-            background: var(--accent);
-            border: none;
-            border-radius: var(--radius-sm);
-            cursor: pointer;
-            transition: background 0.12s ease;
-            flex-shrink: 0;
-        }}
-
-        .search-submit-btn:hover {{
-            background: var(--accent-hover);
-        }}
-
-        /* Section Layout */
-        .section-header {{
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            margin-bottom: 12px;
-        }}
-
-        .section-heading {{
-            font-size: 14px;
-            font-weight: 600;
-            color: var(--text-primary);
-            display: flex;
-            align-items: center;
-            gap: 8px;
-        }}
-
-        .section-action {{
-            font-size: 12px;
-            color: var(--text-secondary);
-            cursor: pointer;
-            display: flex;
-            align-items: center;
-            gap: 4px;
-            background: transparent;
-            border: none;
-            padding: 4px 8px;
-            border-radius: var(--radius-sm);
-            transition: all 0.12s ease;
-        }}
-
-        .section-action:hover {{
-            color: var(--text-primary);
-            background: var(--hover-bg);
-        }}
-
-        /* Shortcuts Grid */
-        .shortcuts-grid {{
-            display: grid;
-            grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
-            gap: 12px;
-        }}
-
-        .shortcut-tile {{
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            justify-content: center;
-            gap: 10px;
-            padding: 16px 10px;
-            background: var(--bg-surface);
-            border: 1px solid var(--border);
-            border-radius: var(--radius-md);
-            cursor: pointer;
-            transition: all 0.12s ease;
-            position: relative;
-            text-decoration: none;
-        }}
-
-        .shortcut-tile:hover {{
-            background: var(--bg-card);
-            border-color: rgba(255, 255, 255, 0.15);
-            transform: translateY(-2px);
-        }}
-
-        .shortcut-icon-box {{
-            width: 38px;
-            height: 38px;
-            border-radius: var(--radius-sm);
-            background: var(--bg-card);
-            border: 1px solid var(--border-subtle);
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            font-size: 16px;
-            font-weight: 600;
-            color: var(--text-primary);
-        }}
-
-        .shortcut-name {{
-            font-size: 12px;
-            font-weight: 500;
-            color: var(--text-primary);
-            text-align: center;
-            white-space: nowrap;
-            overflow: hidden;
-            text-overflow: ellipsis;
-            width: 100%;
-        }}
-
-        .shortcut-delete-btn {{
-            position: absolute;
-            top: 4px;
-            right: 4px;
-            width: 18px;
-            height: 18px;
-            border-radius: 50%;
-            background: rgba(0, 0, 0, 0.6);
-            color: var(--text-muted);
-            border: none;
-            display: none;
-            align-items: center;
-            justify-content: center;
-            cursor: pointer;
-            font-size: 11px;
-            line-height: 1;
-        }}
-
-        .shortcut-tile:hover .shortcut-delete-btn {{
-            display: flex;
-        }}
-
-        .shortcut-delete-btn:hover {{
-            background: var(--accent);
-            color: #FFFFFF;
-        }}
-
-        /* Bookmarks Cards */
-        .bookmarks-grid {{
-            display: grid;
-            grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
-            gap: 12px;
-        }}
-
-        .bookmark-card {{
-            display: flex;
-            align-items: center;
-            gap: 12px;
-            padding: 12px 14px;
-            background: var(--bg-surface);
-            border: 1px solid var(--border);
-            border-radius: var(--radius-md);
-            cursor: pointer;
-            transition: all 0.12s ease;
-        }}
-
-        .bookmark-card:hover {{
-            background: var(--bg-card);
-            border-color: rgba(255, 255, 255, 0.15);
-            transform: translateY(-1px);
-        }}
-
-        .site-avatar {{
-            width: 32px;
-            height: 32px;
-            border-radius: var(--radius-sm);
-            background: var(--bg-card);
-            border: 1px solid var(--border-subtle);
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            font-size: 13px;
-            font-weight: 600;
-            color: var(--accent);
-            flex-shrink: 0;
-        }}
-
-        .site-details {{
-            display: flex;
-            flex-direction: column;
-            overflow: hidden;
-        }}
-
-        .site-title {{
-            font-size: 13px;
-            font-weight: 500;
-            color: var(--text-primary);
-            white-space: nowrap;
-            overflow: hidden;
-            text-overflow: ellipsis;
-        }}
-
-        .site-domain {{
-            font-size: 11px;
-            color: var(--text-muted);
-            white-space: nowrap;
-            overflow: hidden;
-            text-overflow: ellipsis;
-        }}
-
-        .empty-state {{
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            text-align: center;
-            padding: 24px;
-            background: var(--bg-surface);
-            border: 1px dashed var(--border);
-            border-radius: var(--radius-md);
-            gap: 6px;
-        }}
-
-        .empty-icon {{
-            color: var(--text-muted);
-            margin-bottom: 2px;
-        }}
-
-        .empty-text {{
-            font-size: 13px;
-            font-weight: 500;
-            color: var(--text-secondary);
-        }}
-
-        .empty-subtext {{
-            font-size: 12px;
-            color: var(--text-muted);
-        }}
-
-        /* Clean Footer */
-        .home-footer {{
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            gap: 16px;
-            margin-top: 20px;
-            padding-top: 20px;
-            border-top: 1px solid var(--border-subtle);
-        }}
-
-        .footer-link {{
-            display: inline-flex;
-            align-items: center;
-            gap: 6px;
-            font-size: 12px;
-            color: var(--text-secondary);
-            text-decoration: none;
-            cursor: pointer;
-            transition: color 0.12s ease;
-        }}
-
-        .footer-link:hover {{
-            color: var(--text-primary);
-        }}
-
-        .footer-dot {{
-            width: 3px;
-            height: 3px;
-            border-radius: 50%;
-            background: var(--border);
-        }}
+        {home_css}
+        {shortcut_css}
 
         /* Modal Dialog */
         .modal-overlay {{
@@ -456,7 +111,6 @@ impl HomeUi {
             right: 0;
             bottom: 0;
             background: rgba(0, 0, 0, 0.65);
-            backdrop-filter: blur(4px);
             display: none;
             align-items: center;
             justify-content: center;
@@ -467,13 +121,12 @@ impl HomeUi {
             width: 100%;
             max-width: 400px;
             background: var(--bg-surface);
-            border: 1px solid var(--border);
-            border-radius: var(--radius-lg);
+            border: 1px solid var(--border-strong);
+            border-radius: var(--radius-panel);
             padding: 24px;
             display: flex;
             flex-direction: column;
             gap: 16px;
-            box-shadow: 0 16px 40px rgba(0, 0, 0, 0.4);
         }}
 
         .modal-header {{
@@ -483,114 +136,98 @@ impl HomeUi {
         }}
 
         .modal-title {{
-            font-size: 15px;
-            font-weight: 600;
+            font-size: 16px;
+            font-weight: 500;
             color: var(--text-primary);
         }}
 
         .modal-footer {{
             display: flex;
             justify-content: flex-end;
-            gap: 10px;
+            gap: 8px;
             margin-top: 8px;
         }}
     </style>
 </head>
 <body>
-    <div class="home-container">
-        <!-- Brand & Greeting Header -->
-        <div class="header-brand">
-            <div class="brand-logo-wrap">
-                {logo_svg}
+    <header class="sky">
+        <img class="sky-photo" src="data:image/jpeg;base64,{wallpaper}" alt="" />
+        <div class="sky-shade"></div>
+        <div class="shell">
+            <div class="masthead">
+                <h1 class="wordmark">{logo_svg} Nexora</h1>
+                <nav class="mast-nav" aria-label="Browser tools">
+                    <button onclick="openUrl('nexora://history')" title="History">{history_icon_svg} History</button>
+                    <button onclick="openUrl('nexora://settings')" title="Settings">{settings_icon_svg} Settings</button>
+                </nav>
             </div>
-            <h1 class="greeting-title" id="greeting-text">Welcome to Nexora</h1>
-            <div class="greeting-date" id="greeting-date"></div>
-        </div>
-
-        <!-- Main Search Field -->
-        <div class="search-wrapper">
-            <div class="search-box">
-                <div class="search-icon">
+            <div class="start">
+                <div class="clock" id="home-clock"></div>
+                <div class="home-date" id="home-date"></div>
+                <form class="search-box" onsubmit="event.preventDefault(); performSearch()" role="search">
                     {search_icon_svg}
-                </div>
-                <input
-                    type="text"
-                    id="search-input"
-                    class="search-input"
-                    placeholder="Search the web or type a URL..."
-                    autocomplete="off"
-                    autofocus
-                />
-                <div class="search-actions">
-                    <select id="engine-select" class="engine-select">
+                    <input id="search-input" class="search-input" aria-label="Search the web or type a URL"
+                        placeholder="Search the web or type a URL" autocomplete="off" autofocus />
+                    <select id="engine-select" class="engine-select" aria-label="Search engine">
                         <option value="Google" {google_sel}>Google</option>
                         <option value="DuckDuckGo" {ddg_sel}>DuckDuckGo</option>
                         <option value="Bing" {bing_sel}>Bing</option>
+                        <option value="Brave" {brave_sel}>Brave</option>
                     </select>
-                    <button class="search-submit-btn" id="search-btn" title="Search">
-                        {arrow_right_svg}
-                    </button>
-                </div>
+                    <button class="search-submit-btn" type="submit" aria-label="Search">{arrow_right_svg}</button>
+                </form>
             </div>
+            <button class="credit" title="Carina Nebula photograph by NASA, ESA, CSA and STScI"
+                onclick="openUrl('https://science.nasa.gov/asset/webb/cosmic-cliffs-in-the-carina-nebula-nircam-image/')">Carina Nebula · Webb</button>
         </div>
-
+    </header>
+    <main class="shell library">
         <!-- Quick Access Shortcuts -->
         <div>
             <div class="section-header">
-                <div class="section-heading">Quick Access</div>
-                <button class="section-action" onclick="showAddShortcutModal()">
-                    {plus_icon_svg} Add Shortcut
+                <h2 class="section-heading">Quick Access</h2>
+                <button id="add-shortcut" class="section-action" onclick="showAddShortcutModal()">
+                    {plus_icon_svg} Add shortcut
                 </button>
             </div>
             <div class="shortcuts-grid" id="shortcuts-grid"></div>
         </div>
 
         <!-- Saved Bookmarks -->
-        <div>
+        <section class="bookmark-section">
             <div class="section-header">
-                <div class="section-heading">
-                    {bookmark_icon_svg} Bookmarks
-                </div>
+                <h2 class="section-heading">Bookmarks</h2>
                 <button class="section-action" onclick="openUrl('nexora://bookmarks')">
                     Manage
                 </button>
             </div>
             {bookmarks_html}
-        </div>
-
-        <!-- Clean Footer Navigation -->
-        <div class="home-footer">
-            <a class="footer-link" onclick="openUrl('nexora://settings')">
-                {settings_icon_svg} Settings
-            </a>
-            <div class="footer-dot"></div>
-            <a class="footer-link" onclick="openUrl('nexora://history')">
-                {history_icon_svg} History
-            </a>
-            <div class="footer-dot"></div>
-            <a class="footer-link" onclick="openUrl('nexora://diagnostics')">
-                {diagnostics_icon_svg} Diagnostics
-            </a>
-            <div class="footer-dot"></div>
-            <span style="font-size: 11px; color: var(--text-muted);">v{version}</span>
-        </div>
-    </div>
+        </section>
+        <footer class="home-footer">
+            <div class="runtime-strip" aria-label="Browser configuration">
+                <button class="runtime-item" onclick="openUrl('nexora://settings')">{engine_short}</button>
+                <button class="runtime-item" onclick="openUrl('nexora://settings')">{shield_status}</button>
+                <button class="runtime-item" onclick="openUrl('nexora://diagnostics')">{diagnostics_icon_svg} {suspend_status}</button>
+            </div>
+            <span class="version">v{version}</span>
+        </footer>
+    </main>
 
     <!-- Add Shortcut Modal -->
     <div class="modal-overlay" id="shortcut-modal">
-        <div class="modal-box">
+        <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="shortcut-heading">
             <div class="modal-header">
-                <div class="modal-title">Add Quick Shortcut</div>
-                <button class="btn btn-ghost btn-sm" onclick="hideAddShortcutModal()">✕</button>
+                <div class="modal-title" id="shortcut-heading">Add shortcut</div>
+                <button class="btn-icon" onclick="hideAddShortcutModal()" title="Close">{close_icon_svg}</button>
             </div>
             <div style="display:flex; flex-direction:column; gap:12px;">
                 <div>
-                    <label style="font-size:12px; color:var(--text-secondary); display:block; margin-bottom:4px;">Site Name</label>
-                    <input type="text" id="modal-name" class="input-text" placeholder="e.g. YouTube" />
+                    <label for="modal-name" style="font-size:12px; color:var(--text-secondary); display:block; margin-bottom:4px;">Name</label>
+                    <input type="text" id="modal-name" class="input-text" placeholder="YouTube" />
                 </div>
                 <div>
-                    <label style="font-size:12px; color:var(--text-secondary); display:block; margin-bottom:4px;">Web Address (URL)</label>
-                    <input type="text" id="modal-url" class="input-text" placeholder="https://..." />
+                    <label for="modal-url" style="font-size:12px; color:var(--text-secondary); display:block; margin-bottom:4px;">Address</label>
+                    <input type="text" id="modal-url" class="input-text" placeholder="https://www.youtube.com" />
                 </div>
             </div>
             <div class="modal-footer">
@@ -612,30 +249,24 @@ impl HomeUi {
             }}
         }}
 
-        // Dynamic Time Greeting
-        function updateGreeting() {{
+        function updateDate() {{
             const now = new Date();
-            const hour = now.getHours();
-            let greeting = "Good evening";
-            if (hour < 12) {{
-                greeting = "Good morning";
-            }} else if (hour < 18) {{
-                greeting = "Good afternoon";
-            }}
-            document.getElementById('greeting-text').textContent = greeting;
-
             const options = {{ weekday: 'long', month: 'long', day: 'numeric' }};
-            document.getElementById('greeting-date').textContent = now.toLocaleDateString(undefined, options);
+            document.getElementById('home-date').textContent = now.toLocaleDateString(undefined, options);
         }}
-        updateGreeting();
+        function updateClock() {{
+            const now = new Date();
+            document.getElementById('home-clock').textContent = now.toLocaleTimeString([], {{ hour: '2-digit', minute: '2-digit', hour12: false }});
+            updateDate();
+            setTimeout(updateClock, (60 - now.getSeconds()) * 1000);
+        }}
+        updateClock();
 
-        // Search Execution
         function performSearch() {{
             const input = document.getElementById('search-input');
             const query = input.value.trim();
             if (!query) return;
 
-            // Direct URL detection
             if (query.startsWith('http://') || query.startsWith('https://') || query.startsWith('nexora://')) {{
                 openUrl(query);
                 return;
@@ -655,20 +286,14 @@ impl HomeUi {
                 searchUrl = 'https://duckduckgo.com/?q=' + encodeURIComponent(query);
             }} else if (engine === 'Bing') {{
                 searchUrl = 'https://www.bing.com/search?q=' + encodeURIComponent(query);
+            }} else if (engine === 'Brave') {{
+                searchUrl = 'https://search.brave.com/search?q=' + encodeURIComponent(query);
             }} else {{
                 searchUrl = 'https://www.google.com/search?q=' + encodeURIComponent(query);
             }}
             openUrl(searchUrl);
         }}
 
-        document.getElementById('search-btn').addEventListener('click', performSearch);
-        document.getElementById('search-input').addEventListener('keydown', (e) => {{
-            if (e.key === 'Enter') {{
-                performSearch();
-            }}
-        }});
-
-        // Shortcuts Management (Stored in localStorage with clean pre-seeds)
         const DEFAULT_SHORTCUTS = [
             {{ name: "YouTube", url: "https://www.youtube.com", initial: "YT" }},
             {{ name: "Twitch", url: "https://www.twitch.tv", initial: "TW" }},
@@ -695,17 +320,32 @@ impl HomeUi {
                 const tile = document.createElement('div');
                 tile.className = 'shortcut-tile';
                 tile.title = s.name + ' (' + s.url + ')';
-                tile.onclick = (e) => {{
-                    if (!e.target.classList.contains('shortcut-delete-btn')) {{
-                        openUrl(s.url);
-                    }}
-                }};
+                const open = document.createElement('button');
+                open.className = 'shortcut-open';
+                open.onclick = () => openUrl(s.url);
 
-                tile.innerHTML = `
-                    <button class="shortcut-delete-btn" title="Remove shortcut" onclick="removeShortcut(${{idx}})">✕</button>
-                    <div class="shortcut-icon-box">${{s.initial || s.name[0].toUpperCase()}}</div>
-                    <div class="shortcut-name">${{s.name}}</div>
-                `;
+                const icon = document.createElement('span');
+                icon.className = 'shortcut-icon-box';
+                icon.setAttribute('aria-hidden', 'true');
+                try {{
+                    const host = new URL(s.url).hostname.toLowerCase().replace(/^www\./, '');
+                    const brands = {{ 'youtube.com':'youtube', 'twitch.tv':'twitch', 'github.com':'github', 'reddit.com':'reddit', 'wikipedia.org':'wikipedia', 'x.com':'x' }};
+                    if (Object.prototype.hasOwnProperty.call(brands, host)) icon.dataset.brand = brands[host];
+                }} catch (_) {{}}
+                if (!icon.dataset.brand) icon.textContent = s.initial || s.name.slice(0, 2).toUpperCase();
+                const name = document.createElement('span');
+                name.className = 'shortcut-name';
+                name.textContent = s.name;
+                open.appendChild(icon);
+                open.appendChild(name);
+                const remove = document.createElement('button');
+                remove.className = 'shortcut-delete-btn';
+                remove.title = 'Remove ' + s.name;
+                remove.setAttribute('aria-label', remove.title);
+                remove.textContent = '×';
+                remove.onclick = () => removeShortcut(idx);
+                tile.appendChild(open);
+                tile.appendChild(remove);
                 grid.appendChild(tile);
             }});
         }}
@@ -726,6 +366,7 @@ impl HomeUi {
             document.getElementById('shortcut-modal').style.display = 'none';
             document.getElementById('modal-name').value = '';
             document.getElementById('modal-url').value = '';
+            document.getElementById('add-shortcut').focus();
         }}
 
         function saveNewShortcut() {{
@@ -743,6 +384,9 @@ impl HomeUi {
             renderShortcuts();
         }}
 
+        document.addEventListener('keydown', e => {{
+            if (e.key === 'Escape' && document.getElementById('shortcut-modal').style.display === 'flex') hideAddShortcutModal();
+        }});
         renderShortcuts();
     </script>
 </body>
@@ -752,14 +396,18 @@ impl HomeUi {
             version = version,
             search_icon_svg = search_icon_svg,
             plus_icon_svg = plus_icon_svg,
-            bookmark_icon_svg = bookmark_icon_svg,
             settings_icon_svg = settings_icon_svg,
             history_icon_svg = history_icon_svg,
             diagnostics_icon_svg = diagnostics_icon_svg,
             arrow_right_svg = arrow_right_svg,
+            close_icon_svg = close_icon_svg,
             google_sel = if default_engine == "Google" { "selected" } else { "" },
             ddg_sel = if default_engine == "DuckDuckGo" { "selected" } else { "" },
             bing_sel = if default_engine == "Bing" { "selected" } else { "" },
+            brave_sel = if default_engine == "Brave" { "selected" } else { "" },
+            engine_short = engine_short,
+            shield_status = shield_status,
+            suspend_status = suspend_status,
             logo_svg = logo_svg,
             bookmarks_html = bookmarks_html,
         )
