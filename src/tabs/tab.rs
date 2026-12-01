@@ -7,6 +7,21 @@ pub enum TabState {
     Suspended,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EngineKind {
+    WebView2,
+    Ultralight,
+    Servo,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HistoryEntry {
+    pub url: String,
+    pub engine: EngineKind,
+    pub scroll_x: i32,
+    pub scroll_y: i32,
+}
+
 #[derive(Debug, Clone)]
 pub struct Tab {
     pub id: usize,
@@ -16,15 +31,18 @@ pub struct Tab {
     pub is_playing_audio: bool,
     pub is_muted: bool,
     pub is_pinned: bool,
+    pub is_private: bool,
     pub is_loading: bool,
     pub zoom_factor: f64,
     pub has_active_pip: bool,
     pub thumbnail_data: Option<Vec<u8>>,
     pub favicon_url: Option<String>,
     pub scroll_position: (i32, i32),
+    pub pending_restore_scroll: Option<(i32, i32)>,
     pub created_at: Instant,
     pub last_accessed: Instant,
     pub history: Vec<String>,
+    pub history_entries: Vec<HistoryEntry>,
     pub history_index: usize,
 }
 
@@ -37,10 +55,18 @@ impl Tab {
             url
         });
 
-        let initial_history = if !url.is_empty() && url != "about:blank" {
-            vec![url.to_string()]
+        let (initial_history, initial_entries) = if !url.is_empty() && url != "about:blank" {
+            (
+                vec![url.to_string()],
+                vec![HistoryEntry {
+                    url: url.to_string(),
+                    engine: EngineKind::WebView2,
+                    scroll_x: 0,
+                    scroll_y: 0,
+                }],
+            )
         } else {
-            Vec::new()
+            (Vec::new(), Vec::new())
         };
 
         Self {
@@ -51,32 +77,73 @@ impl Tab {
             is_playing_audio: false,
             is_muted: false,
             is_pinned: false,
+            is_private: false,
             is_loading: false,
             zoom_factor: 1.0,
             has_active_pip: false,
             thumbnail_data: None,
             favicon_url: None,
             scroll_position: (0, 0),
+            pending_restore_scroll: None,
             created_at: now,
             last_accessed: now,
             history: initial_history,
+            history_entries: initial_entries,
             history_index: 0,
         }
     }
 
+    pub fn update_scroll(&mut self, sx: i32, sy: i32) {
+        self.scroll_position = (sx, sy);
+        if let Some(entry) = self.history_entries.get_mut(self.history_index) {
+            entry.scroll_x = sx;
+            entry.scroll_y = sy;
+        }
+    }
+
     pub fn push_history(&mut self, new_url: &str) {
+        let current_engine = self
+            .history_entries
+            .get(self.history_index)
+            .map(|e| e.engine)
+            .unwrap_or(EngineKind::WebView2);
+        self.push_history_for(new_url, current_engine);
+    }
+
+    pub fn push_history_for(&mut self, new_url: &str, engine: EngineKind) {
         if new_url.is_empty() || new_url == "about:blank" {
             return;
         }
         if !self.history.is_empty() && self.history_index < self.history.len() {
             if self.history[self.history_index] == new_url {
+                if let Some(entry) = self.history_entries.get_mut(self.history_index) {
+                    entry.engine = engine;
+                }
                 return;
             }
-            // Branch history
+            // Save scroll offset on the entry we are leaving before truncating forward stack
+            if let Some(cur) = self.history_entries.get_mut(self.history_index) {
+                cur.scroll_x = self.scroll_position.0;
+                cur.scroll_y = self.scroll_position.1;
+            }
             self.history.truncate(self.history_index + 1);
+            if self.history_entries.len() > self.history_index + 1 {
+                self.history_entries.truncate(self.history_index + 1);
+            }
         }
         self.history.push(new_url.to_string());
+        self.history_entries.push(HistoryEntry {
+            url: new_url.to_string(),
+            engine,
+            scroll_x: 0,
+            scroll_y: 0,
+        });
         self.history_index = self.history.len().saturating_sub(1);
+        self.scroll_position = (0, 0);
+    }
+
+    pub fn current_engine(&self) -> Option<EngineKind> {
+        self.history_entries.get(self.history_index).map(|e| e.engine)
     }
 
     pub fn can_go_back(&self) -> bool {
@@ -88,25 +155,73 @@ impl Tab {
     }
 
     pub fn go_back(&mut self) -> Option<String> {
-        if self.can_go_back() {
-            self.history_index -= 1;
-            let url = self.history[self.history_index].clone();
-            self.url = url.clone();
-            Some(url)
-        } else {
-            None
-        }
+        self.go_back_with_engine().map(|(entry, _)| entry.url)
     }
 
     pub fn go_forward(&mut self) -> Option<String> {
-        if self.can_go_forward() {
-            self.history_index += 1;
-            let url = self.history[self.history_index].clone();
-            self.url = url.clone();
-            Some(url)
+        self.go_forward_with_engine().map(|(entry, _)| entry.url)
+    }
+
+    pub fn go_back_with_engine(&mut self) -> Option<(HistoryEntry, EngineKind)> {
+        if !self.can_go_back() {
+            return None;
+        }
+        let departing_engine = self
+            .history_entries
+            .get(self.history_index)
+            .map(|e| e.engine)
+            .unwrap_or(EngineKind::WebView2);
+        if let Some(cur) = self.history_entries.get_mut(self.history_index) {
+            cur.scroll_x = self.scroll_position.0;
+            cur.scroll_y = self.scroll_position.1;
+        }
+        self.history_index -= 1;
+        let url = self.history[self.history_index].clone();
+        self.url = url.clone();
+        let entry = self.history_entries.get(self.history_index).cloned().unwrap_or(HistoryEntry {
+            url,
+            engine: departing_engine,
+            scroll_x: 0,
+            scroll_y: 0,
+        });
+        self.scroll_position = (entry.scroll_x, entry.scroll_y);
+        self.pending_restore_scroll = if entry.scroll_x != 0 || entry.scroll_y != 0 {
+            Some((entry.scroll_x, entry.scroll_y))
         } else {
             None
+        };
+        Some((entry, departing_engine))
+    }
+
+    pub fn go_forward_with_engine(&mut self) -> Option<(HistoryEntry, EngineKind)> {
+        if !self.can_go_forward() {
+            return None;
         }
+        let departing_engine = self
+            .history_entries
+            .get(self.history_index)
+            .map(|e| e.engine)
+            .unwrap_or(EngineKind::WebView2);
+        if let Some(cur) = self.history_entries.get_mut(self.history_index) {
+            cur.scroll_x = self.scroll_position.0;
+            cur.scroll_y = self.scroll_position.1;
+        }
+        self.history_index += 1;
+        let url = self.history[self.history_index].clone();
+        self.url = url.clone();
+        let entry = self.history_entries.get(self.history_index).cloned().unwrap_or(HistoryEntry {
+            url,
+            engine: departing_engine,
+            scroll_x: 0,
+            scroll_y: 0,
+        });
+        self.scroll_position = (entry.scroll_x, entry.scroll_y);
+        self.pending_restore_scroll = if entry.scroll_x != 0 || entry.scroll_y != 0 {
+            Some((entry.scroll_x, entry.scroll_y))
+        } else {
+            None
+        };
+        Some((entry, departing_engine))
     }
 
     pub fn is_active(&self) -> bool {
