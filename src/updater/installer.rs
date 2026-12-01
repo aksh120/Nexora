@@ -42,8 +42,9 @@ impl UpdateInstaller {
         use windows::core::PCWSTR;
         use windows::Win32::Networking::WinInet::{
             HttpQueryInfoW, InternetCloseHandle, InternetOpenUrlW, InternetOpenW, InternetReadFile,
-            HTTP_QUERY_CONTENT_LENGTH, HTTP_QUERY_FLAG_NUMBER, INTERNET_FLAG_NO_CACHE_WRITE,
-            INTERNET_FLAG_RELOAD, INTERNET_FLAG_SECURE, INTERNET_OPEN_TYPE_PRECONFIG,
+            HTTP_QUERY_CONTENT_LENGTH, HTTP_QUERY_FLAG_NUMBER, HTTP_QUERY_STATUS_CODE,
+            INTERNET_FLAG_NO_CACHE_WRITE, INTERNET_FLAG_RELOAD, INTERNET_FLAG_SECURE,
+            INTERNET_OPEN_TYPE_PRECONFIG,
         };
 
         unsafe {
@@ -73,6 +74,25 @@ impl UpdateInstaller {
             if h_file.is_null() {
                 let _ = InternetCloseHandle(h_internet);
                 return Err(NexoraError::Other(format!("Failed to open URL: {}", download_url)));
+            }
+
+            // Check HTTP status code so HTML 404/error responses trigger fallback cleanly
+            let mut status_code: u32 = 0;
+            let mut status_size = std::mem::size_of::<u32>() as u32;
+            let mut status_idx = 0u32;
+            if HttpQueryInfoW(
+                h_file,
+                HTTP_QUERY_STATUS_CODE | HTTP_QUERY_FLAG_NUMBER,
+                Some(&mut status_code as *mut u32 as *mut _),
+                &mut status_size,
+                Some(&mut status_idx),
+            )
+            .is_ok()
+                && (status_code < 200 || status_code >= 300)
+            {
+                let _ = InternetCloseHandle(h_file);
+                let _ = InternetCloseHandle(h_internet);
+                return Err(NexoraError::Other(format!("HTTP status {} for {}", status_code, download_url)));
             }
 
             // Query Content-Length
@@ -141,6 +161,7 @@ impl UpdateInstaller {
         let mut cmd = std::process::Command::new("curl.exe");
         cmd.args([
             "-s",
+            "-f",
             "-L",
             "--max-time",
             "120",
