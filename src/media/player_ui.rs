@@ -18,7 +18,8 @@ impl PlayerUi {
         } else {
             "Native D3D11 / WMF Video Engine"
         };
-        let ram_metric = if is_hybrid { "52.4 MB" } else { "38.6 MB" };
+        let shared_css = DesignTokens::shared_css(DesignTokens::current_is_dark());
+        let play_icon = LucideIcon::Monitor.to_svg(16, 1.5, "currentColor");
 
         format!(
             r###"<!DOCTYPE html>
@@ -33,42 +34,64 @@ impl PlayerUi {
         window.location.replace(targetUrl);
     </script>
     <style>
+        {shared_css}
         body {{
-            background: #0a0a0c;
-            color: #f4f4f5;
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 24px;
+        }}
+        .stream-card {{
+            width: 100%;
+            max-width: 420px;
+            background: var(--bg-surface);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-lg);
+            padding: 24px;
             display: flex;
             flex-direction: column;
             align-items: center;
+            text-align: center;
+            gap: 12px;
+        }}
+        .stream-icon {{
+            width: 36px;
+            height: 36px;
+            border-radius: var(--radius-md);
+            background: var(--bg-base);
+            border: 1px solid var(--border);
+            display: flex;
+            align-items: center;
             justify-content: center;
-            height: 100vh;
-            margin: 0;
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            color: var(--text-secondary);
         }}
-        .spinner {{
-            width: 32px;
-            height: 32px;
-            border: 3px solid rgba(225, 29, 72, 0.2);
-            border-top-color: #f43f5e;
-            border-radius: 50%;
-            animation: spin 0.8s linear infinite;
-            margin-bottom: 16px;
+        .stream-title {{
+            font-size: 16px;
+            font-weight: 500;
+            color: var(--text-primary);
         }}
-        @keyframes spin {{
-            to {{ transform: rotate(360deg); }}
+        .stream-sub {{
+            font-size: 13px;
+            color: var(--text-muted);
         }}
     </style>
 </head>
 <body>
-    <div class="spinner"></div>
-    <div style="font-size: 15px; font-weight: 500;">Launching {mode_title}...</div>
-    <div style="font-size: 12px; color: #71717a; margin-top: 6px;">Directing to verified video stream ({ram_metric} RAM profile)</div>
+    <div class="stream-card">
+        <div class="stream-icon">{play_icon}</div>
+        <div class="stream-title">Opening playback stream</div>
+        <div class="badge num">{mode_title}</div>
+        <div class="stream-sub">Routing to verified origin stream</div>
+    </div>
 </body>
 </html>
 "###,
+            shared_css = shared_css,
+            play_icon = play_icon,
             clean_id = clean_id,
             mode = mode,
             mode_title = mode_title,
-            ram_metric = ram_metric,
         )
     }
 
@@ -83,7 +106,6 @@ impl PlayerUi {
         } else {
             "Native D3D11 / WMF Video Engine"
         };
-        let ram_metric = if is_hybrid { "52.4 MB" } else { "38.6 MB" };
 
         format!(
             r###"(function() {{
@@ -91,7 +113,6 @@ impl PlayerUi {
     window.__nexora_cinema_active = true;
 
     const modeTitle = "{mode_title}";
-    const ramMetric = "{ram_metric}";
     const defaultVid = "{clean_id}";
 
     function injectStyles() {{
@@ -100,7 +121,7 @@ impl PlayerUi {
         style.id = 'nexora-cinema-styles';
         style.textContent = `
             body.nexora-cinema-mode {{
-                background: #000000 !important;
+                background: #0F0F10 !important;
                 padding-top: 40px !important;
             }}
 
@@ -110,14 +131,14 @@ impl PlayerUi {
                 left: 0 !important;
                 right: 0 !important;
                 height: 40px !important;
-                background: #0a0a0c !important;
-                border-bottom: 1px solid #1a1a20 !important;
+                background: #0F0F10 !important;
+                border-bottom: 1px solid rgba(237, 237, 237, 0.08) !important;
                 display: flex !important;
                 align-items: center !important;
                 justify-content: space-between !important;
                 padding: 0 16px !important;
                 z-index: 2147483647 !important;
-                font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
+                font-family: "Segoe UI Variable Text", "Segoe UI", "Inter", -apple-system, BlinkMacSystemFont, sans-serif !important;
                 user-select: none !important;
                 box-sizing: border-box !important;
             }}
@@ -135,53 +156,46 @@ impl PlayerUi {
             .nexora-hud-badge {{
                 display: inline-flex !important;
                 align-items: center !important;
-                gap: 6px !important;
-                background: rgba(225, 29, 72, 0.12) !important;
-                border: 1px solid rgba(225, 29, 72, 0.3) !important;
-                color: #f43f5e !important;
-                padding: 3px 8px !important;
-                border-radius: 4px !important;
-                font-size: 11px !important;
-                font-weight: 600 !important;
-                letter-spacing: 0.3px !important;
-            }}
-
-            .nexora-hud-metrics {{
-                display: flex !important;
-                align-items: center !important;
-                gap: 10px !important;
+                gap: 8px !important;
+                background: #19191B !important;
+                border: 1px solid rgba(237, 237, 237, 0.08) !important;
+                color: #EDEDED !important;
+                padding: 4px 8px !important;
+                border-radius: 6px !important;
                 font-size: 12px !important;
-                color: #94a3b8 !important;
+                font-weight: 500 !important;
             }}
 
-            .nexora-hud-pill {{
-                background: #141418 !important;
-                border: 1px solid #22222a !important;
-                padding: 2px 8px !important;
+            .nexora-hud-id {{
+                background: #19191B !important;
+                border: 1px solid rgba(237, 237, 237, 0.08) !important;
+                padding: 4px 8px !important;
                 border-radius: 4px !important;
-                font-family: Consolas, monospace !important;
-                font-size: 11px !important;
-                color: #10b981 !important;
+                font-family: "JetBrains Mono", "Cascadia Code", Consolas, monospace !important;
+                font-variant-numeric: tabular-nums !important;
+                font-size: 12px !important;
+                color: #A1A1A6 !important;
             }}
 
             .nexora-btn-return {{
                 display: inline-flex !important;
                 align-items: center !important;
-                gap: 6px !important;
-                background: #1a1a22 !important;
-                border: 1px solid #2a2a34 !important;
-                color: #f1f5f9 !important;
-                padding: 5px 12px !important;
-                border-radius: 4px !important;
+                gap: 8px !important;
+                height: 28px !important;
+                background: #232325 !important;
+                border: 1px solid rgba(237, 237, 237, 0.08) !important;
+                color: #EDEDED !important;
+                padding: 0 12px !important;
+                border-radius: 6px !important;
                 font-size: 12px !important;
+                font-weight: 500 !important;
                 cursor: pointer !important;
-                transition: all 0.15s ease !important;
+                transition: background-color 150ms cubic-bezier(0.22, 1, 0.36, 1), border-color 150ms cubic-bezier(0.22, 1, 0.36, 1) !important;
             }}
 
             .nexora-btn-return:hover {{
-                background: #262632 !important;
-                border-color: #f43f5e !important;
-                color: #ffffff !important;
+                background: rgba(237, 237, 237, 0.08) !important;
+                border-color: rgba(237, 237, 237, 0.16) !important;
             }}
 
             /* Clean distraction-free view: suppress sidebars and clutter while leaving video elements 100% natural */
@@ -235,12 +249,12 @@ impl PlayerUi {
         badge.className = 'nexora-hud-badge';
 
         const badgeSvg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-        badgeSvg.setAttribute("width", "14");
-        badgeSvg.setAttribute("height", "14");
+        badgeSvg.setAttribute("width", "16");
+        badgeSvg.setAttribute("height", "16");
         badgeSvg.setAttribute("viewBox", "0 0 24 24");
         badgeSvg.setAttribute("fill", "none");
-        badgeSvg.setAttribute("stroke", "#f43f5e");
-        badgeSvg.setAttribute("stroke-width", "2");
+        badgeSvg.setAttribute("stroke", "#E11D48");
+        badgeSvg.setAttribute("stroke-width", "1.5");
         badgeSvg.setAttribute("stroke-linecap", "round");
         badgeSvg.setAttribute("stroke-linejoin", "round");
         const p1 = document.createElementNS("http://www.w3.org/2000/svg", "path");
@@ -253,60 +267,21 @@ impl PlayerUi {
         badgeSvg.appendChild(p2);
         badgeSvg.appendChild(p3);
         badge.appendChild(badgeSvg);
-
-        const badgeText = document.createTextNode(" " + modeTitle);
-        badge.appendChild(badgeText);
+        badge.appendChild(document.createTextNode(modeTitle));
         leftDiv.appendChild(badge);
 
-        // Stream info
-        const streamInfo = document.createElement('span');
-        streamInfo.style.fontSize = "13px";
-        streamInfo.style.fontWeight = "500";
-        streamInfo.style.color = "#ffffff";
-        streamInfo.appendChild(document.createTextNode("Video Stream: "));
         const streamLabel = document.createElement('span');
         streamLabel.id = 'nexora-stream-label';
-        streamLabel.style.fontFamily = 'Consolas, monospace';
-        streamLabel.style.color = '#cbd5e1';
+        streamLabel.className = 'nexora-hud-id';
         streamLabel.textContent = curVid;
-        streamInfo.appendChild(streamLabel);
-        leftDiv.appendChild(streamInfo);
+        leftDiv.appendChild(streamLabel);
         hud.appendChild(leftDiv);
 
         // Right Container
         const rightDiv = document.createElement('div');
         rightDiv.style.display = "flex";
         rightDiv.style.alignItems = "center";
-        rightDiv.style.gap = "12px";
-
-        const metrics = document.createElement('div');
-        metrics.className = 'nexora-hud-metrics';
-
-        const lbl1 = document.createElement('span');
-        lbl1.textContent = "Direct3D 11 NVDEC:";
-        const pill1 = document.createElement('span');
-        pill1.className = 'nexora-hud-pill';
-        pill1.textContent = "Active (60 FPS)";
-
-        const lbl2 = document.createElement('span');
-        lbl2.textContent = "Host RAM:";
-        const pill2 = document.createElement('span');
-        pill2.className = 'nexora-hud-pill';
-        pill2.textContent = ramMetric;
-
-        const lbl3 = document.createElement('span');
-        lbl3.textContent = "CPU:";
-        const pill3 = document.createElement('span');
-        pill3.className = 'nexora-hud-pill';
-        pill3.textContent = "~1.4%";
-
-        metrics.appendChild(lbl1);
-        metrics.appendChild(pill1);
-        metrics.appendChild(lbl2);
-        metrics.appendChild(pill2);
-        metrics.appendChild(lbl3);
-        metrics.appendChild(pill3);
-        rightDiv.appendChild(metrics);
+        rightDiv.style.gap = "8px";
 
         // Toggle button
         const toggleBtn = document.createElement('button');
@@ -314,12 +289,12 @@ impl PlayerUi {
         toggleBtn.id = 'nexora-toggle-btn';
 
         const btnSvg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-        btnSvg.setAttribute("width", "14");
-        btnSvg.setAttribute("height", "14");
+        btnSvg.setAttribute("width", "16");
+        btnSvg.setAttribute("height", "16");
         btnSvg.setAttribute("viewBox", "0 0 24 24");
         btnSvg.setAttribute("fill", "none");
         btnSvg.setAttribute("stroke", "currentColor");
-        btnSvg.setAttribute("stroke-width", "2");
+        btnSvg.setAttribute("stroke-width", "1.5");
         btnSvg.setAttribute("stroke-linecap", "round");
         btnSvg.setAttribute("stroke-linejoin", "round");
         const bp1 = document.createElementNS("http://www.w3.org/2000/svg", "path");
