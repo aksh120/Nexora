@@ -23,7 +23,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use crate::app::Application;
 use crate::browser::HostWindow;
-use crate::engine::WebViewEngine;
+use crate::engine::BrowserEngine;
 use crate::storage::{BookmarkManager, CacheManager, HistoryManager, SessionManager, SqliteConnection};
 use crate::tabs::TabManager;
 use crate::ui::theme::{ThemeMode, ThemePalette};
@@ -36,6 +36,55 @@ fn main() {
 
     // Clean up any old update backup binaries from prior in-place updates
     crate::updater::UpdateInstaller::cleanup_previous_update_backups();
+
+    if let Some(out_arg) = std::env::args().find(|a| a.starts_with("--benchmark-baseline=")) {
+        let out_path = std::path::PathBuf::from(out_arg.trim_start_matches("--benchmark-baseline="));
+        let mode_arg = std::env::args()
+            .find(|a| a.starts_with("--benchmark-mode="))
+            .map(|a| a.trim_start_matches("--benchmark-mode=").to_string())
+            .unwrap_or_else(|| "all".to_string());
+        let modes = match mode_arg.as_str() {
+            "ultralight" => vec![crate::app::config::StreamingEngineMode::Ultralight],
+            "servo" => vec![crate::app::config::StreamingEngineMode::Servo],
+            _ => vec![
+                crate::app::config::StreamingEngineMode::Ultralight,
+                crate::app::config::StreamingEngineMode::Servo,
+            ],
+        };
+        let _ = crate::app::application::ApplicationPaths::resolve();
+        match crate::performance::run_baseline_suite(&out_path, &modes) {
+            Ok(report) => {
+                println!("Baseline benchmark written to {} ({} engines)", out_path.display(), report.reports.len());
+            }
+            Err(err) => {
+                eprintln!("Baseline benchmark error: {}", err);
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
+
+    if let Some(acc_arg) = std::env::args().find(|a| a.starts_with("--verify-acceptance=")) {
+        let out_path = std::path::PathBuf::from(acc_arg.trim_start_matches("--verify-acceptance="));
+        let _ = crate::app::application::ApplicationPaths::resolve();
+        match crate::performance::acceptance::run_acceptance_suite(&out_path) {
+            Ok(report) => {
+                println!(
+                    "Acceptance report written to {} (all_passed={})",
+                    out_path.display(),
+                    report.all_passed
+                );
+                if !report.all_passed {
+                    std::process::exit(2);
+                }
+            }
+            Err(err) => {
+                eprintln!("Acceptance suite error: {}", err);
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
 
     // 1. Initialize core application lifecycle, logging, and directories
     let app = match Application::init() {
@@ -51,6 +100,7 @@ fn main() {
     log::info!("  Homepage:              {}", app.config.homepage);
     log::info!("  Default Search Engine: {}", app.config.default_search_engine);
     log::info!("  Hardware Acceleration: {}", app.config.hardware_acceleration);
+    log::info!("  Browser Engine:        {}", app.config.streaming_engine_mode.display_name());
     log::info!("  Smart Tab Suspension:  {}", app.config.smart_suspension);
     log::info!("  Suspension Timeout:    {} minutes", app.config.suspension_timeout_minutes);
     log::info!("  Disk Cache Limit:      {} MB", app.config.disk_cache_limit_mb);
@@ -224,15 +274,30 @@ fn main() {
     }
     host_window.update_omnibox_url(&initial_url);
 
-    // 8. Initialize WebView2 Engine attached to the Host Window
-    let webview = match WebViewEngine::new(
+    // 8. Initialize selected Browser Engine (WebView2 Standard, Ultralight C SDK, or Standalone Servo)
+    let initial_bounds = windows::Win32::Foundation::RECT {
+        left: 0,
+        top: 78,
+        right: 1280,
+        bottom: 800,
+    };
+    let webview = match BrowserEngine::new_for_mode(
+        app.config.streaming_engine_mode,
         host_window.hwnd(),
         &app.paths.engine_data_dir,
         &initial_url,
+        initial_bounds,
     ) {
         Ok(engine) => Rc::new(engine),
         Err(err) => {
-            log::error!("Failed to initialize WebView2 engine: {}", err);
+            log::error!("Failed to initialize browser engine: {}", err);
+            let message = windows::core::HSTRING::from(format!("Could not start the selected browser engine.\n\n{}", err));
+            unsafe {
+                windows::Win32::UI::WindowsAndMessaging::MessageBoxW(
+                    host_window.hwnd(), &message, windows::core::w!("Nexora"),
+                    windows::Win32::UI::WindowsAndMessaging::MB_ICONERROR,
+                );
+            }
             return;
         }
     };
