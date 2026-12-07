@@ -471,6 +471,7 @@ struct UltralightTabView {
     view: ULView,
     session: Option<ULSession>,
     state: Box<TabCallbackState>,
+    last_active: Cell<Instant>,
 }
 
 struct ViewportWndState {
@@ -500,7 +501,7 @@ impl ViewportWndState {
     fn bump_activity(&self, hwnd: HWND) {
         self.last_activity.set(Instant::now());
         if self.visible.get() {
-            self.set_cadence(hwnd, 16);
+            self.set_cadence(hwnd, 8);
         }
     }
 }
@@ -610,7 +611,7 @@ impl UltralightBackend {
                 last_activity: Cell::new(Instant::now()),
                 is_loading: Cell::new(false),
                 visible: Cell::new(true),
-                timer_interval_ms: Cell::new(16),
+                timer_interval_ms: Cell::new(8),
                 last_paused_update: Cell::new(Instant::now()),
                 scroll_accum_x: Cell::new(0.0),
                 scroll_accum_y: Cell::new(0.0),
@@ -618,8 +619,8 @@ impl UltralightBackend {
             let viewport_state_ptr = Box::into_raw(vp_state);
             SetWindowLongPtrW(viewport_hwnd, GWLP_USERDATA, viewport_state_ptr as isize);
 
-            // 60 Hz active renderer tick timer (steps down automatically when idle or minimized)
-            let _ = SetTimer(viewport_hwnd, IDT_ULTRALIGHT_TICK, 16, None);
+            // 120 Hz active renderer tick timer (steps down automatically to 100ms idle / 500ms paused)
+            let _ = SetTimer(viewport_hwnd, IDT_ULTRALIGHT_TICK, 8, None);
 
             log::info!("[Ultralight] Native Renderer + Viewport HWND initialized cleanly.");
 
@@ -742,7 +743,7 @@ impl UltralightBackend {
 
             self.tab_views
                 .borrow_mut()
-                .insert(tab_id, UltralightTabView { view, session: private_session, state });
+                .insert(tab_id, UltralightTabView { view, session: private_session, state, last_active: Cell::new(Instant::now()) });
         }
 
         self.navigate_tab(tab_id, initial_url)?;
@@ -957,6 +958,74 @@ impl UltralightBackend {
         self.close_tab_view(tab_id);
     }
 
+    /// Evicts oldest idle background ULViews when total live views exceed `max_warm`,
+    /// preserving each tab's URL, scroll coordinates, zoom, and mute state in `TabManager`.
+    pub fn hibernate_idle_views(&self, max_warm: usize) -> usize {
+        let active_id = self.active_tab_id.get();
+        let mut candidates: Vec<(usize, Instant)> = {
+            let views = self.tab_views.borrow();
+            let keep = max_warm.max(1);
+            if views.len() <= keep {
+                return 0;
+            }
+            let protect = |id: usize| -> bool {
+                if Some(id) == active_id || self.is_media_tab(id) {
+                    return true;
+                }
+                unsafe {
+                    let ptr = GetWindowLongPtrW(self.parent_hwnd, GWLP_USERDATA)
+                        as *mut crate::browser::host_window::WindowContext;
+                    if !ptr.is_null() {
+                        if let Some(tab) = (*ptr).tab_manager.borrow().get_tab(id) {
+                            return tab.is_pinned || tab.is_playing_audio || tab.has_active_pip;
+                        }
+                    }
+                }
+                false
+            };
+            views
+                .iter()
+                .filter(|(&id, tv)| !tv.state.retained_for_media.get() && !protect(id))
+                .map(|(&id, tv)| (id, tv.last_active.get()))
+                .collect()
+        };
+
+        let over = self.tab_views.borrow().len().saturating_sub(max_warm.max(1));
+        if over == 0 || candidates.is_empty() {
+            return 0;
+        }
+        candidates.sort_by_key(|&(_, last)| last);
+        let to_evict: Vec<usize> = candidates.into_iter().take(over).map(|(id, _)| id).collect();
+        let mut evicted = 0;
+        for tid in to_evict {
+            let scroll = self
+                .tab_views
+                .borrow()
+                .get(&tid)
+                .map(|tv| self.query_view_scroll(tv.view));
+            if let Some((sx, sy)) = scroll {
+                unsafe {
+                    let ptr = GetWindowLongPtrW(self.parent_hwnd, GWLP_USERDATA)
+                        as *mut crate::browser::host_window::WindowContext;
+                    if !ptr.is_null() {
+                        if let Some(tab) = (*ptr).tab_manager.borrow_mut().get_tab_mut(tid) {
+                            tab.update_scroll(sx, sy);
+                            if sx != 0 || sy != 0 {
+                                tab.pending_restore_scroll = Some((sx, sy));
+                            }
+                        }
+                    }
+                }
+            }
+            self.destroy_native_view(tid);
+            evicted += 1;
+        }
+        if evicted > 0 {
+            log::info!("[Ultralight] Hibernated {} idle background view(s) (max_warm={}).", evicted, max_warm);
+        }
+        evicted
+    }
+
     pub fn has_tab_view(&self, tab_id: usize) -> bool {
         self.tab_views.borrow().contains_key(&tab_id) || self.is_media_tab(tab_id)
     }
@@ -994,6 +1063,7 @@ impl UltralightBackend {
         let w = (bounds.right - bounds.left).max(1) as u32;
         let h = (bounds.bottom - bounds.top).max(1) as u32;
         if let Some(tv) = self.tab_views.borrow().get(&tab_id) {
+            tv.last_active.set(Instant::now());
             unsafe {
                 (self.api.ul_view_resize)(tv.view, w, h);
                 (self.api.ul_view_set_device_scale)(tv.view, tv.state.zoom.get());
@@ -1837,13 +1907,19 @@ impl UltralightBackend {
                             let dirty = (st.api.ul_surface_get_dirty_bounds)(surface);
                             if !dirty.is_empty() {
                                 had_dirty = true;
-                                let _ = InvalidateRect(hwnd, None, false);
+                                let dirty_rc = RECT {
+                                    left: dirty.left.max(0),
+                                    top: dirty.top.max(0),
+                                    right: dirty.right.max(dirty.left),
+                                    bottom: dirty.bottom.max(dirty.top),
+                                };
+                                let _ = InvalidateRect(hwnd, Some(&dirty_rc), false);
                             }
                         }
                     }
                     if had_dirty || st.is_loading.get() {
                         st.bump_activity(hwnd);
-                    } else if st.last_activity.get().elapsed() > Duration::from_millis(1200) {
+                    } else if st.last_activity.get().elapsed() > Duration::from_millis(900) {
                         st.set_cadence(hwnd, 100);
                     }
                 }
@@ -1861,36 +1937,41 @@ impl UltralightBackend {
                         if !bmp.is_null() {
                             let w = (st.api.ul_bitmap_get_width)(bmp);
                             let h = (st.api.ul_bitmap_get_height)(bmp);
-                            let _rb = (st.api.ul_bitmap_get_row_bytes)(bmp);
+                            let rb = (st.api.ul_bitmap_get_row_bytes)(bmp);
                             let pixels = (st.api.ul_bitmap_lock_pixels)(bmp);
                             if !pixels.is_null() && w > 0 && h > 0 {
-                                let bmi = BITMAPINFO {
-                                    bmiHeader: BITMAPINFOHEADER {
-                                        biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                                        biWidth: w as i32,
-                                        biHeight: -(h as i32), // Top-down premultiplied BGRA
-                                        biPlanes: 1,
-                                        biBitCount: 32,
-                                        biCompression: BI_RGB.0,
+                                if let Some((rx, ry, rw, rh, stride_px, byte_off)) =
+                                    compute_dirty_blit_slice(ps.rcPaint, w, h, rb)
+                                {
+                                    let bmi = BITMAPINFO {
+                                        bmiHeader: BITMAPINFOHEADER {
+                                            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                                            biWidth: stride_px,
+                                            biHeight: -(rh as i32), // Top-down premultiplied BGRA slice
+                                            biPlanes: 1,
+                                            biBitCount: 32,
+                                            biCompression: BI_RGB.0,
+                                            ..Default::default()
+                                        },
                                         ..Default::default()
-                                    },
-                                    ..Default::default()
-                                };
-                                SetDIBitsToDevice(
-                                    hdc,
-                                    0,
-                                    0,
-                                    w,
-                                    h,
-                                    0,
-                                    0,
-                                    0,
-                                    h,
-                                    pixels,
-                                    &bmi,
-                                    DIB_RGB_COLORS,
-                                );
-                                painted = true;
+                                    };
+                                    let row_ptr = (pixels as *const u8).add(byte_off) as *const c_void;
+                                    SetDIBitsToDevice(
+                                        hdc,
+                                        rx,
+                                        ry,
+                                        rw,
+                                        rh,
+                                        rx,
+                                        0,
+                                        0,
+                                        rh,
+                                        row_ptr,
+                                        &bmi,
+                                        DIB_RGB_COLORS,
+                                    );
+                                    painted = true;
+                                }
                             }
                             (st.api.ul_bitmap_unlock_pixels)(bmp);
                         }
@@ -2083,9 +2164,49 @@ fn step_scroll_accumulator(accum: f64, scaled: f64) -> (i32, f64) {
     (whole, total - (whole as f64))
 }
 
+fn compute_dirty_blit_slice(
+    rc_paint: RECT,
+    surf_w: u32,
+    surf_h: u32,
+    row_bytes: u32,
+) -> Option<(i32, i32, u32, u32, i32, usize)> {
+    if surf_w == 0 || surf_h == 0 {
+        return None;
+    }
+    let rx = rc_paint.left.clamp(0, surf_w as i32);
+    let ry = rc_paint.top.clamp(0, surf_h as i32);
+    let r_right = rc_paint.right.clamp(rx, surf_w as i32);
+    let r_bottom = rc_paint.bottom.clamp(ry, surf_h as i32);
+    let rw = (r_right - rx) as u32;
+    let rh = (r_bottom - ry) as u32;
+    if rw == 0 || rh == 0 {
+        return None;
+    }
+    let stride_bytes = if row_bytes >= surf_w * 4 && row_bytes % 4 == 0 {
+        row_bytes as usize
+    } else {
+        (surf_w as usize) * 4
+    };
+    let stride_px = (stride_bytes / 4) as i32;
+    let byte_off = (ry as usize) * stride_bytes;
+    Some((rx, ry, rw, rh, stride_px, byte_off))
+}
+
 #[cfg(test)]
 mod media_tests {
     use super::*;
+
+    #[test]
+    fn dirty_blit_slice_clamps_and_computes_row_offset() {
+        let rc = RECT { left: -10, top: 200, right: 320, bottom: 250 };
+        let (rx, ry, rw, rh, stride_px, byte_off) =
+            compute_dirty_blit_slice(rc, 1920, 1080, 1920 * 4).expect("valid dirty slice");
+        assert_eq!((rx, ry, rw, rh, stride_px), (0, 200, 320, 50, 1920));
+        assert_eq!(byte_off, 200 * 1920 * 4);
+
+        let empty = RECT { left: 2000, top: 200, right: 2100, bottom: 250 };
+        assert!(compute_dirty_blit_slice(empty, 1920, 1080, 1920 * 4).is_none());
+    }
 
     #[test]
     fn trackpad_fine_deltas_accumulate_without_dropping() {

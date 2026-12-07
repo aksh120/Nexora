@@ -98,6 +98,14 @@ impl BrowserEngine {
         }
     }
 
+    pub fn hibernate_idle_tabs(&self, max_warm: usize) -> usize {
+        match self {
+            Self::WebView2(_) => 0,
+            Self::Ultralight(e) => e.hibernate_idle_views(max_warm),
+            Self::Servo(_) => 0,
+        }
+    }
+
     pub fn has_tab_view(&self, tab_id: usize) -> bool {
         match self {
             Self::WebView2(e) => e.has_tab_view(tab_id),
