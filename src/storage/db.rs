@@ -1,7 +1,7 @@
 use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_int, c_uchar, c_void};
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use windows::core::{s, w, PCWSTR};
 use windows::Win32::Foundation::{FreeLibrary, HMODULE};
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
@@ -485,6 +485,57 @@ impl SqliteConnection {
         }
 
         Ok(())
+    }
+}
+
+struct SharedDbRuntime {
+    conn: Arc<SqliteConnection>,
+    writer: crate::storage::batch_writer::BatchDatabaseWriter,
+}
+
+static SHARED_DB_RUNTIME: OnceLock<Mutex<Option<SharedDbRuntime>>> = OnceLock::new();
+
+/// Returns a long-lived WAL SQLite connection (avoiding repeated LoadLibrary/open/PRAGMA overhead on UI threads).
+pub fn shared_db() -> Result<Arc<SqliteConnection>> {
+    let lock = SHARED_DB_RUNTIME.get_or_init(|| Mutex::new(None));
+    let mut guard = lock.lock().map_err(|_| NexoraError::Storage("Shared DB mutex poisoned".into()))?;
+    if let Some(ref rt) = *guard {
+        return Ok(rt.conn.clone());
+    }
+    let paths = crate::app::application::ApplicationPaths::resolve()?;
+    let db_path = paths.data_dir.join("nexora.db");
+    let conn = Arc::new(SqliteConnection::open(&db_path)?);
+    let _ = conn.migrate();
+    let writer = crate::storage::batch_writer::BatchDatabaseWriter::new(conn.clone());
+    let ret = conn.clone();
+    *guard = Some(SharedDbRuntime { conn, writer });
+    Ok(ret)
+}
+
+/// Enqueues a history visit to the background batch writer without blocking the UI thread.
+pub fn enqueue_history_visit(url: &str, title: &str) {
+    let trimmed = url.trim();
+    if trimmed.is_empty() || trimmed == "about:blank" || trimmed.starts_with("nexora://") {
+        return;
+    }
+    let task = crate::storage::batch_writer::DbWriteTask::AddVisit {
+        url: trimmed.to_string(),
+        title: title.to_string(),
+        timestamp: crate::storage::history::current_epoch_secs(),
+    };
+    let lock = SHARED_DB_RUNTIME.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = lock.lock() {
+        if let Some(ref rt) = *guard {
+            let _ = rt.writer.push(task);
+            return;
+        }
+    }
+    if let Ok(_conn) = shared_db() {
+        if let Ok(guard) = lock.lock() {
+            if let Some(ref rt) = *guard {
+                let _ = rt.writer.push(task);
+            }
+        }
     }
 }
 

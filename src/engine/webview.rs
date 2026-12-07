@@ -712,12 +712,8 @@ impl WebViewEngine {
                 .map(|p| p.app_data_dir)
                 .unwrap_or_else(|_| std::env::temp_dir());
             let config = crate::app::config::NexoraConfig::load_or_default(&app_data_dir);
-            let data_dir = crate::app::application::ApplicationPaths::resolve()
-                .map(|p| p.data_dir)
-                .unwrap_or_else(|_| std::env::temp_dir());
-            let db_path = data_dir.join("nexora.db");
-            let bookmarks = if let Ok(conn) = crate::storage::SqliteConnection::open(&db_path) {
-                let bm_mgr = crate::storage::BookmarkManager::new(std::sync::Arc::new(conn));
+            let bookmarks = if let Ok(conn) = crate::storage::db::shared_db() {
+                let bm_mgr = crate::storage::BookmarkManager::new(conn);
                 bm_mgr.get_all().unwrap_or_default()
             } else {
                 Vec::new()
@@ -741,24 +737,16 @@ impl WebViewEngine {
             );
             Some(crate::diagnostics::DiagnosticsUi::render_html(&snapshot))
         } else if clean == "nexora://bookmarks" {
-            let app_data_dir = crate::app::application::ApplicationPaths::resolve()
-                .map(|p| p.data_dir)
-                .unwrap_or_else(|_| std::env::temp_dir());
-            let db_path = app_data_dir.join("nexora.db");
-            let bookmarks = if let Ok(conn) = crate::storage::SqliteConnection::open(&db_path) {
-                let bm_mgr = crate::storage::BookmarkManager::new(std::sync::Arc::new(conn));
+            let bookmarks = if let Ok(conn) = crate::storage::db::shared_db() {
+                let bm_mgr = crate::storage::BookmarkManager::new(conn);
                 bm_mgr.get_all().unwrap_or_default()
             } else {
                 Vec::new()
             };
             Some(crate::storage::BookmarksUi::render_html(&bookmarks))
         } else if clean == "nexora://history" {
-            let app_data_dir = crate::app::application::ApplicationPaths::resolve()
-                .map(|p| p.data_dir)
-                .unwrap_or_else(|_| std::env::temp_dir());
-            let db_path = app_data_dir.join("nexora.db");
-            let history = if let Ok(conn) = crate::storage::SqliteConnection::open(&db_path) {
-                let hist_mgr = crate::storage::HistoryManager::new(std::sync::Arc::new(conn));
+            let history = if let Ok(conn) = crate::storage::db::shared_db() {
+                let hist_mgr = crate::storage::HistoryManager::new(conn);
                 hist_mgr.get_recent(200).unwrap_or_default()
             } else {
                 Vec::new()
@@ -1201,12 +1189,9 @@ impl WebViewEngine {
 
                                 if is_active {
                                     let is_bm = if !url_str.starts_with("nexora://") {
-                                        if let Ok(paths) = crate::app::application::ApplicationPaths::resolve() {
-                                            let db_path = paths.data_dir.join("nexora.db");
-                                            if let Ok(conn) = crate::storage::SqliteConnection::open(&db_path) {
-                                                let bm_mgr = crate::storage::BookmarkManager::new(std::sync::Arc::new(conn));
-                                                bm_mgr.is_bookmarked(&url_str).unwrap_or(false)
-                                            } else { false }
+                                        if let Ok(conn) = crate::storage::db::shared_db() {
+                                            let bm_mgr = crate::storage::BookmarkManager::new(conn);
+                                            bm_mgr.is_bookmarked(&url_str).unwrap_or(false)
                                         } else { false }
                                     } else { false };
 
@@ -1232,13 +1217,7 @@ impl WebViewEngine {
                             }
 
                             if !url_str.starts_with("nexora://") {
-                                if let Ok(paths) = crate::app::application::ApplicationPaths::resolve() {
-                                    let db_path = paths.data_dir.join("nexora.db");
-                                    if let Ok(conn) = crate::storage::SqliteConnection::open(&db_path) {
-                                        let hist_mgr = crate::storage::HistoryManager::new(std::sync::Arc::new(conn));
-                                        let _ = hist_mgr.add_visit(&url_str, &title_str);
-                                    }
-                                }
+                                crate::storage::db::enqueue_history_visit(&url_str, &title_str);
                             }
 
                             let _ = crate::performance::memory::trim_child_processes();
@@ -1470,14 +1449,9 @@ impl WebViewEngine {
                                 _ => crate::privacy::PermissionState::Prompt,
                             };
 
-                            let state = if let Ok(paths) = crate::app::application::ApplicationPaths::resolve() {
-                                let db_path = paths.data_dir.join("nexora.db");
-                                if let Ok(conn) = crate::storage::SqliteConnection::open(&db_path) {
-                                    let mgr = crate::privacy::PermissionsManager::new(std::sync::Arc::new(conn));
-                                    mgr.get_permission(&origin, perm_type).unwrap_or(default_state)
-                                } else {
-                                    default_state
-                                }
+                            let state = if let Ok(conn) = crate::storage::db::shared_db() {
+                                let mgr = crate::privacy::PermissionsManager::new(conn);
+                                mgr.get_permission(&origin, perm_type).unwrap_or(default_state)
                             } else {
                                 default_state
                             };
@@ -1673,47 +1647,35 @@ impl WebViewEngine {
                 "delete_bookmark" => {
                     if let Some(id) = payload.id {
                         log::info!("[IPC Action] Deleting bookmark #{}", id);
-                        if let Ok(paths) = crate::app::application::ApplicationPaths::resolve() {
-                            let db_path = paths.data_dir.join("nexora.db");
-                            if let Ok(conn) = crate::storage::SqliteConnection::open(&db_path) {
-                                let bm_mgr = crate::storage::BookmarkManager::new(std::sync::Arc::new(conn));
-                                let _ = bm_mgr.delete_bookmark(id);
-                            }
+                        if let Ok(conn) = crate::storage::db::shared_db() {
+                            let bm_mgr = crate::storage::BookmarkManager::new(conn);
+                            let _ = bm_mgr.delete_bookmark(id);
                         }
                     }
                 }
                 "add_bookmark" => {
                     if let (Some(title), Some(url)) = (payload.title, payload.url) {
                         log::info!("[IPC Action] Adding bookmark '{}' ({})", title, url);
-                        if let Ok(paths) = crate::app::application::ApplicationPaths::resolve() {
-                            let db_path = paths.data_dir.join("nexora.db");
-                            if let Ok(conn) = crate::storage::SqliteConnection::open(&db_path) {
-                                let bm_mgr = crate::storage::BookmarkManager::new(std::sync::Arc::new(conn));
-                                let _ = bm_mgr.add_bookmark(&title, &url, None);
-                            }
+                        if let Ok(conn) = crate::storage::db::shared_db() {
+                            let bm_mgr = crate::storage::BookmarkManager::new(conn);
+                            let _ = bm_mgr.add_bookmark(&title, &url, None);
                         }
                     }
                 }
                 "delete_history_entry" => {
                     if let Some(id) = payload.id {
                         log::info!("[IPC Action] Deleting history entry #{}", id);
-                        if let Ok(paths) = crate::app::application::ApplicationPaths::resolve() {
-                            let db_path = paths.data_dir.join("nexora.db");
-                            if let Ok(conn) = crate::storage::SqliteConnection::open(&db_path) {
-                                let hist_mgr = crate::storage::HistoryManager::new(std::sync::Arc::new(conn));
-                                let _ = hist_mgr.delete_entry(id);
-                            }
+                        if let Ok(conn) = crate::storage::db::shared_db() {
+                            let hist_mgr = crate::storage::HistoryManager::new(conn);
+                            let _ = hist_mgr.delete_entry(id);
                         }
                     }
                 }
                 "clear_history" => {
                     log::info!("[IPC Action] Clearing all browsing history...");
-                    if let Ok(paths) = crate::app::application::ApplicationPaths::resolve() {
-                        let db_path = paths.data_dir.join("nexora.db");
-                        if let Ok(conn) = crate::storage::SqliteConnection::open(&db_path) {
-                            let hist_mgr = crate::storage::HistoryManager::new(std::sync::Arc::new(conn));
-                            let _ = hist_mgr.clear_all();
-                        }
+                    if let Ok(conn) = crate::storage::db::shared_db() {
+                        let hist_mgr = crate::storage::HistoryManager::new(conn);
+                        let _ = hist_mgr.clear_all();
                     }
                 }
                 "save_setting" => {
@@ -1723,11 +1685,8 @@ impl WebViewEngine {
                 }
                 "compact_wal" => {
                     log::info!("[IPC Action] Compacting SQLite database WAL...");
-                    if let Ok(paths) = crate::app::application::ApplicationPaths::resolve() {
-                        let db_path = paths.data_dir.join("nexora.db");
-                        if let Ok(conn) = crate::storage::SqliteConnection::open(&db_path) {
-                            let _ = conn.execute("PRAGMA wal_checkpoint(TRUNCATE);");
-                        }
+                    if let Ok(conn) = crate::storage::db::shared_db() {
+                        let _ = conn.execute("PRAGMA wal_checkpoint(TRUNCATE);");
                     }
                 }
                 "clear_cache" => {

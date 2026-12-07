@@ -14,6 +14,13 @@ pub struct HistoryEntry {
     pub typed_count: i32,
 }
 
+pub fn current_epoch_secs() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64
+}
+
 pub struct HistoryManager {
     db: Arc<SqliteConnection>,
 }

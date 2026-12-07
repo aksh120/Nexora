@@ -1084,26 +1084,23 @@ impl HostWindow {
                             drop(tabs);
 
                             if !current_url.is_empty() && !current_url.starts_with("nexora://") && current_url != "about:blank" {
-                                if let Ok(paths) = crate::app::application::ApplicationPaths::resolve() {
-                                    let db_path = paths.data_dir.join("nexora.db");
-                                    if let Ok(conn) = crate::storage::SqliteConnection::open(&db_path) {
-                                        let bm_mgr = crate::storage::BookmarkManager::new(std::sync::Arc::new(conn));
-                                        let is_bm = bm_mgr.is_bookmarked(&current_url).unwrap_or(false);
-                                        if is_bm {
-                                            let _ = bm_mgr.delete_bookmark_by_url(&current_url);
-                                            if let Some(ref mut chrome) = (*ptr).chrome {
-                                                chrome.set_is_bookmarked(false);
-                                            }
-                                            log::info!("Toggled bookmark OFF: {}", current_url);
-                                        } else {
-                                            let _ = bm_mgr.add_bookmark(&current_title, &current_url, None);
-                                            if let Some(ref mut chrome) = (*ptr).chrome {
-                                                chrome.set_is_bookmarked(true);
-                                            }
-                                            log::info!("Toggled bookmark ON: {} ({})", current_title, current_url);
+                                if let Ok(conn) = crate::storage::db::shared_db() {
+                                    let bm_mgr = crate::storage::BookmarkManager::new(conn);
+                                    let is_bm = bm_mgr.is_bookmarked(&current_url).unwrap_or(false);
+                                    if is_bm {
+                                        let _ = bm_mgr.delete_bookmark_by_url(&current_url);
+                                        if let Some(ref mut chrome) = (*ptr).chrome {
+                                            chrome.set_is_bookmarked(false);
                                         }
-                                        let _ = InvalidateRect(hwnd, None, false);
+                                        log::info!("Toggled bookmark OFF: {}", current_url);
+                                    } else {
+                                        let _ = bm_mgr.add_bookmark(&current_title, &current_url, None);
+                                        if let Some(ref mut chrome) = (*ptr).chrome {
+                                            chrome.set_is_bookmarked(true);
+                                        }
+                                        log::info!("Toggled bookmark ON: {} ({})", current_title, current_url);
                                     }
+                                    let _ = InvalidateRect(hwnd, None, false);
                                 }
                             }
                         }
@@ -1270,12 +1267,9 @@ impl HostWindow {
 
                                     // Update bookmark star state for switched tab
                                     let is_bm = if !url.starts_with("nexora://") && url != "about:blank" && !url.is_empty() {
-                                        if let Ok(paths) = crate::app::application::ApplicationPaths::resolve() {
-                                            let db_path = paths.data_dir.join("nexora.db");
-                                            if let Ok(conn) = crate::storage::SqliteConnection::open(&db_path) {
-                                                let bm_mgr = crate::storage::BookmarkManager::new(std::sync::Arc::new(conn));
-                                                bm_mgr.is_bookmarked(&url).unwrap_or(false)
-                                            } else { false }
+                                        if let Ok(conn) = crate::storage::db::shared_db() {
+                                            let bm_mgr = crate::storage::BookmarkManager::new(conn);
+                                            bm_mgr.is_bookmarked(&url).unwrap_or(false)
                                         } else { false }
                                     } else { false };
 
@@ -1337,12 +1331,9 @@ impl HostWindow {
 
                             if let Some((active_id, url, title)) = maybe_tab_info {
                                 let is_bm = if !url.starts_with("nexora://") && url != "about:blank" && !url.is_empty() {
-                                    if let Ok(paths) = crate::app::application::ApplicationPaths::resolve() {
-                                        let db_path = paths.data_dir.join("nexora.db");
-                                        if let Ok(conn) = crate::storage::SqliteConnection::open(&db_path) {
-                                            let bm_mgr = crate::storage::BookmarkManager::new(std::sync::Arc::new(conn));
-                                            bm_mgr.is_bookmarked(&url).unwrap_or(false)
-                                        } else { false }
+                                    if let Ok(conn) = crate::storage::db::shared_db() {
+                                        let bm_mgr = crate::storage::BookmarkManager::new(conn);
+                                        bm_mgr.is_bookmarked(&url).unwrap_or(false)
                                     } else { false }
                                 } else { false };
 
@@ -1688,26 +1679,23 @@ impl HostWindow {
                                 drop(tabs);
 
                                 if !current_url.is_empty() && !current_url.starts_with("nexora://") && current_url != "about:blank" {
-                                    if let Ok(paths) = crate::app::application::ApplicationPaths::resolve() {
-                                        let db_path = paths.data_dir.join("nexora.db");
-                                        if let Ok(conn) = crate::storage::SqliteConnection::open(&db_path) {
-                                            let bm_mgr = crate::storage::BookmarkManager::new(std::sync::Arc::new(conn));
-                                            let is_bm = bm_mgr.is_bookmarked(&current_url).unwrap_or(false);
-                                            if is_bm {
-                                                let _ = bm_mgr.delete_bookmark_by_url(&current_url);
-                                                if let Some(ref mut chrome) = (*ptr).chrome {
-                                                    chrome.set_is_bookmarked(false);
-                                                }
-                                                log::info!("Ctrl+D toggled bookmark OFF: {}", current_url);
-                                            } else {
-                                                let _ = bm_mgr.add_bookmark(&current_title, &current_url, None);
-                                                if let Some(ref mut chrome) = (*ptr).chrome {
-                                                    chrome.set_is_bookmarked(true);
-                                                }
-                                                log::info!("Ctrl+D toggled bookmark ON: {} ({})", current_title, current_url);
+                                    if let Ok(conn) = crate::storage::db::shared_db() {
+                                        let bm_mgr = crate::storage::BookmarkManager::new(conn);
+                                        let is_bm = bm_mgr.is_bookmarked(&current_url).unwrap_or(false);
+                                        if is_bm {
+                                            let _ = bm_mgr.delete_bookmark_by_url(&current_url);
+                                            if let Some(ref mut chrome) = (*ptr).chrome {
+                                                chrome.set_is_bookmarked(false);
                                             }
-                                            let _ = InvalidateRect(hwnd, None, false);
+                                            log::info!("Ctrl+D toggled bookmark OFF: {}", current_url);
+                                        } else {
+                                            let _ = bm_mgr.add_bookmark(&current_title, &current_url, None);
+                                            if let Some(ref mut chrome) = (*ptr).chrome {
+                                                chrome.set_is_bookmarked(true);
+                                            }
+                                            log::info!("Ctrl+D toggled bookmark ON: {} ({})", current_title, current_url);
                                         }
+                                        let _ = InvalidateRect(hwnd, None, false);
                                     }
                                 }
                                 return LRESULT(0);
@@ -2218,13 +2206,10 @@ impl HostWindow {
                 // Persist zoom for origin
                 if !active_url.starts_with("nexora://") && !active_url.is_empty() {
                     let origin = crate::storage::ZoomManager::extract_origin(&active_url);
-                    if let Ok(paths) = crate::app::application::ApplicationPaths::resolve() {
-                        let db_path = paths.data_dir.join("nexora.db");
-                        if let Ok(conn) = crate::storage::SqliteConnection::open(&db_path) {
-                            let zm = crate::storage::ZoomManager::new(std::sync::Arc::new(conn));
-                            let _ = zm.set_zoom(&origin, new_zoom);
-                            log::info!("[Per-Site Zoom] Persisted zoom {:.0}% for origin {}", new_zoom * 100.0, origin);
-                        }
+                    if let Ok(conn) = crate::storage::db::shared_db() {
+                        let zm = crate::storage::ZoomManager::new(conn);
+                        let _ = zm.set_zoom(&origin, new_zoom);
+                        log::info!("[Per-Site Zoom] Persisted zoom {:.0}% for origin {}", new_zoom * 100.0, origin);
                     }
                 }
             }
@@ -2247,13 +2232,10 @@ impl HostWindow {
 
                 if !active_url.starts_with("nexora://") && !active_url.is_empty() {
                     let origin = crate::storage::ZoomManager::extract_origin(&active_url);
-                    if let Ok(paths) = crate::app::application::ApplicationPaths::resolve() {
-                        let db_path = paths.data_dir.join("nexora.db");
-                        if let Ok(conn) = crate::storage::SqliteConnection::open(&db_path) {
-                            let zm = crate::storage::ZoomManager::new(std::sync::Arc::new(conn));
-                            let _ = zm.remove_zoom(&origin);
-                            log::info!("[Per-Site Zoom] Reset zoom to 100% for origin {}", origin);
-                        }
+                    if let Ok(conn) = crate::storage::db::shared_db() {
+                        let zm = crate::storage::ZoomManager::new(conn);
+                        let _ = zm.remove_zoom(&origin);
+                        log::info!("[Per-Site Zoom] Reset zoom to 100% for origin {}", origin);
                     }
                 }
             }
@@ -2499,13 +2481,8 @@ impl HostWindow {
 
         let origin = crate::privacy::PermissionsManager::normalize_origin(&active_url);
 
-        let paths = match crate::app::application::ApplicationPaths::resolve() {
-            Ok(p) => p,
-            Err(_) => return,
-        };
-        let db_path = paths.data_dir.join("nexora.db");
-        let conn = match crate::storage::SqliteConnection::open(&db_path) {
-            Ok(c) => std::sync::Arc::new(c),
+        let conn = match crate::storage::db::shared_db() {
+            Ok(c) => c,
             Err(_) => return,
         };
         let perm_mgr = crate::privacy::PermissionsManager::new(conn);

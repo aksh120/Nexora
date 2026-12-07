@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
@@ -5,7 +6,8 @@ use windows::Win32::Graphics::Gdi::{
     CreatePen, CreateSolidBrush, DeleteDC, DeleteObject, DrawTextW, FillRect, GetDC, LineTo, MoveToEx,
     ReleaseDC, SelectObject, SetBkMode, SetTextColor, AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO,
     BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, DIB_RGB_COLORS, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT,
-    DT_SINGLELINE, DT_VCENTER, FW_NORMAL, HBITMAP, HDC, HFONT, PS_SOLID, SRCCOPY, TRANSPARENT,
+    DT_SINGLELINE, DT_VCENTER, FW_NORMAL, HBITMAP, HBRUSH, HDC, HFONT, HPEN, PS_SOLID, SRCCOPY,
+    TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_RETURN};
@@ -94,6 +96,154 @@ pub enum ChromeHitResult {
     None,
 }
 
+struct ChromeGdiCache {
+    back_dc: HDC,
+    back_bmp: HBITMAP,
+    back_w: i32,
+    back_h: i32,
+    brush_tab_bar: HBRUSH,
+    brush_toolbar: HBRUSH,
+    brush_divider: HBRUSH,
+    brush_accent: HBRUSH,
+    brush_hover: HBRUSH,
+    brush_close_red: HBRUSH,
+    brush_omnibox_bg: HBRUSH,
+    brush_tab_active: HBRUSH,
+    brush_tab_hover: HBRUSH,
+    brush_tab_inactive: HBRUSH,
+    pen_divider: HPEN,
+    pen_omnibox_border: HPEN,
+    pen_accent: HPEN,
+    pen_sidebar_icon: HPEN,
+}
+
+impl ChromeGdiCache {
+    unsafe fn new(theme: &ThemePalette) -> Self {
+        Self {
+            back_dc: HDC::default(),
+            back_bmp: HBITMAP::default(),
+            back_w: 0,
+            back_h: 0,
+            brush_tab_bar: CreateSolidBrush(theme.tab_bar_bg),
+            brush_toolbar: CreateSolidBrush(theme.toolbar_bg),
+            brush_divider: CreateSolidBrush(theme.divider_color),
+            brush_accent: CreateSolidBrush(theme.accent_color),
+            brush_hover: CreateSolidBrush(theme.button_hover_bg),
+            brush_close_red: CreateSolidBrush(rgb(225, 29, 72)),
+            brush_omnibox_bg: CreateSolidBrush(theme.omnibox_bg),
+            brush_tab_active: CreateSolidBrush(theme.tab_active_bg),
+            brush_tab_hover: CreateSolidBrush(theme.tab_hover_bg),
+            brush_tab_inactive: CreateSolidBrush(theme.tab_inactive_bg),
+            pen_divider: CreatePen(PS_SOLID, 1, theme.divider_color),
+            pen_omnibox_border: CreatePen(PS_SOLID, 1, theme.omnibox_border),
+            pen_accent: CreatePen(PS_SOLID, 2, theme.accent_color),
+            pen_sidebar_icon: CreatePen(PS_SOLID, 1, theme.tab_text_active),
+        }
+    }
+
+    unsafe fn update_theme(&mut self, theme: &ThemePalette) {
+        for b in [
+            self.brush_tab_bar,
+            self.brush_toolbar,
+            self.brush_divider,
+            self.brush_accent,
+            self.brush_hover,
+            self.brush_close_red,
+            self.brush_omnibox_bg,
+            self.brush_tab_active,
+            self.brush_tab_hover,
+            self.brush_tab_inactive,
+        ] {
+            if !b.0.is_null() {
+                let _ = DeleteObject(b);
+            }
+        }
+        for p in [
+            self.pen_divider,
+            self.pen_omnibox_border,
+            self.pen_accent,
+            self.pen_sidebar_icon,
+        ] {
+            if !p.0.is_null() {
+                let _ = DeleteObject(p);
+            }
+        }
+        self.brush_tab_bar = CreateSolidBrush(theme.tab_bar_bg);
+        self.brush_toolbar = CreateSolidBrush(theme.toolbar_bg);
+        self.brush_divider = CreateSolidBrush(theme.divider_color);
+        self.brush_accent = CreateSolidBrush(theme.accent_color);
+        self.brush_hover = CreateSolidBrush(theme.button_hover_bg);
+        self.brush_close_red = CreateSolidBrush(rgb(225, 29, 72));
+        self.brush_omnibox_bg = CreateSolidBrush(theme.omnibox_bg);
+        self.brush_tab_active = CreateSolidBrush(theme.tab_active_bg);
+        self.brush_tab_hover = CreateSolidBrush(theme.tab_hover_bg);
+        self.brush_tab_inactive = CreateSolidBrush(theme.tab_inactive_bg);
+        self.pen_divider = CreatePen(PS_SOLID, 1, theme.divider_color);
+        self.pen_omnibox_border = CreatePen(PS_SOLID, 1, theme.omnibox_border);
+        self.pen_accent = CreatePen(PS_SOLID, 2, theme.accent_color);
+        self.pen_sidebar_icon = CreatePen(PS_SOLID, 1, theme.tab_text_active);
+    }
+
+    unsafe fn ensure_backbuffer(&mut self, hdc: HDC, w: i32, h: i32) -> (HDC, bool) {
+        let tw = w.max(1);
+        let th = h.max(1);
+        if self.back_dc.0.is_null() {
+            self.back_dc = CreateCompatibleDC(hdc);
+        }
+        if self.back_bmp.0.is_null() || self.back_w != tw || self.back_h != th {
+            let new_bmp = CreateCompatibleBitmap(hdc, tw, th);
+            let _ = SelectObject(self.back_dc, new_bmp);
+            if !self.back_bmp.0.is_null() {
+                let _ = DeleteObject(self.back_bmp);
+            }
+            self.back_bmp = new_bmp;
+            self.back_w = tw;
+            self.back_h = th;
+            return (self.back_dc, true);
+        }
+        (self.back_dc, false)
+    }
+}
+
+impl Drop for ChromeGdiCache {
+    fn drop(&mut self) {
+        unsafe {
+            if !self.back_dc.0.is_null() {
+                let _ = DeleteDC(self.back_dc);
+            }
+            if !self.back_bmp.0.is_null() {
+                let _ = DeleteObject(self.back_bmp);
+            }
+            for b in [
+                self.brush_tab_bar,
+                self.brush_toolbar,
+                self.brush_divider,
+                self.brush_accent,
+                self.brush_hover,
+                self.brush_close_red,
+                self.brush_omnibox_bg,
+                self.brush_tab_active,
+                self.brush_tab_hover,
+                self.brush_tab_inactive,
+            ] {
+                if !b.0.is_null() {
+                    let _ = DeleteObject(b);
+                }
+            }
+            for p in [
+                self.pen_divider,
+                self.pen_omnibox_border,
+                self.pen_accent,
+                self.pen_sidebar_icon,
+            ] {
+                if !p.0.is_null() {
+                    let _ = DeleteObject(p);
+                }
+            }
+        }
+    }
+}
+
 pub struct BrowserChrome {
     pub hwnd_parent: HWND,
     pub hwnd_omnibox: HWND,
@@ -103,6 +253,7 @@ pub struct BrowserChrome {
     pub is_current_page_bookmarked: bool,
     atlas_dc: HDC,
     atlas_bmp: HBITMAP,
+    gdi_cache: RefCell<ChromeGdiCache>,
     pub drag_source_idx: Option<usize>,
     pub drag_insert_idx: Option<usize>,
     pub is_loading: bool,
@@ -210,6 +361,7 @@ impl BrowserChrome {
             }
             let _ = SelectObject(atlas_dc, atlas_bmp);
             let _ = ReleaseDC(None, screen_dc);
+            let gdi_cache = RefCell::new(ChromeGdiCache::new(&theme));
 
             Ok(Self {
                 hwnd_parent: parent,
@@ -220,6 +372,7 @@ impl BrowserChrome {
                 is_current_page_bookmarked: false,
                 atlas_dc,
                 atlas_bmp,
+                gdi_cache,
                 drag_source_idx: None,
                 drag_insert_idx: None,
                 is_loading: false,
@@ -237,6 +390,7 @@ impl BrowserChrome {
     pub fn set_theme(&mut self, theme: ThemePalette) {
         self.theme = theme;
         unsafe {
+            self.gdi_cache.borrow_mut().update_theme(&self.theme);
             let _ = windows::Win32::Graphics::Gdi::InvalidateRect(self.hwnd_omnibox, None, true);
         }
     }
@@ -534,61 +688,52 @@ impl BrowserChrome {
             let sidebar_w = layout.vertical_sidebar_width();
             let bmp_height = if is_vertical { layout.window_height } else { TOP_CHROME_HEIGHT };
 
-            let mem_dc = CreateCompatibleDC(hdc);
-            let mem_bmp = CreateCompatibleBitmap(hdc, layout.window_width, bmp_height);
-            let old_bmp = SelectObject(mem_dc, mem_bmp);
+            let mut gdi = self.gdi_cache.borrow_mut();
+            let (mem_dc, _) = gdi.ensure_backbuffer(hdc, layout.window_width, bmp_height);
             let old_font = SelectObject(mem_dc, self.font);
 
             if is_vertical {
                 // 1. Vertical Mode Backgrounds: Sidebar (left) + Top Toolbar (right of sidebar)
-                let sidebar_brush = CreateSolidBrush(self.theme.tab_bar_bg);
                 let sidebar_bg = RECT {
                     left: 0,
                     top: 0,
                     right: sidebar_w,
                     bottom: layout.window_height,
                 };
-                FillRect(mem_dc, &sidebar_bg, sidebar_brush);
-                let _ = DeleteObject(sidebar_brush);
+                FillRect(mem_dc, &sidebar_bg, gdi.brush_tab_bar);
 
-                let toolbar_brush = CreateSolidBrush(self.theme.toolbar_bg);
                 let toolbar_bg = RECT {
                     left: sidebar_w,
                     top: 0,
                     right: layout.window_width,
                     bottom: TOOLBAR_HEIGHT,
                 };
-                FillRect(mem_dc, &toolbar_bg, toolbar_brush);
-                let _ = DeleteObject(toolbar_brush);
+                FillRect(mem_dc, &toolbar_bg, gdi.brush_toolbar);
             } else {
                 // 1. Draw Tab Bar Background
-                let tab_bar_brush = CreateSolidBrush(self.theme.tab_bar_bg);
                 let tab_bar_rect = RECT {
                     left: 0,
                     top: 0,
                     right: layout.window_width,
                     bottom: TAB_BAR_HEIGHT,
                 };
-                FillRect(mem_dc, &tab_bar_rect, tab_bar_brush);
-                let _ = DeleteObject(tab_bar_brush);
+                FillRect(mem_dc, &tab_bar_rect, gdi.brush_tab_bar);
 
                 // 2. Draw Toolbar Background
-                let toolbar_brush = CreateSolidBrush(self.theme.toolbar_bg);
                 let toolbar_rect = RECT {
                     left: 0,
                     top: TAB_BAR_HEIGHT,
                     right: layout.window_width,
                     bottom: TOP_CHROME_HEIGHT,
                 };
-                FillRect(mem_dc, &toolbar_rect, toolbar_brush);
-                let _ = DeleteObject(toolbar_brush);
+                FillRect(mem_dc, &toolbar_rect, gdi.brush_toolbar);
             }
 
             // 3. Draw Divider Line / Sliding Page Loader below toolbar
             let is_active_loading = self.is_loading
                 || tabs.iter().find(|t| Some(t.id) == active_tab_id).map(|t| t.is_loading).unwrap_or(false);
             let show_loader = is_active_loading || self.loader_completed_fade > 0;
-            let div_pen = CreatePen(PS_SOLID, 1, self.theme.divider_color);
+            let div_pen = gdi.pen_divider;
             let old_pen = SelectObject(mem_dc, div_pen);
 
             let (loader_left, loader_right, loader_bottom) = if is_vertical {
@@ -605,30 +750,26 @@ impl BrowserChrome {
             if show_loader {
                 let loader_top = loader_bottom - 2;
                 let span_w = (loader_right - loader_left).max(40) as f32;
-                let track_brush = CreateSolidBrush(self.theme.divider_color);
                 let track_rect = RECT {
                     left: loader_left,
                     top: loader_top,
                     right: loader_right,
                     bottom: loader_bottom,
                 };
-                FillRect(mem_dc, &track_rect, track_brush);
-                let _ = DeleteObject(track_brush);
+                FillRect(mem_dc, &track_rect, gdi.brush_divider);
 
                 let prog_w = if self.loader_completed_fade > 0 && !is_active_loading {
                     loader_right - loader_left
                 } else {
                     ((span_w * self.loader_progress.clamp(0.08, 0.95)) as i32).max(40)
                 };
-                let bar_brush = CreateSolidBrush(self.theme.accent_color);
                 let bar_rect = RECT {
                     left: loader_left,
                     top: loader_top,
                     right: loader_left + prog_w,
                     bottom: loader_bottom,
                 };
-                FillRect(mem_dc, &bar_rect, bar_brush);
-                let _ = DeleteObject(bar_brush);
+                FillRect(mem_dc, &bar_rect, gdi.brush_accent);
             } else {
                 let _ = MoveToEx(mem_dc, loader_left, loader_bottom - 1, None);
                 let _ = LineTo(mem_dc, loader_right, loader_bottom - 1);
@@ -658,8 +799,9 @@ impl BrowserChrome {
                     mem_dc,
                     toggle_rect,
                     is_toggle_hover,
-                    self.theme.button_hover_bg,
-                    self.theme.tab_text_active,
+                    gdi.brush_hover,
+                    gdi.pen_sidebar_icon,
+                    div_pen,
                     is_collapsed,
                 );
             }
@@ -675,15 +817,13 @@ impl BrowserChrome {
                     let is_active = Some(tab.id) == active_tab_id;
                     let is_hovered = self.hovered_item == ChromeHitResult::Tab(tab.id);
 
-                    let tab_bg = if is_active {
-                        self.theme.tab_active_bg
+                    let brush = if is_active {
+                        gdi.brush_tab_active
                     } else if is_hovered {
-                        self.theme.tab_hover_bg
+                        gdi.brush_tab_hover
                     } else {
-                        self.theme.tab_inactive_bg
+                        gdi.brush_tab_inactive
                     };
-
-                    let brush = CreateSolidBrush(tab_bg);
                     let r = RECT {
                         left: tx,
                         top: ty,
@@ -691,19 +831,16 @@ impl BrowserChrome {
                         bottom: ty + th,
                     };
                     FillRect(mem_dc, &r, brush);
-                    let _ = DeleteObject(brush);
 
                     // Left crimson accent bar on active vertical tab
                     if is_active {
-                        let accent_brush = CreateSolidBrush(self.theme.accent_color);
                         let bar = RECT {
                             left: tx,
                             top: ty + 4,
                             right: tx + 2,
                             bottom: ty + th - 4,
                         };
-                        FillRect(mem_dc, &bar, accent_brush);
-                        let _ = DeleteObject(accent_brush);
+                        FillRect(mem_dc, &bar, gdi.brush_accent);
                     }
 
                     let has_audio = tab.is_playing_audio || tab.is_muted;
@@ -769,10 +906,8 @@ impl BrowserChrome {
                             let audio_cx = if tab.is_pinned { tx + tw - 14 } else { tx + tw - 34 };
                             let audio_cy = ty + th / 2;
                             if is_audio_hover {
-                                let hover_brush = CreateSolidBrush(self.theme.button_hover_bg);
                                 let hr = RECT { left: audio_cx - 8, top: audio_cy - 8, right: audio_cx + 8, bottom: audio_cy + 8 };
-                                FillRect(mem_dc, &hr, hover_brush);
-                                let _ = DeleteObject(hover_brush);
+                                FillRect(mem_dc, &hr, gdi.brush_hover);
                             }
                             let audio_idx = if tab.is_muted {
                                 if is_audio_hover { ICON_VOLUMEX_HOVER } else { ICON_VOLUMEX_NORMAL }
@@ -787,10 +922,8 @@ impl BrowserChrome {
                             let close_cx = tx + tw - 13;
                             let close_cy = ty + th / 2;
                             if is_close_hovered {
-                                let hover_brush = CreateSolidBrush(self.theme.button_hover_bg);
                                 let hr = RECT { left: close_cx - 8, top: close_cy - 8, right: close_cx + 8, bottom: close_cy + 8 };
-                                FillRect(mem_dc, &hr, hover_brush);
-                                let _ = DeleteObject(hover_brush);
+                                FillRect(mem_dc, &hr, gdi.brush_hover);
                             }
                             let close_idx = if is_close_hovered {
                                 ICON_CLOSE_HOVER
@@ -815,24 +948,21 @@ impl BrowserChrome {
                         0
                     };
                     if insert_y > 0 {
-                        let ins_pen = CreatePen(PS_SOLID, 2, self.theme.accent_color);
-                        let _ = SelectObject(mem_dc, ins_pen);
+                        let _ = SelectObject(mem_dc, gdi.pen_accent);
                         let _ = MoveToEx(mem_dc, 8, insert_y, None);
                         let _ = LineTo(mem_dc, sidebar_w - 8, insert_y);
                         let _ = SelectObject(mem_dc, div_pen);
-                        let _ = DeleteObject(ins_pen);
                     }
                 }
 
                 // Vertical "+ New Tab" Button
                 if let Some(new_tab) = layout.vertical_new_tab_button_rect(tabs.len()) {
                     let is_new_tab_hovered = self.hovered_item == ChromeHitResult::NewTab;
-                    let btn_bg = if is_new_tab_hovered {
-                        self.theme.button_hover_bg
+                    let nb_brush = if is_new_tab_hovered {
+                        gdi.brush_hover
                     } else {
-                        self.theme.tab_inactive_bg
+                        gdi.brush_tab_inactive
                     };
-                    let nb_brush = CreateSolidBrush(btn_bg);
                     let r = RECT {
                         left: new_tab.0,
                         top: new_tab.1,
@@ -840,7 +970,6 @@ impl BrowserChrome {
                         bottom: new_tab.1 + new_tab.3,
                     };
                     FillRect(mem_dc, &r, nb_brush);
-                    let _ = DeleteObject(nb_brush);
 
                     let plus_idx = if is_new_tab_hovered { ICON_PLUS_HOVER } else { ICON_PLUS_NORMAL };
                     if is_collapsed {
@@ -868,15 +997,13 @@ impl BrowserChrome {
                     let is_active = Some(tab.id) == active_tab_id;
                     let is_hovered = self.hovered_item == ChromeHitResult::Tab(tab.id);
 
-                    let tab_bg = if is_active {
-                        self.theme.tab_active_bg
+                    let brush = if is_active {
+                        gdi.brush_tab_active
                     } else if is_hovered {
-                        self.theme.tab_hover_bg
+                        gdi.brush_tab_hover
                     } else {
-                        self.theme.tab_inactive_bg
+                        gdi.brush_tab_inactive
                     };
-
-                    let brush = CreateSolidBrush(tab_bg);
                     let r = RECT {
                         left: tx,
                         top: ty,
@@ -884,15 +1011,12 @@ impl BrowserChrome {
                         bottom: ty + th,
                     };
                     FillRect(mem_dc, &r, brush);
-                    let _ = DeleteObject(brush);
 
                     if is_active {
-                        let accent_pen = CreatePen(PS_SOLID, 2, self.theme.accent_color);
-                        let _ = SelectObject(mem_dc, accent_pen);
+                        let _ = SelectObject(mem_dc, gdi.pen_accent);
                         let _ = MoveToEx(mem_dc, tx, ty, None);
                         let _ = LineTo(mem_dc, tx + tw, ty);
                         let _ = SelectObject(mem_dc, div_pen);
-                        let _ = DeleteObject(accent_pen);
                     }
 
                     if tab.is_pinned {
@@ -945,10 +1069,8 @@ impl BrowserChrome {
                             let audio_cx = tx + tw - 34;
                             let audio_cy = ty + th / 2;
                             if is_audio_hover {
-                                let hover_brush = CreateSolidBrush(self.theme.button_hover_bg);
                                 let r = RECT { left: audio_cx - 8, top: audio_cy - 8, right: audio_cx + 8, bottom: audio_cy + 8 };
-                                FillRect(mem_dc, &r, hover_brush);
-                                let _ = DeleteObject(hover_brush);
+                                FillRect(mem_dc, &r, gdi.brush_hover);
                             }
                             let audio_idx = if tab.is_muted {
                                 if is_audio_hover { ICON_VOLUMEX_HOVER } else { ICON_VOLUMEX_NORMAL }
@@ -962,10 +1084,8 @@ impl BrowserChrome {
                         let close_cx = tx + tw - 13;
                         let close_cy = ty + th / 2;
                         if is_close_hovered {
-                            let hover_brush = CreateSolidBrush(self.theme.button_hover_bg);
                             let r = RECT { left: close_cx - 8, top: close_cy - 8, right: close_cx + 8, bottom: close_cy + 8 };
-                            FillRect(mem_dc, &r, hover_brush);
-                            let _ = DeleteObject(hover_brush);
+                            FillRect(mem_dc, &r, gdi.brush_hover);
                         }
                         let close_idx = if is_close_hovered {
                             ICON_CLOSE_HOVER
@@ -988,12 +1108,10 @@ impl BrowserChrome {
                         0
                     };
                     if insert_x > 0 {
-                        let ins_pen = CreatePen(PS_SOLID, 2, self.theme.accent_color);
-                        let _ = SelectObject(mem_dc, ins_pen);
+                        let _ = SelectObject(mem_dc, gdi.pen_accent);
                         let _ = MoveToEx(mem_dc, insert_x, 2, None);
                         let _ = LineTo(mem_dc, insert_x, TAB_BAR_HEIGHT - 2);
                         let _ = SelectObject(mem_dc, div_pen);
-                        let _ = DeleteObject(ins_pen);
                     }
                 }
 
@@ -1001,10 +1119,8 @@ impl BrowserChrome {
                 let new_tab = layout.new_tab_button_rect_for_tabs(tabs);
                 let is_new_tab_hovered = self.hovered_item == ChromeHitResult::NewTab;
                 if is_new_tab_hovered {
-                    let hover_brush = CreateSolidBrush(self.theme.button_hover_bg);
                     let r = RECT { left: new_tab.0, top: new_tab.1, right: new_tab.0 + new_tab.2, bottom: new_tab.1 + new_tab.3 };
-                    FillRect(mem_dc, &r, hover_brush);
-                    let _ = DeleteObject(hover_brush);
+                    FillRect(mem_dc, &r, gdi.brush_hover);
                 }
                 let plus_idx = if is_new_tab_hovered { ICON_PLUS_HOVER } else { ICON_PLUS_NORMAL };
                 let plus_x = new_tab.0 + (new_tab.2 - 18) / 2;
@@ -1020,10 +1136,8 @@ impl BrowserChrome {
             // Minimize
             let is_min_hover = self.hovered_item == ChromeHitResult::CaptionMinimize;
             if is_min_hover {
-                let h_brush = CreateSolidBrush(self.theme.button_hover_bg);
                 let r = RECT { left: min_rect.0, top: min_rect.1, right: min_rect.0 + min_rect.2, bottom: min_rect.1 + min_rect.3 };
-                FillRect(mem_dc, &r, h_brush);
-                let _ = DeleteObject(h_brush);
+                FillRect(mem_dc, &r, gdi.brush_hover);
             }
             let min_idx = if is_min_hover { ICON_CAP_MIN_HOVER } else { ICON_CAP_MIN_NORMAL };
             Self::draw_atlas_icon(mem_dc, self.atlas_dc, min_idx, min_rect.0 + (min_rect.2 - 16) / 2, min_rect.1 + (min_rect.3 - 16) / 2, 16, 16);
@@ -1031,10 +1145,8 @@ impl BrowserChrome {
             // Maximize / Restore
             let is_max_hover = self.hovered_item == ChromeHitResult::CaptionMaximize;
             if is_max_hover {
-                let h_brush = CreateSolidBrush(self.theme.button_hover_bg);
                 let r = RECT { left: max_rect.0, top: max_rect.1, right: max_rect.0 + max_rect.2, bottom: max_rect.1 + max_rect.3 };
-                FillRect(mem_dc, &r, h_brush);
-                let _ = DeleteObject(h_brush);
+                FillRect(mem_dc, &r, gdi.brush_hover);
             }
             let max_idx = if is_maximized {
                 if is_max_hover { ICON_CAP_RESTORE_HOVER } else { ICON_CAP_RESTORE_NORMAL }
@@ -1046,10 +1158,8 @@ impl BrowserChrome {
             // Close
             let is_close_hover = self.hovered_item == ChromeHitResult::CaptionClose;
             if is_close_hover {
-                let red_brush = CreateSolidBrush(rgb(225, 29, 72)); // Eclipse Crimson red
                 let r = RECT { left: close_rect.0, top: close_rect.1, right: close_rect.0 + close_rect.2, bottom: close_rect.1 + close_rect.3 };
-                FillRect(mem_dc, &r, red_brush);
-                let _ = DeleteObject(red_brush);
+                FillRect(mem_dc, &r, gdi.brush_close_red);
             }
             let cap_close_idx = if is_close_hover { ICON_CAP_CLOSE_HOVER } else { ICON_CAP_CLOSE_NORMAL };
             Self::draw_atlas_icon(mem_dc, self.atlas_dc, cap_close_idx, close_rect.0 + (close_rect.2 - 16) / 2, close_rect.1 + (close_rect.3 - 16) / 2, 16, 16);
@@ -1069,7 +1179,7 @@ impl BrowserChrome {
             } else {
                 ICON_BACK_NORMAL
             };
-            Self::render_toolbar_button(mem_dc, self.atlas_dc, back, is_back_hover && can_back, self.theme.button_hover_bg, back_idx);
+            Self::render_toolbar_button(mem_dc, self.atlas_dc, back, is_back_hover && can_back, gdi.brush_hover, back_idx);
 
             // Forward Button
             let fwd = layout.forward_button_rect();
@@ -1081,17 +1191,17 @@ impl BrowserChrome {
             } else {
                 ICON_FWD_NORMAL
             };
-            Self::render_toolbar_button(mem_dc, self.atlas_dc, fwd, is_fwd_hover && can_fwd, self.theme.button_hover_bg, fwd_idx);
+            Self::render_toolbar_button(mem_dc, self.atlas_dc, fwd, is_fwd_hover && can_fwd, gdi.brush_hover, fwd_idx);
 
             // Reload Button
             let reload = layout.reload_button_rect();
             let is_reload_hover = self.hovered_item == ChromeHitResult::BtnReload;
-            Self::render_toolbar_button(mem_dc, self.atlas_dc, reload, is_reload_hover, self.theme.button_hover_bg, if is_reload_hover { ICON_RELOAD_HOVER } else { ICON_RELOAD_NORMAL });
+            Self::render_toolbar_button(mem_dc, self.atlas_dc, reload, is_reload_hover, gdi.brush_hover, if is_reload_hover { ICON_RELOAD_HOVER } else { ICON_RELOAD_NORMAL });
 
             // Home Button
             let home = layout.home_button_rect();
             let is_home_hover = self.hovered_item == ChromeHitResult::BtnHome;
-            Self::render_toolbar_button(mem_dc, self.atlas_dc, home, is_home_hover, self.theme.button_hover_bg, if is_home_hover { ICON_HOME_HOVER } else { ICON_HOME_NORMAL });
+            Self::render_toolbar_button(mem_dc, self.atlas_dc, home, is_home_hover, gdi.brush_hover, if is_home_hover { ICON_HOME_HOVER } else { ICON_HOME_NORMAL });
 
             // Bookmark Button (Dynamic Fill Status)
             let bm = layout.bookmark_button_rect();
@@ -1101,52 +1211,44 @@ impl BrowserChrome {
             } else {
                 if is_bm_hover { ICON_BM_OUTLINE_HOVER } else { ICON_BM_OUTLINE_NORMAL }
             };
-            Self::render_toolbar_button(mem_dc, self.atlas_dc, bm, is_bm_hover, self.theme.button_hover_bg, bm_idx);
+            Self::render_toolbar_button(mem_dc, self.atlas_dc, bm, is_bm_hover, gdi.brush_hover, bm_idx);
 
             // Menu Button
             let menu = layout.menu_button_rect();
             let is_menu_hover = self.hovered_item == ChromeHitResult::BtnMenu;
-            Self::render_toolbar_button(mem_dc, self.atlas_dc, menu, is_menu_hover, self.theme.button_hover_bg, if is_menu_hover { ICON_MENU_HOVER } else { ICON_MENU_NORMAL });
+            Self::render_toolbar_button(mem_dc, self.atlas_dc, menu, is_menu_hover, gdi.brush_hover, if is_menu_hover { ICON_MENU_HOVER } else { ICON_MENU_NORMAL });
 
             // 9. Render Omnibox Container Frame
             let omnibox = layout.omnibox_rect();
-            let omni_bg_brush = CreateSolidBrush(self.theme.omnibox_bg);
             let omni_rect = RECT {
                 left: omnibox.0,
                 top: omnibox.1,
                 right: omnibox.0 + omnibox.2,
                 bottom: omnibox.1 + omnibox.3,
             };
-            FillRect(mem_dc, &omni_rect, omni_bg_brush);
-            let _ = DeleteObject(omni_bg_brush);
+            FillRect(mem_dc, &omni_rect, gdi.brush_omnibox_bg);
 
-            let border_pen = CreatePen(PS_SOLID, 1, self.theme.omnibox_border);
-            let _ = SelectObject(mem_dc, border_pen);
+            let _ = SelectObject(mem_dc, gdi.pen_omnibox_border);
             let _ = MoveToEx(mem_dc, omnibox.0, omnibox.1, None);
             let _ = LineTo(mem_dc, omnibox.0 + omnibox.2, omnibox.1);
             let _ = LineTo(mem_dc, omnibox.0 + omnibox.2, omnibox.1 + omnibox.3);
             let _ = LineTo(mem_dc, omnibox.0, omnibox.1 + omnibox.3);
             let _ = LineTo(mem_dc, omnibox.0, omnibox.1);
             let _ = SelectObject(mem_dc, div_pen);
-            let _ = DeleteObject(border_pen);
 
             // Render Lucide ShieldCheck security icon on the left of omnibox
             if self.hovered_item == ChromeHitResult::BtnShield {
-                let h_brush = CreateSolidBrush(self.theme.button_hover_bg);
                 let r = RECT {
                     left: omnibox.0 + 5,
                     top: omnibox.1 + (omnibox.3 - 22) / 2,
                     right: omnibox.0 + 29,
                     bottom: omnibox.1 + (omnibox.3 + 22) / 2,
                 };
-                FillRect(mem_dc, &r, h_brush);
-                let _ = DeleteObject(h_brush);
+                FillRect(mem_dc, &r, gdi.brush_hover);
             }
             Self::draw_atlas_icon(mem_dc, self.atlas_dc, ICON_SHIELD_CHECK, omnibox.0 + 8, omnibox.1 + (omnibox.3 - 18) / 2, 18, 18);
 
-            // Clean up GDI objects
             let _ = SelectObject(mem_dc, old_pen);
-            let _ = DeleteObject(div_pen);
 
             // BitBlt double buffer to screen HDC (split regions in vertical mode so WebView2 child HWND isn't overdrawn)
             if is_vertical {
@@ -1176,10 +1278,7 @@ impl BrowserChrome {
                 );
             }
 
-            let _ = SelectObject(mem_dc, old_bmp);
             let _ = SelectObject(mem_dc, old_font);
-            let _ = DeleteObject(mem_bmp);
-            let _ = DeleteDC(mem_dc);
         }
     }
 
@@ -1187,25 +1286,23 @@ impl BrowserChrome {
         mem_dc: HDC,
         rect: (i32, i32, i32, i32),
         is_hovered: bool,
-        hover_bg: windows::Win32::Foundation::COLORREF,
-        stroke_color: windows::Win32::Foundation::COLORREF,
+        hover_brush: HBRUSH,
+        icon_pen: HPEN,
+        restore_pen: HPEN,
         is_collapsed: bool,
     ) {
         if is_hovered {
-            let h_brush = CreateSolidBrush(hover_bg);
             let r = RECT {
                 left: rect.0 + 2,
                 top: rect.1 + 2,
                 right: rect.0 + rect.2 - 2,
                 bottom: rect.1 + rect.3 - 2,
             };
-            FillRect(mem_dc, &r, h_brush);
-            let _ = DeleteObject(h_brush);
+            FillRect(mem_dc, &r, hover_brush);
         }
 
         // Draw crisp 14x12 sidebar panel icon in GDI (box with vertical split line)
-        let pen = CreatePen(PS_SOLID, 1, stroke_color);
-        let old = SelectObject(mem_dc, pen);
+        let _ = SelectObject(mem_dc, icon_pen);
         let left = rect.0 + (rect.2 - 14) / 2;
         let top = rect.1 + (rect.3 - 12) / 2;
         let right = left + 14;
@@ -1221,8 +1318,7 @@ impl BrowserChrome {
         let _ = MoveToEx(mem_dc, split_x, top + 1, None);
         let _ = LineTo(mem_dc, split_x, bottom);
 
-        let _ = SelectObject(mem_dc, old);
-        let _ = DeleteObject(pen);
+        let _ = SelectObject(mem_dc, restore_pen);
     }
 
     // --- Vector Icon Atlas Drawing Helpers ---
@@ -1263,19 +1359,17 @@ impl BrowserChrome {
         atlas_dc: HDC,
         rect: (i32, i32, i32, i32),
         is_hovered: bool,
-        hover_bg: windows::Win32::Foundation::COLORREF,
+        hover_brush: HBRUSH,
         icon_idx: usize,
     ) {
         if is_hovered {
-            let h_brush = CreateSolidBrush(hover_bg);
             let r = RECT {
                 left: rect.0 + 2,
                 top: rect.1 + 2,
                 right: rect.0 + rect.2 - 2,
                 bottom: rect.1 + rect.3 - 2,
             };
-            FillRect(mem_dc, &r, h_brush);
-            let _ = DeleteObject(h_brush);
+            FillRect(mem_dc, &r, hover_brush);
         }
 
         let icon_w = 22;
