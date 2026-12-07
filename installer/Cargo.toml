@@ -1,6 +1,6 @@
 [package]
 name = "nexora-installer"
-version = "0.1.2"
+version = "0.1.3"
 edition = "2021"
 authors = ["Akshat Apoorv"]
 description = "Nexora Desktop Browser Official Setup & Installer"

@@ -1,4 +1,4 @@
-# build_installer.ps1 - Builds Nexora v0.1.2 and packs the All-In-One Installer
+# build_installer.ps1 - Builds Nexora v0.1.3 and packs the All-In-One Installer
 param(
     [switch]$SkipAppBuild
 )

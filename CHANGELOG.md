@@ -9,6 +9,16 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.1.3] - 2026-12-07
+
+### Cross-Engine Performance, Memory Efficiency & Responsiveness
+- **Shared WAL SQLite & Cached Chrome GDI (`src/storage/db.rs`, `src/ui/chrome.rs`)**: Replaced repeated per-action `SqliteConnection::open` calls with a single long-lived shared WAL connection and non-blocking `enqueue_history_visit` batch writer; added `ChromeGdiCache` for persistent offscreen backbuffers and cached theme brushes/pens.
+- **Native WebView2 Tab Suspension (`src/engine/webview.rs`)**: Switched background tab suspension to `ICoreWebView2_3::TrySuspend` / `Resume` plus `ICoreWebView2_19::SetMemoryUsageTargetLevel(LOW)`, keeping `Close()` (`hard_suspend_tab_view`) reserved for critical memory pressure.
+- **Ultralight Dirty-Rect GDI Blitting & LRU Hibernation (`src/engine/ultralight_backend.rs`)**: Sliced `SetDIBitsToDevice` updates strictly to dirty `ps.rcPaint` scanlines, bumped active frame cadence to 8ms (`100ms` idle / `500ms` paused), and added grace-windowed LRU view eviction (`hibernate_idle_views`).
+- **Servo Async Positioning, Reduced Polling & Hibernation (`src/engine/servo_backend.rs`)**: Eliminated cross-process HWND blocking with `SetWindowPos(..., SWP_ASYNCWINDOWPOS)`, stepped background WebDriver polling back to 15s, added `servo_meta` push + CORS support on `/_nexora_ipc`, and added grace-windowed `hibernate_idle_tabs`.
+
+---
+
 ## [0.1.2] - 2026-12-01
 
 ### Multi-Engine Stabilization, Controls & All-In-One Installer
