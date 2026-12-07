@@ -1870,9 +1870,17 @@ impl HostWindow {
                     drop(tabs);
 
                     if let Some(ref webview) = (*ptr).webview {
+                        let critical = crate::performance::pressure::MemoryPressureMonitor::new()
+                            .current_pressure_level()
+                            .map(|p| p.is_critical())
+                            .unwrap_or(false);
                         for tid in to_close_views {
                             if webview.has_tab_view(tid) {
-                                webview.suspend_tab_view(tid);
+                                if critical {
+                                    webview.hard_suspend_tab_view(tid);
+                                } else {
+                                    webview.suspend_tab_view(tid);
+                                }
                             }
                         }
                     }

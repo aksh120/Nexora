@@ -16,6 +16,7 @@ pub struct TabView {
     pub controller: ICoreWebView2Controller,
     pub webview: ICoreWebView2,
     pub is_internal_page: bool,
+    pub is_soft_suspended: bool,
     pub current_url: String,
     pub current_title: String,
 }
@@ -228,9 +229,14 @@ impl WebViewEngine {
             controller,
             webview,
             is_internal_page: is_internal,
+            is_soft_suspended: false,
             current_url: initial_url.to_string(),
             current_title: initial_title,
         };
+
+        unsafe {
+            Self::set_memory_usage_target(&tab_view.webview, !make_active);
+        }
 
         self.tab_views.borrow_mut().insert(tab_id, tab_view);
 
@@ -238,11 +244,12 @@ impl WebViewEngine {
         self.navigate_tab(tab_id, initial_url)?;
 
         if make_active {
-            // Guarantee all other tab controllers are hidden
+            // Guarantee all other tab controllers are hidden and hinted to low memory usage
             for (&id, view) in self.tab_views.borrow().iter() {
                 if id != tab_id {
                     unsafe {
                         let _ = view.controller.SetIsVisible(false);
+                        Self::set_memory_usage_target(&view.webview, true);
                     }
                 }
             }
@@ -282,15 +289,21 @@ impl WebViewEngine {
             }
         }
 
-        // 2. Hide ALL other tab view controllers and display ONLY tab_id
-        for (&id, view) in self.tab_views.borrow().iter() {
+        // 2. Hide ALL other tab view controllers (lowering memory target) and display/resume ONLY tab_id
+        for (&id, view) in self.tab_views.borrow_mut().iter_mut() {
             unsafe {
                 if id == tab_id {
+                    if view.is_soft_suspended {
+                        Self::resume_webview(&view.webview, tab_id);
+                        view.is_soft_suspended = false;
+                    }
+                    Self::set_memory_usage_target(&view.webview, false);
                     let _ = view.controller.SetBounds(bounds);
                     let _ = view.controller.SetIsVisible(true);
                     let _ = view.controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
                 } else {
                     let _ = view.controller.SetIsVisible(false);
+                    Self::set_memory_usage_target(&view.webview, true);
                 }
             }
         }
@@ -312,14 +325,65 @@ impl WebViewEngine {
         }
     }
 
-    /// Suspends a tab view under memory pressure, closing controller while tab state remains in TabManager.
+    /// Soft-suspends a background tab natively via `ICoreWebView2_3::TrySuspend` + low memory target,
+    /// keeping its controller alive for instant `Resume()` when switching back.
     pub fn suspend_tab_view(&self, tab_id: usize) {
+        let mut views = self.tab_views.borrow_mut();
+        if let Some(view) = views.get_mut(&tab_id) {
+            if view.is_soft_suspended {
+                return;
+            }
+            view.is_soft_suspended = true;
+            unsafe {
+                let _ = view.controller.SetIsVisible(false);
+                Self::set_memory_usage_target(&view.webview, true);
+                Self::try_suspend_webview(&view.webview, tab_id);
+            }
+            log::info!("[TabView] Tab #{} soft-suspended via TrySuspend + LOW memory target.", tab_id);
+        }
+    }
+
+    /// Hard-suspends a tab view under critical memory pressure, closing its controller completely.
+    pub fn hard_suspend_tab_view(&self, tab_id: usize) {
         if let Some(view) = self.tab_views.borrow_mut().remove(&tab_id) {
             unsafe {
                 let _ = view.controller.SetIsVisible(false);
                 let _ = view.controller.Close();
             }
-            log::info!("[TabView] Tab #{} suspended: controller closed to reclaim physical memory.", tab_id);
+            log::info!("[TabView] Tab #{} hard-suspended: controller closed under critical pressure.", tab_id);
+        }
+    }
+
+    unsafe fn set_memory_usage_target(webview: &ICoreWebView2, low: bool) {
+        if let Ok(wv19) = webview.cast::<ICoreWebView2_19>() {
+            let level = if low {
+                COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+            } else {
+                COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+            };
+            let _ = wv19.SetMemoryUsageTargetLevel(level);
+        }
+    }
+
+    unsafe fn try_suspend_webview(webview: &ICoreWebView2, tab_id: usize) {
+        if let Ok(wv3) = webview.cast::<ICoreWebView2_3>() {
+            let handler = TrySuspendCompletedHandler::create(Box::new(move |res, succeeded| {
+                log::debug!(
+                    "[TabView] Tab #{} TrySuspend callback (hr={:?}, succeeded={:?})",
+                    tab_id,
+                    res,
+                    succeeded
+                );
+                Ok(())
+            }));
+            let _ = wv3.TrySuspend(&handler);
+        }
+    }
+
+    unsafe fn resume_webview(webview: &ICoreWebView2, tab_id: usize) {
+        if let Ok(wv3) = webview.cast::<ICoreWebView2_3>() {
+            let _ = wv3.Resume();
+            log::info!("[TabView] Tab #{} resumed natively via ICoreWebView2_3::Resume.", tab_id);
         }
     }
 

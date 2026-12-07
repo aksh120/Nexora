@@ -90,6 +90,14 @@ impl BrowserEngine {
         }
     }
 
+    pub fn hard_suspend_tab_view(&self, tab_id: usize) {
+        match self {
+            Self::WebView2(e) => e.hard_suspend_tab_view(tab_id),
+            Self::Ultralight(e) => e.suspend_tab_view(tab_id),
+            Self::Servo(e) => e.suspend_tab_view(tab_id),
+        }
+    }
+
     pub fn has_tab_view(&self, tab_id: usize) -> bool {
         match self {
             Self::WebView2(e) => e.has_tab_view(tab_id),
