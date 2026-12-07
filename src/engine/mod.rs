@@ -98,17 +98,17 @@ impl BrowserEngine {
         }
     }
 
-    pub fn hibernate_idle_tabs(&self, max_warm: usize) -> usize {
+    pub fn hibernate_idle_tabs(&self, max_warm: usize, min_idle_secs: u64) -> usize {
         match self {
             Self::WebView2(_) => 0,
             Self::Ultralight(e) => {
-                let mut total = e.hibernate_idle_views(max_warm);
+                let mut total = e.hibernate_idle_views(max_warm, min_idle_secs);
                 if let Some(media) = e.media.get() {
-                    total += media.hibernate_idle_tabs(1);
+                    total += media.hibernate_idle_tabs(1, min_idle_secs);
                 }
                 total
             }
-            Self::Servo(e) => e.hibernate_idle_tabs(max_warm.min(2)),
+            Self::Servo(e) => e.hibernate_idle_tabs(max_warm.min(2), min_idle_secs),
         }
     }
 

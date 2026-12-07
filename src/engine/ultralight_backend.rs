@@ -958,10 +958,12 @@ impl UltralightBackend {
         self.close_tab_view(tab_id);
     }
 
-    /// Evicts oldest idle background ULViews when total live views exceed `max_warm`,
-    /// preserving each tab's URL, scroll coordinates, zoom, and mute state in `TabManager`.
-    pub fn hibernate_idle_views(&self, max_warm: usize) -> usize {
+    /// Evicts oldest idle background ULViews when total live views exceed `max_warm`
+    /// and they have remained inactive for at least `min_idle_secs`, preserving each
+    /// tab's URL, scroll coordinates, zoom, and mute state in `TabManager`.
+    pub fn hibernate_idle_views(&self, max_warm: usize, min_idle_secs: u64) -> usize {
         let active_id = self.active_tab_id.get();
+        let min_idle = Duration::from_secs(min_idle_secs);
         let mut candidates: Vec<(usize, Instant)> = {
             let views = self.tab_views.borrow();
             let keep = max_warm.max(1);
@@ -985,7 +987,11 @@ impl UltralightBackend {
             };
             views
                 .iter()
-                .filter(|(&id, tv)| !tv.state.retained_for_media.get() && !protect(id))
+                .filter(|(&id, tv)| {
+                    !tv.state.retained_for_media.get()
+                        && tv.last_active.get().elapsed() >= min_idle
+                        && !protect(id)
+                })
                 .map(|(&id, tv)| (id, tv.last_active.get()))
                 .collect()
         };

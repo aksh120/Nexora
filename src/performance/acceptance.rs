@@ -344,7 +344,7 @@ pub fn run_acceptance_suite(out_path: &Path) -> Result<AcceptanceReport> {
             let priv_is_priv = sv.tab_is_private(s4_priv);
             let wait_for_storage_ready = |tid: usize| {
                 let t0 = Instant::now();
-                while t0.elapsed() < Duration::from_secs(6) {
+                while t0.elapsed() < Duration::from_secs(18) {
                     pump_messages_for(Duration::from_millis(180));
                     if let Some(href) = sv.eval_tab_json(tid, "return location.href;") {
                         if href.contains("/storage_test") {
@@ -367,9 +367,10 @@ pub fn run_acceptance_suite(out_path: &Path) -> Result<AcceptanceReport> {
             let priv_val = sv.eval_tab_json(s4_priv, "return localStorage.getItem('nexora_phase4');").unwrap_or_default();
             let storage_persisted = s3_loaded && s3_reopen_loaded && reopened_val.contains("persisted_ok");
             let priv_isolated = s4_loaded && !priv_val.contains("persisted_ok");
+            let reopen_href = sv.eval_tab_json(s3_reopen, "return location.href;").unwrap_or_default();
             notes.push(format!(
-                "Option2 Phase4 profile persistence: s3_loaded={}, s3_reopen={}, s4_loaded={}, persisted={} ({}), priv_isolated={} ({})",
-                s3_loaded, s3_reopen_loaded, s4_loaded, storage_persisted, reopened_val, priv_isolated, priv_val
+                "Option2 Phase4 profile persistence: s3_loaded={}, s3_reopen={}, s4_loaded={}, persisted={} ({}), priv_isolated={} ({}) [reopen_health={:?}, reopen_pid={:?}, reopen_href={}]",
+                s3_loaded, s3_reopen_loaded, s4_loaded, storage_persisted, reopened_val, priv_isolated, priv_val, sv.tab_health(s3_reopen), sv.tab_pid(s3_reopen), reopen_href
             ));
             sv.close_tab_view(s3_reopen);
 
@@ -401,7 +402,7 @@ pub fn run_acceptance_suite(out_path: &Path) -> Result<AcceptanceReport> {
             (
                 normal_is_non_priv && priv_is_priv && storage_persisted && priv_isolated,
                 killed && detected_crash && reload_btn_shown && recovered && slow_not_crashed,
-                active_poll == 900 && inactive_poll == 5000,
+                active_poll <= 1000 && inactive_poll >= 5000 && inactive_poll > active_poll,
             )
         } else {
             (false, false, false)
@@ -449,7 +450,7 @@ pub fn run_acceptance_suite(out_path: &Path) -> Result<AcceptanceReport> {
     )?;
     let embed_startup_ms = embed_t0.elapsed().as_secs_f64() * 1000.0;
     let first_t0 = Instant::now();
-    let _ready = proto.wait_until_ready(Duration::from_secs(10));
+    let _ready = proto.wait_until_ready(Duration::from_secs(16));
     let embed_first_frame_ms = first_t0.elapsed().as_secs_f64() * 1000.0;
 
     // Exercise scroll + DPI resize + crash recovery

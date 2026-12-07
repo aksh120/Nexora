@@ -17,7 +17,7 @@ use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, Command};
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use windows::core::w;
@@ -39,9 +39,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, EnumWindows, GetClassNameW,
     GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible, MoveWindow,
     PostMessageW, RegisterClassW, SetParent, SetWindowLongPtrW, SetWindowPos,
-    ShowWindow, BS_PUSHBUTTON, GWL_EXSTYLE, GWL_STYLE, GWLP_USERDATA, SWP_FRAMECHANGED,
-    SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE, SW_SHOW, WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE,
-    WM_COMMAND, WM_CREATE, WM_DESTROY, WM_ERASEBKGND, WM_PAINT, WM_SETFONT, WNDCLASSW, WS_BORDER,
+    ShowWindow, BS_PUSHBUTTON, GWL_EXSTYLE, GWL_STYLE, GWLP_USERDATA, SWP_ASYNCWINDOWPOS,
+    SWP_FRAMECHANGED, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+    SWP_SHOWWINDOW, SW_HIDE, SW_SHOW, WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE, WM_COMMAND,
+    WM_CREATE, WM_DESTROY, WM_ERASEBKGND, WM_PAINT, WM_SETFONT, WNDCLASSW, WS_BORDER,
     WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN, WS_DLGFRAME, WS_EX_APPWINDOW, WS_MAXIMIZEBOX,
     WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME, WS_VISIBLE,
 };
@@ -638,7 +639,7 @@ impl ServoBackend {
         let mut last_title = String::new();
         let mut last_wd_ok = Instant::now();
         let mut consecutive_wd_failures: usize = 0;
-        let mut last_poll = Instant::now() - Duration::from_secs(10);
+        let mut last_poll = Instant::now() - Duration::from_secs(30);
         let mut last_mute_applied = false;
         let mut last_zoom_applied = 1.0_f64;
         let mut poll_tick: u32 = 0;
@@ -665,10 +666,10 @@ impl ServoBackend {
                 break;
             }
 
-            // Active tabs poll at 1200ms; inactive background tabs step back to 15,000ms
+            // Active tabs poll at 900ms; inactive background tabs step back to 15,000ms
             let is_active = shared_bg.is_active.load(Ordering::Relaxed);
             let poll_interval = if is_active {
-                Duration::from_millis(1200)
+                Duration::from_millis(900)
             } else {
                 Duration::from_millis(15000)
             };
@@ -873,6 +874,7 @@ impl ServoBackend {
             let b = self.bounds.get();
             let w = (b.right - b.left).max(1);
             let h = (b.bottom - b.top).max(1);
+            let show_flag = if is_active { SWP_SHOWWINDOW } else { SWP_HIDEWINDOW };
             let _ = SetWindowPos(
                 child_hwnd,
                 None,
@@ -880,9 +882,8 @@ impl ServoBackend {
                 -SERVO_BUILTIN_CHROME_CROP_Y,
                 w,
                 h + SERVO_BUILTIN_CHROME_CROP_Y,
-                SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE,
+                SWP_ASYNCWINDOWPOS | SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE | show_flag,
             );
-            let _ = ShowWindow(child_hwnd, if is_active { SW_SHOW } else { SW_HIDE });
         }
         log::info!(
             "[Servo] Embedded Window Class HWND=0x{:x} inside container HWND=0x{:x} for tab #{}",
@@ -895,7 +896,6 @@ impl ServoBackend {
     pub fn close_tab_view(&self, tab_id: usize) {
         if let Some(mut entry) = self.tabs.borrow_mut().remove(&tab_id) {
             entry.shared.closed.store(true, Ordering::SeqCst);
-            wd_drop_port(entry.shared.wd_port);
             // Send WM_CLOSE first so clean exits can flush normal profile storage before kill fallback
             let hwnd_raw = entry.shared.child_hwnd.load(Ordering::SeqCst);
             if hwnd_raw != 0 {
@@ -926,9 +926,10 @@ impl ServoBackend {
     }
 
     /// Hibernates excess idle background `servoshell.exe` processes beyond `max_warm`
-    /// so inactive tabs stop burning compositor CPU while keeping state in `TabManager`.
-    pub fn hibernate_idle_tabs(&self, max_warm: usize) -> usize {
+    /// once inactive for at least `min_idle_secs`, keeping active/pinned/audio/PiP tabs warm.
+    pub fn hibernate_idle_tabs(&self, max_warm: usize, min_idle_secs: u64) -> usize {
         let active_id = self.active_tab_id.get();
+        let now_secs = crate::storage::history::current_epoch_secs().max(0) as u64;
         let (total_tabs, mut candidates): (usize, Vec<(usize, u64)>) = {
             let tabs = self.tabs.borrow();
             let keep = max_warm.max(1);
@@ -952,7 +953,10 @@ impl ServoBackend {
             };
             let list = tabs
                 .iter()
-                .filter(|(&id, _)| !protect(id))
+                .filter(|(&id, entry)| {
+                    let ts = entry.shared.last_active_secs.load(Ordering::Relaxed);
+                    now_secs.saturating_sub(ts) >= min_idle_secs && !protect(id)
+                })
                 .map(|(&id, entry)| (id, entry.shared.last_active_secs.load(Ordering::Relaxed)))
                 .collect();
             (tabs.len(), list)
@@ -1057,7 +1061,9 @@ impl ServoBackend {
             return Ok(());
         }
 
-        let _ = self.set_bounds(bounds.left, bounds.top, bounds.right - bounds.left, bounds.bottom - bounds.top);
+        if self.bounds.get() != bounds {
+            let _ = self.set_bounds(bounds.left, bounds.top, bounds.right - bounds.left, bounds.bottom - bounds.top);
+        }
         let w = (bounds.right - bounds.left).max(1);
         let h = (bounds.bottom - bounds.top).max(1);
         let mut active_shared: Option<Arc<ServoTabShared>> = None;
@@ -1081,10 +1087,25 @@ impl ServoBackend {
                         .map(|g| matches!(*g, ServoTabHealth::Healthy))
                         .unwrap_or(true);
                     if id == tab_id && healthy {
-                        let _ = MoveWindow(ch, 0, -SERVO_BUILTIN_CHROME_CROP_Y, w, h + SERVO_BUILTIN_CHROME_CROP_Y, true);
-                        let _ = ShowWindow(ch, SW_SHOW);
+                        let _ = SetWindowPos(
+                            ch,
+                            None,
+                            0,
+                            -SERVO_BUILTIN_CHROME_CROP_Y,
+                            w,
+                            h + SERVO_BUILTIN_CHROME_CROP_Y,
+                            SWP_ASYNCWINDOWPOS | SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                        );
                     } else {
-                        let _ = ShowWindow(ch, SW_HIDE);
+                        let _ = SetWindowPos(
+                            ch,
+                            None,
+                            0,
+                            0,
+                            0,
+                            0,
+                            SWP_ASYNCWINDOWPOS | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_HIDEWINDOW,
+                        );
                     }
                 }
             }
@@ -1118,13 +1139,14 @@ impl ServoBackend {
                 let hwnd_raw = entry.shared.child_hwnd.load(Ordering::SeqCst);
                 if hwnd_raw != 0 {
                     unsafe {
-                        let _ = MoveWindow(
+                        let _ = SetWindowPos(
                             HWND(hwnd_raw as *mut _),
+                            None,
                             0,
                             -SERVO_BUILTIN_CHROME_CROP_Y,
                             w,
                             h + SERVO_BUILTIN_CHROME_CROP_Y,
-                            true,
+                            SWP_ASYNCWINDOWPOS | SWP_NOZORDER | SWP_NOACTIVATE,
                         );
                     }
                 }
@@ -1484,7 +1506,7 @@ impl ServoBackend {
             .get(&tab_id)
             .map(|e| e.shared.is_active.load(Ordering::Relaxed))
             .unwrap_or(false);
-        if active { 900 } else { 5000 }
+        if active { 900 } else { 15000 }
     }
 
     pub fn recovery_button_visible(&self) -> bool {
@@ -1813,181 +1835,43 @@ pub(crate) fn wd_navigate(port: u16, sess_id: &str, url: &str) {
     let _ = wd_post(port, &format!("/session/{}/url", sess_id), &body);
 }
 
-fn wd_pool() -> &'static Mutex<HashMap<u16, TcpStream>> {
-    static POOL: OnceLock<Mutex<HashMap<u16, TcpStream>>> = OnceLock::new();
-    POOL.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-fn wd_drop_port(port: u16) {
-    if let Ok(mut guard) = wd_pool().lock() {
-        guard.remove(&port);
-    }
-}
-
-fn find_header_end(buf: &[u8]) -> Option<usize> {
-    buf.windows(4).position(|w| w == b"\r\n\r\n").map(|p| p + 4)
-}
-
-fn parse_content_length_and_close(headers: &str) -> (Option<usize>, bool, bool) {
-    let mut len = None;
-    let mut chunked = false;
-    let mut close = false;
-    for line in headers.lines().skip(1) {
-        if let Some((name, val)) = line.split_once(':') {
-            let n = name.trim();
-            let v = val.trim();
-            if n.eq_ignore_ascii_case("content-length") {
-                len = v.parse::<usize>().ok();
-            } else if n.eq_ignore_ascii_case("transfer-encoding") && v.to_ascii_lowercase().contains("chunked") {
-                chunked = true;
-            } else if n.eq_ignore_ascii_case("connection") && v.eq_ignore_ascii_case("close") {
-                close = true;
-            }
-        }
-    }
-    (len, chunked, close)
-}
-
-fn decode_chunked_body(data: &[u8]) -> Option<Vec<u8>> {
-    let mut pos = 0usize;
-    let mut out = Vec::new();
-    while pos < data.len() {
-        let rel_crlf = data[pos..].windows(2).position(|w| w == b"\r\n")?;
-        let line = std::str::from_utf8(&data[pos..pos + rel_crlf]).ok()?.trim();
-        let hex_part = line.split(';').next().unwrap_or("").trim();
-        let chunk_len = usize::from_str_radix(hex_part, 16).ok()?;
-        pos += rel_crlf + 2;
-        if chunk_len == 0 {
-            if pos + 2 <= data.len() {
-                return Some(out);
-            }
-            return None;
-        }
-        if pos + chunk_len + 2 > data.len() {
-            return None;
-        }
-        out.extend_from_slice(&data[pos..pos + chunk_len]);
-        pos += chunk_len + 2;
-    }
-    None
-}
-
-fn read_http_keepalive_response(stream: &mut TcpStream) -> std::io::Result<(String, bool)> {
-    let mut buf = Vec::with_capacity(4096);
-    let mut tmp = [0u8; 4096];
-    let header_end = loop {
-        if let Some(end) = find_header_end(&buf) {
-            break end;
-        }
-        let n = stream.read(&mut tmp)?;
-        if n == 0 {
-            return Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "EOF before headers"));
-        }
-        buf.extend_from_slice(&tmp[..n]);
-        if buf.len() > 65536 {
-            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "Oversized HTTP header"));
-        }
-    };
-
-    let headers_str = String::from_utf8_lossy(&buf[..header_end]).into_owned();
-    let (content_len, chunked, conn_close) = parse_content_length_and_close(&headers_str);
-
-    if let Some(total_body) = content_len {
-        while buf.len() - header_end < total_body {
-            let n = stream.read(&mut tmp)?;
-            if n == 0 {
-                return Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "Truncated body"));
-            }
-            buf.extend_from_slice(&tmp[..n]);
-        }
-        let body = String::from_utf8_lossy(&buf[header_end..header_end + total_body]).into_owned();
-        return Ok((body, conn_close));
-    }
-
-    if chunked {
-        loop {
-            if let Some(decoded) = decode_chunked_body(&buf[header_end..]) {
-                let body = String::from_utf8_lossy(&decoded).into_owned();
-                return Ok((body, conn_close));
-            }
-            let n = stream.read(&mut tmp)?;
-            if n == 0 {
-                return Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "Truncated chunked body"));
-            }
-            buf.extend_from_slice(&tmp[..n]);
-        }
-    }
-
-    // Unknown framing: drain to EOF and do not keep socket in pool.
-    loop {
-        match stream.read(&mut tmp) {
-            Ok(0) => break,
-            Ok(n) => buf.extend_from_slice(&tmp[..n]),
-            Err(e) => return Err(e),
-        }
-    }
-    let body = String::from_utf8_lossy(&buf[header_end..]).into_owned();
-    Ok((body, true))
-}
-
-fn wd_request_keepalive(
+fn wd_request(
     port: u16,
     method: &str,
     path: &str,
     json_body: Option<&str>,
     timeout: Duration,
 ) -> Result<String> {
+    let mut stream = TcpStream::connect(("127.0.0.1", port))
+        .map_err(|e| NexoraError::Engine(format!("Servo WebDriver connect failed: {}", e)))?;
+    let _ = stream.set_nodelay(true);
+    let _ = stream.set_read_timeout(Some(timeout));
+    let _ = stream.set_write_timeout(Some(timeout));
     let body_str = json_body.unwrap_or("");
+    // Close each WebDriver socket cleanly after response so servoshell's tiny_http worker
+    // threads are never pinned idle waiting for another request on a pooled socket.
     let req = if json_body.is_some() {
         format!(
-            "{} {} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: keep-alive\r\n\r\n{}",
+            "{} {} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
             method, path, port, body_str.len(), body_str
         )
     } else {
         format!(
-            "{} {} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: keep-alive\r\n\r\n",
+            "{} {} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\n\r\n",
             method, path, port
         )
     };
-
-    for attempt in 0..2 {
-        let mut stream = if attempt == 0 {
-            let taken = wd_pool().lock().ok().and_then(|mut g| g.remove(&port));
-            match taken {
-                Some(s) => s,
-                None => TcpStream::connect(("127.0.0.1", port))
-                    .map_err(|e| NexoraError::Engine(format!("Servo WebDriver connect failed: {}", e)))?,
-            }
-        } else {
-            TcpStream::connect(("127.0.0.1", port))
-                .map_err(|e| NexoraError::Engine(format!("Servo WebDriver connect failed: {}", e)))?
-        };
-
-        let _ = stream.set_nodelay(true);
-        let _ = stream.set_read_timeout(Some(timeout));
-        let _ = stream.set_write_timeout(Some(timeout));
-
-        if stream.write_all(req.as_bytes()).is_ok() {
-            if let Ok((resp_body, should_close)) = read_http_keepalive_response(&mut stream) {
-                if !should_close {
-                    if let Ok(mut g) = wd_pool().lock() {
-                        g.insert(port, stream);
-                    }
-                }
-                return Ok(resp_body);
-            }
-        }
-        // Retry once with a fresh TCP connection if the pooled socket hit EOF/reset.
-        if attempt == 1 {
-            break;
-        }
-    }
-
-    Err(NexoraError::Engine("Servo WebDriver HTTP request failed".into()))
+    stream
+        .write_all(req.as_bytes())
+        .map_err(|e| NexoraError::Engine(format!("Servo WebDriver write failed: {}", e)))?;
+    let mut raw = String::new();
+    let _ = stream.read_to_string(&mut raw);
+    let body = raw.split("\r\n\r\n").nth(1).unwrap_or("").to_string();
+    Ok(body)
 }
 
 pub(crate) fn wd_http_request_pub(port: u16, method: &str, path: &str, json_body: Option<&str>) -> Option<String> {
-    wd_request_keepalive(port, method, path, json_body, Duration::from_secs(3)).ok()
+    wd_request(port, method, path, json_body, Duration::from_secs(3)).ok()
 }
 
 fn wd_exec(port: u16, sess_id: &str, script: &str) -> Result<String> {
@@ -1996,11 +1880,11 @@ fn wd_exec(port: u16, sess_id: &str, script: &str) -> Result<String> {
 }
 
 fn wd_post(port: u16, path: &str, json_body: &str) -> Result<String> {
-    wd_request_keepalive(port, "POST", path, Some(json_body), Duration::from_secs(5))
+    wd_request(port, "POST", path, Some(json_body), Duration::from_secs(5))
 }
 
 fn wd_get_string(port: u16, path: &str) -> Option<String> {
-    let body = wd_request_keepalive(port, "GET", path, None, Duration::from_millis(800)).ok()?;
+    let body = wd_request(port, "GET", path, None, Duration::from_millis(2000)).ok()?;
     let val: serde_json::Value = serde_json::from_str(&body).ok()?;
     val.get("value").and_then(|v| v.as_str()).map(String::from)
 }
@@ -2017,16 +1901,5 @@ mod tests {
         };
         assert!(matches!(crashed, ServoTabHealth::Crashed { .. }));
         assert!(!is_process_alive(0));
-    }
-
-    #[test]
-    fn test_chunked_and_content_length_http_parsing() {
-        let (len, chunked, close) = parse_content_length_and_close(
-            "HTTP/1.1 200 OK\r\nContent-Length: 42\r\nConnection: keep-alive\r\n\r\n",
-        );
-        assert_eq!((len, chunked, close), (Some(42), false, false));
-
-        let decoded = decode_chunked_body(b"5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n").unwrap();
-        assert_eq!(decoded, b"hello world");
     }
 }

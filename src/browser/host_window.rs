@@ -1883,8 +1883,8 @@ impl HostWindow {
                                 }
                             }
                         }
-                        let max_warm = if critical { 2 } else { 4 };
-                        let _ = webview.hibernate_idle_tabs(max_warm);
+                        let (max_warm, min_idle_secs) = if critical { (2, 30) } else { (4, 90) };
+                        let _ = webview.hibernate_idle_tabs(max_warm, min_idle_secs);
                     }
 
                     // Periodic Working Set Trimming only when enabled in configuration
