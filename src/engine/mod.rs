@@ -101,8 +101,14 @@ impl BrowserEngine {
     pub fn hibernate_idle_tabs(&self, max_warm: usize) -> usize {
         match self {
             Self::WebView2(_) => 0,
-            Self::Ultralight(e) => e.hibernate_idle_views(max_warm),
-            Self::Servo(_) => 0,
+            Self::Ultralight(e) => {
+                let mut total = e.hibernate_idle_views(max_warm);
+                if let Some(media) = e.media.get() {
+                    total += media.hibernate_idle_tabs(1);
+                }
+                total
+            }
+            Self::Servo(e) => e.hibernate_idle_tabs(max_warm.min(2)),
         }
     }
 

@@ -17,7 +17,7 @@ use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, Command};
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use windows::core::w;
@@ -87,6 +87,7 @@ pub struct ServoTabShared {
     pub zoom_bits: AtomicU64,
     pub nav_depth: AtomicUsize,
     pub forward_depth: AtomicUsize,
+    pub last_active_secs: AtomicU64,
     pub last_url: Mutex<String>,
     pub health: Mutex<ServoTabHealth>,
 }
@@ -466,6 +467,7 @@ impl ServoBackend {
                     zoom_bits: AtomicU64::new(ctx_zoom.to_bits()),
                     nav_depth: AtomicUsize::new(0),
                     forward_depth: AtomicUsize::new(0),
+                    last_active_secs: AtomicU64::new(crate::storage::history::current_epoch_secs().max(0) as u64),
                     last_url: Mutex::new(initial_url.to_string()),
                     health: Mutex::new(ServoTabHealth::Failed {
                         url: initial_url.to_string(),
@@ -503,6 +505,7 @@ impl ServoBackend {
             zoom_bits: AtomicU64::new(ctx_zoom.to_bits()),
             nav_depth: AtomicUsize::new(0),
             forward_depth: AtomicUsize::new(0),
+            last_active_secs: AtomicU64::new(crate::storage::history::current_epoch_secs().max(0) as u64),
             last_url: Mutex::new(initial_url.to_string()),
             health: Mutex::new(ServoTabHealth::Healthy),
         });
@@ -638,6 +641,7 @@ impl ServoBackend {
         let mut last_poll = Instant::now() - Duration::from_secs(10);
         let mut last_mute_applied = false;
         let mut last_zoom_applied = 1.0_f64;
+        let mut poll_tick: u32 = 0;
 
         while !shared_bg.closed.load(Ordering::SeqCst) {
             // Check process liveness frequently and cheaply without network/TCP traffic
@@ -661,19 +665,20 @@ impl ServoBackend {
                 break;
             }
 
-            // Active tabs poll at ~900 ms; inactive background tabs step back to 5,000 ms
+            // Active tabs poll at 1200ms; inactive background tabs step back to 15,000ms
             let is_active = shared_bg.is_active.load(Ordering::Relaxed);
             let poll_interval = if is_active {
-                Duration::from_millis(900)
+                Duration::from_millis(1200)
             } else {
-                Duration::from_millis(5000)
+                Duration::from_millis(15000)
             };
 
             if last_poll.elapsed() < poll_interval {
-                std::thread::sleep(Duration::from_millis(150));
+                std::thread::sleep(Duration::from_millis(200));
                 continue;
             }
             last_poll = Instant::now();
+            poll_tick = poll_tick.wrapping_add(1);
 
             // Always keep OS-level WASAPI mute in sync if enabled (silences new Shorts audio streams)
             let desired_muted = shared_bg.muted.load(Ordering::SeqCst);
@@ -747,11 +752,15 @@ impl ServoBackend {
                     }
 
                     let cur_url = Self::unmap_url(bridge_port, &raw_u);
-                    let cur_title = wd_get_string(wd_port, &format!("/session/{}/title", sess_id))
-                        .unwrap_or_default();
+                    let url_changed = !cur_url.is_empty() && cur_url != last_url;
+                    let should_fetch_title = url_changed || last_title.is_empty() || (is_active && poll_tick % 3 == 0);
+                    let cur_title = if should_fetch_title {
+                        wd_get_string(wd_port, &format!("/session/{}/title", sess_id)).unwrap_or_default()
+                    } else {
+                        String::new()
+                    };
                     let cur_zoom = f64::from_bits(shared_bg.zoom_bits.load(Ordering::Relaxed));
 
-                    let url_changed = !cur_url.is_empty() && cur_url != last_url;
                     if url_changed {
                         last_url = cur_url.clone();
                         if let Ok(mut g) = shared_bg.last_url.lock() {
@@ -886,6 +895,7 @@ impl ServoBackend {
     pub fn close_tab_view(&self, tab_id: usize) {
         if let Some(mut entry) = self.tabs.borrow_mut().remove(&tab_id) {
             entry.shared.closed.store(true, Ordering::SeqCst);
+            wd_drop_port(entry.shared.wd_port);
             // Send WM_CLOSE first so clean exits can flush normal profile storage before kill fallback
             let hwnd_raw = entry.shared.child_hwnd.load(Ordering::SeqCst);
             if hwnd_raw != 0 {
@@ -913,6 +923,55 @@ impl ServoBackend {
 
     pub fn suspend_tab_view(&self, tab_id: usize) {
         self.close_tab_view(tab_id);
+    }
+
+    /// Hibernates excess idle background `servoshell.exe` processes beyond `max_warm`
+    /// so inactive tabs stop burning compositor CPU while keeping state in `TabManager`.
+    pub fn hibernate_idle_tabs(&self, max_warm: usize) -> usize {
+        let active_id = self.active_tab_id.get();
+        let (total_tabs, mut candidates): (usize, Vec<(usize, u64)>) = {
+            let tabs = self.tabs.borrow();
+            let keep = max_warm.max(1);
+            if tabs.len() <= keep {
+                return 0;
+            }
+            let protect = |id: usize| -> bool {
+                if Some(id) == active_id {
+                    return true;
+                }
+                unsafe {
+                    let ptr = GetWindowLongPtrW(self.parent_hwnd, GWLP_USERDATA)
+                        as *mut crate::browser::host_window::WindowContext;
+                    if !ptr.is_null() {
+                        if let Some(tab) = (*ptr).tab_manager.borrow().get_tab(id) {
+                            return tab.is_pinned || tab.is_playing_audio || tab.has_active_pip;
+                        }
+                    }
+                }
+                false
+            };
+            let list = tabs
+                .iter()
+                .filter(|(&id, _)| !protect(id))
+                .map(|(&id, entry)| (id, entry.shared.last_active_secs.load(Ordering::Relaxed)))
+                .collect();
+            (tabs.len(), list)
+        };
+
+        let over = total_tabs.saturating_sub(max_warm.max(1));
+        if over == 0 || candidates.is_empty() {
+            return 0;
+        }
+        candidates.sort_by_key(|&(_, ts)| ts);
+        let to_evict: Vec<usize> = candidates.into_iter().take(over).map(|(id, _)| id).collect();
+        let count = to_evict.len();
+        for tid in to_evict {
+            self.close_tab_view(tid);
+        }
+        if count > 0 {
+            log::info!("[Servo] Hibernated {} idle background servoshell process(es) (max_warm={}).", count, max_warm);
+        }
+        count
     }
 
     pub fn has_tab_view(&self, tab_id: usize) -> bool {
@@ -1002,8 +1061,12 @@ impl ServoBackend {
         let w = (bounds.right - bounds.left).max(1);
         let h = (bounds.bottom - bounds.top).max(1);
         let mut active_shared: Option<Arc<ServoTabShared>> = None;
+        let now_secs = crate::storage::history::current_epoch_secs().max(0) as u64;
         for (&id, entry) in self.tabs.borrow().iter() {
             entry.shared.is_active.store(id == tab_id, Ordering::Relaxed);
+            if id == tab_id {
+                entry.shared.last_active_secs.store(now_secs, Ordering::Relaxed);
+            }
             let hwnd_raw = entry.shared.child_hwnd.load(Ordering::SeqCst);
             if id == tab_id {
                 active_shared = Some(entry.shared.clone());
@@ -1111,6 +1174,7 @@ impl ServoBackend {
         let mapped = self.map_url(tab_id, target_url);
         if let Some(entry) = self.tabs.borrow().get(&tab_id) {
             let shared = entry.shared.clone();
+            shared.last_active_secs.store(crate::storage::history::current_epoch_secs().max(0) as u64, Ordering::Relaxed);
             if let Ok(mut g) = shared.last_url.lock() {
                 *g = target_url.to_string();
             }
@@ -1574,12 +1638,30 @@ impl ServoBackend {
                         .and_then(|v| v.parse().ok())
                         .unwrap_or(1);
 
+                    if method == "OPTIONS" {
+                        let resp = "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: POST, GET, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\nConnection: close\r\n\r\n";
+                        let _ = stream.write_all(resp.as_bytes());
+                        continue;
+                    }
+
                     if method == "POST" && path == "/_nexora_ipc" {
                         let body = req.split("\r\n\r\n").nth(1).unwrap_or("").trim().to_string();
                         if !body.is_empty() {
+                            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&body) {
+                                if val.get("type").and_then(|v| v.as_str()) == Some("servo_meta") {
+                                    let url = val.get("url").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                                    let title = val.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                                    if !url.is_empty() || !title.is_empty() {
+                                        crate::browser::HostWindow::post_tab_meta(parent_raw, tab_id, url, title);
+                                    }
+                                    let resp = "HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: *\r\nContent-Type: application/json\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{\"ok\":true}";
+                                    let _ = stream.write_all(resp.as_bytes());
+                                    continue;
+                                }
+                            }
                             crate::browser::HostWindow::post_ipc_message(parent_raw, tab_id, body);
                         }
-                        let resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{\"ok\":true}";
+                        let resp = "HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: *\r\nContent-Type: application/json\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{\"ok\":true}";
                         let _ = stream.write_all(resp.as_bytes());
                         continue;
                     }
@@ -1614,7 +1696,7 @@ impl ServoBackend {
                     }
                 }
                 Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                    std::thread::sleep(Duration::from_millis(25));
+                    std::thread::sleep(Duration::from_millis(60));
                 }
                 Err(_) => break,
             }
@@ -1731,25 +1813,181 @@ pub(crate) fn wd_navigate(port: u16, sess_id: &str, url: &str) {
     let _ = wd_post(port, &format!("/session/{}/url", sess_id), &body);
 }
 
-pub(crate) fn wd_http_request_pub(port: u16, method: &str, path: &str, json_body: Option<&str>) -> Option<String> {
-    let mut stream = TcpStream::connect(("127.0.0.1", port)).ok()?;
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
+fn wd_pool() -> &'static Mutex<HashMap<u16, TcpStream>> {
+    static POOL: OnceLock<Mutex<HashMap<u16, TcpStream>>> = OnceLock::new();
+    POOL.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn wd_drop_port(port: u16) {
+    if let Ok(mut guard) = wd_pool().lock() {
+        guard.remove(&port);
+    }
+}
+
+fn find_header_end(buf: &[u8]) -> Option<usize> {
+    buf.windows(4).position(|w| w == b"\r\n\r\n").map(|p| p + 4)
+}
+
+fn parse_content_length_and_close(headers: &str) -> (Option<usize>, bool, bool) {
+    let mut len = None;
+    let mut chunked = false;
+    let mut close = false;
+    for line in headers.lines().skip(1) {
+        if let Some((name, val)) = line.split_once(':') {
+            let n = name.trim();
+            let v = val.trim();
+            if n.eq_ignore_ascii_case("content-length") {
+                len = v.parse::<usize>().ok();
+            } else if n.eq_ignore_ascii_case("transfer-encoding") && v.to_ascii_lowercase().contains("chunked") {
+                chunked = true;
+            } else if n.eq_ignore_ascii_case("connection") && v.eq_ignore_ascii_case("close") {
+                close = true;
+            }
+        }
+    }
+    (len, chunked, close)
+}
+
+fn decode_chunked_body(data: &[u8]) -> Option<Vec<u8>> {
+    let mut pos = 0usize;
+    let mut out = Vec::new();
+    while pos < data.len() {
+        let rel_crlf = data[pos..].windows(2).position(|w| w == b"\r\n")?;
+        let line = std::str::from_utf8(&data[pos..pos + rel_crlf]).ok()?.trim();
+        let hex_part = line.split(';').next().unwrap_or("").trim();
+        let chunk_len = usize::from_str_radix(hex_part, 16).ok()?;
+        pos += rel_crlf + 2;
+        if chunk_len == 0 {
+            if pos + 2 <= data.len() {
+                return Some(out);
+            }
+            return None;
+        }
+        if pos + chunk_len + 2 > data.len() {
+            return None;
+        }
+        out.extend_from_slice(&data[pos..pos + chunk_len]);
+        pos += chunk_len + 2;
+    }
+    None
+}
+
+fn read_http_keepalive_response(stream: &mut TcpStream) -> std::io::Result<(String, bool)> {
+    let mut buf = Vec::with_capacity(4096);
+    let mut tmp = [0u8; 4096];
+    let header_end = loop {
+        if let Some(end) = find_header_end(&buf) {
+            break end;
+        }
+        let n = stream.read(&mut tmp)?;
+        if n == 0 {
+            return Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "EOF before headers"));
+        }
+        buf.extend_from_slice(&tmp[..n]);
+        if buf.len() > 65536 {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "Oversized HTTP header"));
+        }
+    };
+
+    let headers_str = String::from_utf8_lossy(&buf[..header_end]).into_owned();
+    let (content_len, chunked, conn_close) = parse_content_length_and_close(&headers_str);
+
+    if let Some(total_body) = content_len {
+        while buf.len() - header_end < total_body {
+            let n = stream.read(&mut tmp)?;
+            if n == 0 {
+                return Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "Truncated body"));
+            }
+            buf.extend_from_slice(&tmp[..n]);
+        }
+        let body = String::from_utf8_lossy(&buf[header_end..header_end + total_body]).into_owned();
+        return Ok((body, conn_close));
+    }
+
+    if chunked {
+        loop {
+            if let Some(decoded) = decode_chunked_body(&buf[header_end..]) {
+                let body = String::from_utf8_lossy(&decoded).into_owned();
+                return Ok((body, conn_close));
+            }
+            let n = stream.read(&mut tmp)?;
+            if n == 0 {
+                return Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "Truncated chunked body"));
+            }
+            buf.extend_from_slice(&tmp[..n]);
+        }
+    }
+
+    // Unknown framing: drain to EOF and do not keep socket in pool.
+    loop {
+        match stream.read(&mut tmp) {
+            Ok(0) => break,
+            Ok(n) => buf.extend_from_slice(&tmp[..n]),
+            Err(e) => return Err(e),
+        }
+    }
+    let body = String::from_utf8_lossy(&buf[header_end..]).into_owned();
+    Ok((body, true))
+}
+
+fn wd_request_keepalive(
+    port: u16,
+    method: &str,
+    path: &str,
+    json_body: Option<&str>,
+    timeout: Duration,
+) -> Result<String> {
     let body_str = json_body.unwrap_or("");
     let req = if json_body.is_some() {
         format!(
-            "{} {} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            "{} {} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: keep-alive\r\n\r\n{}",
             method, path, port, body_str.len(), body_str
         )
     } else {
         format!(
-            "{} {} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\n\r\n",
+            "{} {} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: keep-alive\r\n\r\n",
             method, path, port
         )
     };
-    stream.write_all(req.as_bytes()).ok()?;
-    let mut raw = String::new();
-    let _ = stream.read_to_string(&mut raw);
-    Some(raw.split("\r\n\r\n").nth(1).unwrap_or("").to_string())
+
+    for attempt in 0..2 {
+        let mut stream = if attempt == 0 {
+            let taken = wd_pool().lock().ok().and_then(|mut g| g.remove(&port));
+            match taken {
+                Some(s) => s,
+                None => TcpStream::connect(("127.0.0.1", port))
+                    .map_err(|e| NexoraError::Engine(format!("Servo WebDriver connect failed: {}", e)))?,
+            }
+        } else {
+            TcpStream::connect(("127.0.0.1", port))
+                .map_err(|e| NexoraError::Engine(format!("Servo WebDriver connect failed: {}", e)))?
+        };
+
+        let _ = stream.set_nodelay(true);
+        let _ = stream.set_read_timeout(Some(timeout));
+        let _ = stream.set_write_timeout(Some(timeout));
+
+        if stream.write_all(req.as_bytes()).is_ok() {
+            if let Ok((resp_body, should_close)) = read_http_keepalive_response(&mut stream) {
+                if !should_close {
+                    if let Ok(mut g) = wd_pool().lock() {
+                        g.insert(port, stream);
+                    }
+                }
+                return Ok(resp_body);
+            }
+        }
+        // Retry once with a fresh TCP connection if the pooled socket hit EOF/reset.
+        if attempt == 1 {
+            break;
+        }
+    }
+
+    Err(NexoraError::Engine("Servo WebDriver HTTP request failed".into()))
+}
+
+pub(crate) fn wd_http_request_pub(port: u16, method: &str, path: &str, json_body: Option<&str>) -> Option<String> {
+    wd_request_keepalive(port, method, path, json_body, Duration::from_secs(3)).ok()
 }
 
 fn wd_exec(port: u16, sess_id: &str, script: &str) -> Result<String> {
@@ -1758,37 +1996,12 @@ fn wd_exec(port: u16, sess_id: &str, script: &str) -> Result<String> {
 }
 
 fn wd_post(port: u16, path: &str, json_body: &str) -> Result<String> {
-    let mut stream = TcpStream::connect(("127.0.0.1", port))
-        .map_err(|e| NexoraError::Engine(format!("Servo WebDriver connect failed: {}", e)))?;
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-    let req = format!(
-        "POST {} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-        path,
-        port,
-        json_body.len(),
-        json_body
-    );
-    stream
-        .write_all(req.as_bytes())
-        .map_err(|e| NexoraError::Engine(format!("Servo WebDriver write failed: {}", e)))?;
-    let mut raw = String::new();
-    let _ = stream.read_to_string(&mut raw);
-    let body = raw.split("\r\n\r\n").nth(1).unwrap_or("").to_string();
-    Ok(body)
+    wd_request_keepalive(port, "POST", path, Some(json_body), Duration::from_secs(5))
 }
 
 fn wd_get_string(port: u16, path: &str) -> Option<String> {
-    let mut stream = TcpStream::connect(("127.0.0.1", port)).ok()?;
-    let _ = stream.set_read_timeout(Some(Duration::from_millis(800)));
-    let req = format!(
-        "GET {} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\n\r\n",
-        path, port
-    );
-    stream.write_all(req.as_bytes()).ok()?;
-    let mut raw = String::new();
-    let _ = stream.read_to_string(&mut raw);
-    let body = raw.split("\r\n\r\n").nth(1).unwrap_or("");
-    let val: serde_json::Value = serde_json::from_str(body).ok()?;
+    let body = wd_request_keepalive(port, "GET", path, None, Duration::from_millis(800)).ok()?;
+    let val: serde_json::Value = serde_json::from_str(&body).ok()?;
     val.get("value").and_then(|v| v.as_str()).map(String::from)
 }
 
@@ -1804,5 +2017,16 @@ mod tests {
         };
         assert!(matches!(crashed, ServoTabHealth::Crashed { .. }));
         assert!(!is_process_alive(0));
+    }
+
+    #[test]
+    fn test_chunked_and_content_length_http_parsing() {
+        let (len, chunked, close) = parse_content_length_and_close(
+            "HTTP/1.1 200 OK\r\nContent-Length: 42\r\nConnection: keep-alive\r\n\r\n",
+        );
+        assert_eq!((len, chunked, close), (Some(42), false, false));
+
+        let decoded = decode_chunked_body(b"5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n").unwrap();
+        assert_eq!(decoded, b"hello world");
     }
 }
