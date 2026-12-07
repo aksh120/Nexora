@@ -24,26 +24,26 @@
         "GStreamer 1.0 Development SDK (GSTREAMER_1_0_ROOT_MSVC_X86_64)"
       ]
     },
-    "embed_startup_ms": 16.057499999999997,
-    "embed_first_frame_ms": 3089.8203999999996,
+    "embed_startup_ms": 79.08850000000001,
+    "embed_first_frame_ms": 9319.1022,
     "embed_frame_w": 1200,
     "embed_frame_h": 682,
-    "embed_capture_ms": 223.25310000000002,
-    "embed_scroll_step_ms": 187.7095,
-    "embed_crash_recovery_ms": 4302.1886,
+    "embed_capture_ms": 743.5418000000001,
+    "embed_scroll_step_ms": 561.5241,
+    "embed_crash_recovery_ms": 7814.5658,
     "embed_dpi_scale": 1.0,
-    "embed_memory_mb": 149.546875,
+    "embed_memory_mb": 47.2421875,
     "embed_separate_os_window_count": 0,
     "cropped_servo_startup_ms": 387.22,
-    "cropped_servo_memory_mb": 6.76171875,
-    "recommendation": "Host lacks native C/C++/CMake/GStreamer SDK (C/C++ compiler & linker (MSVC cl.exe/link.exe or MinGW gcc.exe for mozjs_sys/glslopt); CMake (cmake.exe for Servo native sub-builds); GStreamer 1.0 Development SDK (GSTREAMER_1_0_ROOT_MSVC_X86_64)); Phase 6 delivered live embedded offscreen surface (0 floating OS windows, 1200x682 BGRA frames in 223.3ms) plus 1:1 WebViewDelegate contract ready for MSVC+GStreamer build."
+    "cropped_servo_memory_mb": 44.25390625,
+    "recommendation": "Host lacks native C/C++/CMake/GStreamer SDK (C/C++ compiler & linker (MSVC cl.exe/link.exe or MinGW gcc.exe for mozjs_sys/glslopt); CMake (cmake.exe for Servo native sub-builds); GStreamer 1.0 Development SDK (GSTREAMER_1_0_ROOT_MSVC_X86_64)); Phase 6 delivered live embedded offscreen surface (0 floating OS windows, 1200x682 BGRA frames in 743.5ms) plus 1:1 WebViewDelegate contract ready for MSVC+GStreamer build."
   },
   "notes": [
     "Option1 article stayed=true, media+retained=true, return_from_media=true",
     "Option1 mute_across_short=true, restored_muted=true, restored_zoom=1.50",
     "Option1 idle render cadence: 100ms",
-    "Option2 Phase4 profile persistence: s3_loaded=true, s3_reopen=true, s4_loaded=true, persisted=true ({\"value\":\"persisted_ok\"}), priv_isolated=true ({\"value\":null})",
-    "Option2 crash test: killed=true, detected=true, btn=true, recovered=true (old_pid=7816, new_pid=1724), slow_ok=true"
+    "Option2 Phase4 profile persistence: s3_loaded=true, s3_reopen=true, s4_loaded=true, persisted=true ({\"value\":\"persisted_ok\"}), priv_isolated=true ({\"value\":null}) [reopen_health=Some(Healthy), reopen_pid=Some(10568), reopen_href={\"value\":\"http://127.0.0.1:50566/storage_test\"}]",
+    "Option2 crash test: killed=true, detected=true, btn=true, recovered=true (old_pid=14136, new_pid=11172), slow_ok=true"
   ],
   "all_passed": true
 }

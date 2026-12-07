@@ -1,0 +1,77 @@
+{
+  "timestamp_utc": "SystemTime { intervals: 134411107458896240 }",
+  "reports": [
+    {
+      "engine_mode": "Ultralight",
+      "cold_startup_ms": 2569.1661999999997,
+      "warm_startup_ms": 473.6666,
+      "first_video_frame_ms": 2202.7944,
+      "tab_switch_latencies_ms": [
+        32.128,
+        33.9111,
+        34.2195,
+        33.1525,
+        33.4601,
+        32.7213
+      ],
+      "tab_switch_avg_ms": 33.265416666666674,
+      "tab_switch_p95_ms": 34.2195,
+      "scroll_frames": {
+        "samples": 40,
+        "avg_ms": 18.2601575,
+        "p95_ms": 19.621,
+        "slowest_5pct_avg_ms": 20.120449999999998,
+        "max_ms": 20.298299999999998
+      },
+      "idle_cpu_ms": 0.0,
+      "idle_cpu_percent": 0.0,
+      "memory_host_mb": 74.984375,
+      "memory_children_mb": 0.0,
+      "memory_total_mb": 74.984375,
+      "child_process_count": 0,
+      "checks": {
+        "article_scroll_preserved": true,
+        "video_played_and_seeked": true,
+        "muted_short_remained_silent": true,
+        "issues_back_restored_scroll": true,
+        "notes": []
+      }
+    },
+    {
+      "engine_mode": "Servo",
+      "cold_startup_ms": 280.9231,
+      "warm_startup_ms": 410.2385,
+      "first_video_frame_ms": 13847.3408,
+      "tab_switch_latencies_ms": [
+        35488.2994,
+        56.8367,
+        4155.3299,
+        52.877599999999994,
+        7708.8845,
+        24281.2964
+      ],
+      "tab_switch_avg_ms": 11957.254083333333,
+      "tab_switch_p95_ms": 35488.2994,
+      "scroll_frames": {
+        "samples": 40,
+        "avg_ms": 18.83686,
+        "p95_ms": 21.0914,
+        "slowest_5pct_avg_ms": 21.6832,
+        "max_ms": 21.8959
+      },
+      "idle_cpu_ms": 5390.625,
+      "idle_cpu_percent": 30.666666666666664,
+      "memory_host_mb": 2.2109375,
+      "memory_children_mb": 19.87109375,
+      "memory_total_mb": 22.08203125,
+      "child_process_count": 6,
+      "checks": {
+        "article_scroll_preserved": true,
+        "video_played_and_seeked": true,
+        "muted_short_remained_silent": true,
+        "issues_back_restored_scroll": false,
+        "notes": []
+      }
+    }
+  ]
+}
