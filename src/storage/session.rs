@@ -41,7 +41,10 @@ impl SessionManager {
         self.db.execute("BEGIN TRANSACTION;")?;
         self.db.execute("DELETE FROM session_tabs;")?;
 
-        for (pos, tab) in tabs.iter().enumerate() {
+        let public_tabs = tabs.iter().filter(|tab| !tab.is_private);
+        let active_tab_id = active_tab_id.filter(|id| public_tabs.clone().any(|tab| tab.id == *id))
+            .or_else(|| public_tabs.clone().next().map(|tab| tab.id));
+        for (pos, tab) in public_tabs.enumerate() {
             let is_active = if Some(tab.id) == active_tab_id { 1 } else { 0 };
             let is_suspended = if tab.is_suspended() { 1 } else { 0 };
             let is_pinned = if tab.is_pinned { 1 } else { 0 };
@@ -125,8 +128,10 @@ mod tests {
         tab2.state = crate::tabs::TabState::Inactive;
         assert!(tab2.suspend(), "Inactive tab should suspend");
 
-        let tabs = vec![tab1.clone(), tab2.clone()];
-        sm.save_session(&tabs, Some(1)).unwrap();
+        let mut private = Tab::new(3, "https://private.example", None);
+        private.is_private = true;
+        let tabs = vec![tab1.clone(), private, tab2.clone()];
+        sm.save_session(&tabs, Some(3)).unwrap();
 
         let loaded = sm.load_session().unwrap();
         assert_eq!(loaded.tabs.len(), 2);

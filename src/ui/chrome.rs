@@ -184,24 +184,33 @@ impl ChromeGdiCache {
         self.pen_sidebar_icon = CreatePen(PS_SOLID, 1, theme.tab_text_active);
     }
 
-    unsafe fn ensure_backbuffer(&mut self, hdc: HDC, w: i32, h: i32) -> (HDC, bool) {
+    unsafe fn ensure_backbuffer(&mut self, hdc: HDC, w: i32, h: i32) -> HDC {
         let tw = w.max(1);
         let th = h.max(1);
         if self.back_dc.0.is_null() {
             self.back_dc = CreateCompatibleDC(hdc);
+            if self.back_dc.is_invalid() {
+                return hdc;
+            }
         }
         if self.back_bmp.0.is_null() || self.back_w != tw || self.back_h != th {
             let new_bmp = CreateCompatibleBitmap(hdc, tw, th);
-            let _ = SelectObject(self.back_dc, new_bmp);
+            // Keep the previous buffer intact if GDI runs out of resources.
+            if new_bmp.is_invalid() {
+                return hdc;
+            }
+            if SelectObject(self.back_dc, new_bmp).is_invalid() {
+                let _ = DeleteObject(new_bmp);
+                return hdc;
+            }
             if !self.back_bmp.0.is_null() {
                 let _ = DeleteObject(self.back_bmp);
             }
             self.back_bmp = new_bmp;
             self.back_w = tw;
             self.back_h = th;
-            return (self.back_dc, true);
         }
-        (self.back_dc, false)
+        self.back_dc
     }
 }
 
@@ -681,6 +690,7 @@ impl BrowserChrome {
         tabs: &[Tab],
         active_tab_id: Option<usize>,
         is_maximized: bool,
+        dirty: RECT,
     ) {
         unsafe {
             let is_vertical = matches!(layout.orientation, TabOrientation::Vertical { .. });
@@ -689,10 +699,16 @@ impl BrowserChrome {
             let bmp_height = if is_vertical { layout.window_height } else { TOP_CHROME_HEIGHT };
 
             let mut gdi = self.gdi_cache.borrow_mut();
-            let (mem_dc, _) = gdi.ensure_backbuffer(hdc, layout.window_width, bmp_height);
+            let bottom = if is_vertical { TOOLBAR_HEIGHT } else { TOP_CHROME_HEIGHT };
+            let loader_only = dirty.top >= bottom - 2 && dirty.bottom <= bottom && dirty.left >= sidebar_w;
+            let mem_dc = if loader_only { hdc } else {
+                gdi.ensure_backbuffer(hdc, layout.window_width, bmp_height)
+            };
             let old_font = SelectObject(mem_dc, self.font);
 
-            if is_vertical {
+            if loader_only {
+                FillRect(hdc, &dirty, gdi.brush_toolbar);
+            } else if is_vertical {
                 // 1. Vertical Mode Backgrounds: Sidebar (left) + Top Toolbar (right of sidebar)
                 let sidebar_bg = RECT {
                     left: 0,
@@ -773,6 +789,12 @@ impl BrowserChrome {
             } else {
                 let _ = MoveToEx(mem_dc, loader_left, loader_bottom - 1, None);
                 let _ = LineTo(mem_dc, loader_right, loader_bottom - 1);
+            }
+
+            if loader_only {
+                let _ = SelectObject(mem_dc, old_pen);
+                let _ = SelectObject(mem_dc, old_font);
+                return;
             }
 
             // 4. Render Brand Logo (Official Orbital Ribbon N from Master Vector Atlas)
@@ -1249,6 +1271,10 @@ impl BrowserChrome {
             Self::draw_atlas_icon(mem_dc, self.atlas_dc, ICON_SHIELD_CHECK, omnibox.0 + 8, omnibox.1 + (omnibox.3 - 18) / 2, 18, 18);
 
             let _ = SelectObject(mem_dc, old_pen);
+            if mem_dc == hdc {
+                let _ = SelectObject(mem_dc, old_font);
+                return;
+            }
 
             // BitBlt double buffer to screen HDC (split regions in vertical mode so WebView2 child HWND isn't overdrawn)
             if is_vertical {

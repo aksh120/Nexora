@@ -1129,6 +1129,10 @@ impl UltralightBackend {
                     return media.navigate_tab(tab_id, target_url);
                 }
                 media.close_tab_view(tab_id);
+                if self.active_tab_id.get() == Some(tab_id) {
+                    self.set_visible(true);
+                    media.set_visible(false);
+                }
             }
         }
         if !self.has_tab_view(tab_id) {
@@ -1145,6 +1149,13 @@ impl UltralightBackend {
         if let Some(html) = crate::engine::WebViewEngine::resolve_internal_page(clean_url) {
             if let Some(tv) = self.tab_views.borrow().get(&tab_id) {
                 tv.state.is_internal.set(true);
+                unsafe {
+                    let ptr = GetWindowLongPtrW(self.parent_hwnd, GWLP_USERDATA)
+                        as *mut crate::browser::host_window::WindowContext;
+                    if !ptr.is_null() {
+                        (*ptr).tab_manager.borrow_mut().update_url(tab_id, clean_url);
+                    }
+                }
                 *tv.state.internal_url.borrow_mut() = clean_url.to_string();
                 unsafe {
                     let ul_html = self.api.make_ul_string(&html);
@@ -1516,6 +1527,38 @@ impl UltralightBackend {
                     console.info('__nexora_play_media:' + url);
                 }
 
+                // Decoder-less WebKit can reject play before emitting a play event.
+                function requestPlayer(el) {
+                    if (!el || !/^(VIDEO|AUDIO)$/.test(el.tagName)) return;
+                    if (!el.hasAttribute('data-nexora-handing-off')) {
+                        el.setAttribute('data-nexora-handing-off', '1');
+                        triggerPlay(location.href);
+                        setTimeout(function() { el.removeAttribute('data-nexora-handing-off'); }, 1000);
+                    }
+                }
+                document.addEventListener('click', function(ev) {
+                    if (ev.isTrusted) requestPlayer(ev.target);
+                }, true);
+                // Parser-created elements in VIDEO=OFF builds have no media prototype.
+                // Bind them as well as elements created by the site's JavaScript.
+                function bindPlayers() {
+                    document.querySelectorAll('video[controls],audio[controls]').forEach(function(el) {
+                        if (el.hasAttribute('data-nexora-bound')) return;
+                        el.setAttribute('data-nexora-bound', '1');
+                        if (typeof el.canPlayType !== 'function' || !(el instanceof HTMLMediaElement)) {
+                            el.play = function() {
+                                requestPlayer(el);
+                                return Promise.resolve();
+                            };
+                            var button = document.createElement('button');
+                            button.type = 'button';
+                            button.textContent = el.tagName === 'VIDEO' ? 'Play video' : 'Play audio';
+                            button.addEventListener('click', function() { requestPlayer(el); });
+                            el.insertAdjacentElement('afterend', button);
+                            if (el.hasAttribute('autoplay') && el.hasAttribute('muted')) requestPlayer(el);
+                        }
+                    });
+                }
                 // Listen for explicit Play on <video> elements (button click or script .play())
                 document.addEventListener('play', function(ev) {
                     var t = ev && ev.target;
@@ -1530,6 +1573,7 @@ impl UltralightBackend {
                 // For embedded YouTube/Vimeo iframes, overlay a click-to-play trigger so scrolling past never hands off
                 var iframeSel = 'iframe[src*="youtube.com/embed/"], iframe[src*="youtube-nocookie.com/embed/"], iframe[src*="player.vimeo.com/"]';
                 function bindEmbeds() {
+                    bindPlayers();
                     var frames = document.querySelectorAll(iframeSel);
                     for (var i = 0; i < frames.length; i++) {
                         var fr = frames[i];
@@ -1559,7 +1603,15 @@ impl UltralightBackend {
                     bindEmbeds();
                 }
                 if (typeof MutationObserver !== 'undefined') {
-                    new MutationObserver(bindEmbeds).observe(document.documentElement || document, { subtree: true, childList: true });
+                    new MutationObserver(function(records) {
+                        if (records.some(function(record) {
+                            return record.type === 'attributes' || Array.prototype.some.call(record.addedNodes, function(node) {
+                                return node.nodeType === 1 && (node.matches('video,audio,iframe') || node.querySelector('video,audio,iframe'));
+                            });
+                        })) bindEmbeds();
+                    }).observe(document.documentElement || document, {
+                        subtree: true, childList: true, attributes: true, attributeFilter: ['controls']
+                    });
                 }
             })()"#);
             let _ = (api.ul_view_evaluate_script)(caller, detect, &mut poly_ex);

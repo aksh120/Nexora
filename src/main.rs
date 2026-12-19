@@ -277,14 +277,16 @@ fn main() {
     // 8. Initialize selected Browser Engine (WebView2 Standard, Ultralight C SDK, or Standalone Servo)
     let initial_bounds = windows::Win32::Foundation::RECT {
         left: 0,
-        top: 78,
+        top: crate::ui::layout::TOP_CHROME_HEIGHT,
         right: 1280,
         bottom: 800,
     };
-    let webview = match BrowserEngine::new_for_mode(
+    let initial_tab_id = tab_manager.borrow().active_tab_id().expect("startup creates an active tab");
+    let webview = match BrowserEngine::new_for_tab(
         app.config.streaming_engine_mode,
         host_window.hwnd(),
         &app.paths.engine_data_dir,
+        initial_tab_id,
         &initial_url,
         initial_bounds,
     ) {

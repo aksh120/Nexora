@@ -1818,7 +1818,7 @@ pub(crate) fn alloc_loopback_port() -> u16 {
 }
 
 pub(crate) fn wd_create_session(port: u16) -> Option<String> {
-    let body = wd_post(port, "/session", r#"{"capabilities":{"alwaysMatch":{}}}"#).ok()?;
+    let body = wd_post(port, "/session", r#"{"capabilities":{"alwaysMatch":{"pageLoadStrategy":"none"}}}"#).ok()?;
     let val: serde_json::Value = serde_json::from_str(&body).ok()?;
     val.get("value")
         .and_then(|v| v.get("sessionId"))
@@ -1865,9 +1865,14 @@ fn wd_request(
         .write_all(req.as_bytes())
         .map_err(|e| NexoraError::Engine(format!("Servo WebDriver write failed: {}", e)))?;
     let mut raw = String::new();
-    let _ = stream.read_to_string(&mut raw);
-    let body = raw.split("\r\n\r\n").nth(1).unwrap_or("").to_string();
-    Ok(body)
+    stream.read_to_string(&mut raw)
+        .map_err(|e| NexoraError::Engine(format!("Servo WebDriver response failed: {e}")))?;
+    let (headers, body) = raw.split_once("\r\n\r\n")
+        .ok_or_else(|| NexoraError::Engine("Incomplete Servo WebDriver response".into()))?;
+    if !headers.split_whitespace().nth(1).is_some_and(|code| code.starts_with('2')) {
+        return Err(NexoraError::Engine(format!("Servo WebDriver failed: {}", headers.lines().next().unwrap_or_default())));
+    }
+    Ok(body.to_owned())
 }
 
 pub(crate) fn wd_http_request_pub(port: u16, method: &str, path: &str, json_body: Option<&str>) -> Option<String> {

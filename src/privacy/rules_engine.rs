@@ -438,6 +438,41 @@ impl RulesEngine {
         (domains_added, paths_added)
     }
 
+    /// WebView2 matches URI globs before dispatching a blocking UI-thread event.
+    /// Keep these a superset of evaluate(), which makes the final decision.
+    pub fn request_filters(&self) -> HashSet<String> {
+        let mut filters: HashSet<String> = self.ad_domains.iter()
+            .chain(&self.tracker_domains).chain(&self.telemetry_domains).chain(&self.miner_domains)
+            .map(|host| format!("*{host}*")).collect();
+        for (path, _) in &self.path_keywords {
+            // URI paths are case sensitive, our rules are not. Bound the
+            // number of variants even for very long custom keywords.
+            let mut variants = vec![String::from("*")];
+            let mut letters = 0;
+            for c in path.chars() {
+                if !c.is_ascii() || c == '\\' { break; }
+                if c.is_ascii_alphabetic() {
+                    if letters == 3 { break; }
+                    letters += 1;
+                    let n = variants.len();
+                    for i in 0..n {
+                        let mut upper = variants[i].clone();
+                        upper.push(c.to_ascii_uppercase());
+                        variants.push(upper);
+                        variants[i].push(c.to_ascii_lowercase());
+                    }
+                } else {
+                    for prefix in &mut variants { prefix.push(c); }
+                }
+            }
+            for mut prefix in variants {
+                if !prefix.ends_with('*') { prefix.push('*'); }
+                filters.insert(prefix);
+            }
+        }
+        filters
+    }
+
     pub fn total_rules(&self) -> usize {
         self.ad_domains.len()
             + self.tracker_domains.len()

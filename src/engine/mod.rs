@@ -33,27 +33,38 @@ impl BrowserEngine {
         initial_url: &str,
         initial_bounds: RECT,
     ) -> Result<Self> {
+        Self::new_for_tab(mode, hwnd, user_data_dir, 1, initial_url, initial_bounds)
+    }
+
+    pub fn new_for_tab(
+        mode: StreamingEngineMode,
+        hwnd: HWND,
+        user_data_dir: &Path,
+        initial_tab_id: usize,
+        initial_url: &str,
+        initial_bounds: RECT,
+    ) -> Result<Self> {
         match mode {
             StreamingEngineMode::Standard => {
                 log::info!("[BrowserEngine] Booting Standard Multi-Controller Engine (WebView2)");
-                Ok(Self::WebView2(WebViewEngine::new(hwnd, user_data_dir, initial_url)?))
+                Ok(Self::WebView2(WebViewEngine::new_for_tab(hwnd, user_data_dir, initial_tab_id, initial_url, initial_bounds)?))
             }
             StreamingEngineMode::Ultralight => {
                 log::info!("[BrowserEngine] Booting Option 1: Native Ultralight C SDK FFI (No WebView2)");
                 let ul = UltralightBackend::new(hwnd, initial_bounds, &user_data_dir.to_path_buf())?;
-                ul.create_tab_view(1, initial_url, initial_bounds, true)?;
+                ul.create_tab_view(initial_tab_id, initial_url, initial_bounds, true)?;
                 Ok(Self::Ultralight(ul))
             }
             StreamingEngineMode::Servo => {
                 log::info!("[BrowserEngine] Booting Option 2: Standalone Servo WebRender Child Engine (No WebView2)");
                 match ServoBackend::new(hwnd, initial_bounds, user_data_dir, true) {
                     Ok(sv) => {
-                        let _ = sv.create_tab_view(1, initial_url, initial_bounds, true);
+                        sv.create_tab_view(initial_tab_id, initial_url, initial_bounds, true)?;
                         Ok(Self::Servo(sv))
                     }
                     Err(e) => {
                         log::error!("[BrowserEngine] Servo startup failed ({}); falling back to WebView2.", e);
-                        Ok(Self::WebView2(WebViewEngine::new(hwnd, user_data_dir, initial_url)?))
+                        Ok(Self::WebView2(WebViewEngine::new_for_tab(hwnd, user_data_dir, initial_tab_id, initial_url, initial_bounds)?))
                     }
                 }
             }

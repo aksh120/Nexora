@@ -157,6 +157,11 @@ impl AdBlockEngine {
         }
     }
 
+    pub fn request_filters(&self) -> std::collections::HashSet<String> {
+        self.rules.read().map(|rules| rules.request_filters())
+            .unwrap_or_else(|_| std::collections::HashSet::from(["*".to_owned()]))
+    }
+
     pub fn total_rules(&self) -> usize {
         if let Ok(guard) = self.rules.read() {
             guard.total_rules()

@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::mpsc::channel;
 use windows::core::{Interface, PCWSTR, PWSTR};
-use windows::Win32::Foundation::{BOOL, HWND, RECT};
+use windows::Win32::Foundation::{BOOL, HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::WinRT::EventRegistrationToken;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
@@ -57,6 +57,11 @@ fn webview2_entry_point() -> Result<CreateEnvironment> {
 
 impl WebViewEngine {
     pub fn new(hwnd: HWND, user_data_dir: &Path, initial_url: &str) -> Result<Self> {
+        let bounds = RECT { left: 0, top: crate::ui::layout::TOP_CHROME_HEIGHT, right: 1280, bottom: 800 };
+        Self::new_for_tab(hwnd, user_data_dir, 1, initial_url, bounds)
+    }
+
+    pub fn new_for_tab(hwnd: HWND, user_data_dir: &Path, initial_tab_id: usize, initial_url: &str, default_bounds: RECT) -> Result<Self> {
         unsafe {
             // Initialize COM for UI apartment thread
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
@@ -64,7 +69,7 @@ impl WebViewEngine {
 
         std::fs::create_dir_all(user_data_dir)?;
         let udata_str = user_data_dir.to_string_lossy().to_string();
-        let udata_wide = pwstr_from_str(&udata_str);
+        let udata_wide = windows::core::HSTRING::from(udata_str.as_str());
 
         // Hardware video acceleration and low-overhead flags via GPU capabilities & user config
         let cfg = crate::app::application::ApplicationPaths::resolve()
@@ -126,7 +131,7 @@ impl WebViewEngine {
             let create = webview2_entry_point()?;
             create(
                 PCWSTR::null(),
-                PCWSTR(udata_wide.0),
+                PCWSTR(udata_wide.as_ptr()),
                 options_iface.as_raw(),
                 env_handler.as_raw(),
             ).ok()
@@ -140,23 +145,15 @@ impl WebViewEngine {
 
         log::info!("WebView2 Environment created successfully.");
 
-        let default_bounds = RECT {
-            left: 0,
-            top: 78,
-            right: 1280,
-            bottom: 800,
-        };
-
         let engine = Self {
             hwnd,
             environment,
-            active_tab_id: Cell::new(Some(1)),
+            active_tab_id: Cell::new(Some(initial_tab_id)),
             bounds: Cell::new(default_bounds),
             tab_views: RefCell::new(HashMap::new()),
         };
 
-        // Create the initial tab view for tab #1
-        engine.create_tab_view(1, initial_url, default_bounds, true)?;
+        engine.create_tab_view(initial_tab_id, initial_url, default_bounds, true)?;
 
         Ok(engine)
     }
@@ -177,7 +174,20 @@ impl WebViewEngine {
         }));
 
         unsafe {
-            self.environment.CreateCoreWebView2Controller(self.hwnd, &ctl_handler)
+            let ptr = windows::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(
+                self.hwnd, windows::Win32::UI::WindowsAndMessaging::GWLP_USERDATA,
+            ) as *mut crate::browser::host_window::WindowContext;
+            let private = !ptr.is_null() && (*ptr).tab_manager.borrow()
+                .get_tab(tab_id).is_some_and(|tab| tab.is_private);
+            if private {
+                self.environment.cast::<ICoreWebView2Environment10>().and_then(|env| {
+                    let options = env.CreateCoreWebView2ControllerOptions()?;
+                    options.SetIsInPrivateModeEnabled(BOOL(1))?;
+                    env.CreateCoreWebView2ControllerWithOptions(self.hwnd, &options, &ctl_handler)
+                })
+            } else {
+                self.environment.CreateCoreWebView2Controller(self.hwnd, &ctl_handler)
+            }
                 .map_err(|e| NexoraError::Engine(format!("Failed to invoke CreateCoreWebView2Controller for tab #{}: {}", tab_id, e)))?;
         }
 
@@ -203,7 +213,7 @@ impl WebViewEngine {
                 let _ = settings.SetAreDefaultScriptDialogsEnabled(true);
                 let _ = settings.SetIsStatusBarEnabled(false);
                 let _ = settings.SetAreDevToolsEnabled(cfg!(debug_assertions));
-                let _ = settings.SetIsBuiltInErrorPageEnabled(false);
+                let _ = settings.SetIsBuiltInErrorPageEnabled(true);
             }
         }
 
@@ -289,23 +299,30 @@ impl WebViewEngine {
             }
         }
 
-        // 2. Hide ALL other tab view controllers (lowering memory target) and display/resume ONLY tab_id
-        for (&id, view) in self.tab_views.borrow_mut().iter_mut() {
-            unsafe {
-                if id == tab_id {
-                    if view.is_soft_suspended {
-                        Self::resume_webview(&view.webview, tab_id);
-                        view.is_soft_suspended = false;
-                    }
-                    Self::set_memory_usage_target(&view.webview, false);
-                    let _ = view.controller.SetBounds(bounds);
-                    let _ = view.controller.SetIsVisible(true);
-                    let _ = view.controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
-                } else {
+        // Show the destination before hiding the old controller, regardless of map order.
+        let mut views = self.tab_views.borrow_mut();
+        let target = views.get_mut(&tab_id)
+            .ok_or_else(|| NexoraError::Navigation(format!("Missing view for tab {tab_id}")))?;
+        unsafe {
+            if target.is_soft_suspended {
+                Self::resume_webview(&target.webview, tab_id);
+                target.is_soft_suspended = false;
+            }
+            Self::set_memory_usage_target(&target.webview, false);
+            target.controller.SetBounds(bounds)
+                .and_then(|_| target.controller.SetIsVisible(true))
+                .map_err(|err| NexoraError::Navigation(format!("Cannot show tab {tab_id}: {err}")))?;
+            for (&id, view) in views.iter() {
+                if id != tab_id {
                     let _ = view.controller.SetIsVisible(false);
                     Self::set_memory_usage_target(&view.webview, true);
                 }
             }
+        }
+        let controller = views[&tab_id].controller.clone();
+        drop(views);
+        unsafe {
+            let _ = controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
         }
 
         Ok(())
@@ -445,6 +462,18 @@ impl WebViewEngine {
     }
 
     pub fn navigate_tab(&self, tab_id: usize, target_url: &str) -> Result<()> {
+        if !self.has_tab_view(tab_id) {
+            let active = unsafe {
+                let ptr = windows::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(
+                    self.hwnd, windows::Win32::UI::WindowsAndMessaging::GWLP_USERDATA,
+                ) as *mut crate::browser::host_window::WindowContext;
+                if ptr.is_null() || (*ptr).tab_manager.borrow().get_tab(tab_id).is_none() {
+                    return Err(NexoraError::Navigation(format!("Unknown tab #{tab_id}")));
+                }
+                (*ptr).tab_manager.borrow().active_tab_id() == Some(tab_id)
+            };
+            return self.create_tab_view(tab_id, target_url, self.bounds.get(), active);
+        }
         let clean_url = target_url.trim_end_matches('/');
 
         let is_internal = clean_url == "nexora://home"
@@ -454,6 +483,7 @@ impl WebViewEngine {
             || clean_url == "nexora://diagnostics"
             || clean_url == "nexora://bookmarks"
             || clean_url == "nexora://history"
+            || clean_url == "nexora://downloads"
             || clean_url.is_empty();
 
         if is_internal {
@@ -465,6 +495,11 @@ impl WebViewEngine {
                 if !ptr.is_null() {
                     let mut tabs = (*ptr).tab_manager.borrow_mut();
                     tabs.set_loading(tab_id, false);
+                    let page = match clean_url {
+                        "" | "nexora:" | "nexora://newtab" => "nexora://home",
+                        url => url,
+                    };
+                    tabs.update_url(tab_id, page);
                     let is_active = tabs.active_tab_id() == Some(tab_id);
                     drop(tabs);
                     if is_active {
@@ -476,9 +511,9 @@ impl WebViewEngine {
             let views = self.tab_views.borrow();
             if let Some(view) = views.get(&tab_id) {
                 log::info!("[TabView] Rendering internal page '{}' for Tab #{} ({} bytes)", clean_url, tab_id, html.len());
-                let wide = pwstr_from_str(&html);
+                let wide = windows::core::HSTRING::from(html.as_str());
                 unsafe {
-                    view.webview.NavigateToString(PCWSTR(wide.0))
+                    view.webview.NavigateToString(PCWSTR(wide.as_ptr()))
                         .map_err(|e| NexoraError::Navigation(format!("NavigateToString failed: {}", e)))?;
                 }
             }
@@ -508,9 +543,9 @@ impl WebViewEngine {
         let views = self.tab_views.borrow();
         if let Some(view) = views.get(&tab_id) {
             log::info!("[TabView] Navigating tab #{} to: {}", tab_id, normalized);
-            let wide = pwstr_from_str(&normalized);
+            let wide = windows::core::HSTRING::from(normalized.as_str());
             unsafe {
-                view.webview.Navigate(PCWSTR(wide.0))
+                view.webview.Navigate(PCWSTR(wide.as_ptr()))
                     .map_err(|e| NexoraError::Navigation(format!("Navigation failed for {}: {}", normalized, e)))?;
             }
         }
@@ -526,9 +561,9 @@ impl WebViewEngine {
         if let Some(active_id) = self.active_tab_id.get() {
             let views = self.tab_views.borrow();
             if let Some(view) = views.get(&active_id) {
-                let wide = pwstr_from_str(html_content);
+                let wide = windows::core::HSTRING::from(html_content);
                 unsafe {
-                    view.webview.NavigateToString(PCWSTR(wide.0))
+                    view.webview.NavigateToString(PCWSTR(wide.as_ptr()))
                         .map_err(|e| NexoraError::Navigation(format!("NavigateToString failed: {}", e)))?;
                 }
             }
@@ -663,7 +698,7 @@ impl WebViewEngine {
                     let mut uri = PWSTR::null();
                     view.webview.Source(&mut uri)
                         .map_err(|e| NexoraError::Engine(format!("Failed to get source URL: {}", e)))?;
-                    return Ok(string_from_pcwstr(&PCWSTR(uri.0)));
+                    return Ok(take_pwstr(uri));
                 }
             }
         }
@@ -678,7 +713,7 @@ impl WebViewEngine {
                     let mut title = PWSTR::null();
                     view.webview.DocumentTitle(&mut title)
                         .map_err(|e| NexoraError::Engine(format!("Failed to get document title: {}", e)))?;
-                    return Ok(string_from_pcwstr(&PCWSTR(title.0)));
+                    return Ok(take_pwstr(title));
                 }
             }
         }
@@ -695,9 +730,9 @@ impl WebViewEngine {
     pub fn execute_script_tab(&self, tab_id: usize, script: &str) -> Result<()> {
         let views = self.tab_views.borrow();
         if let Some(view) = views.get(&tab_id) {
-            let wide = pwstr_from_str(script);
+            let wide = windows::core::HSTRING::from(script);
             unsafe {
-                view.webview.ExecuteScript(PCWSTR(wide.0), None)
+                view.webview.ExecuteScript(PCWSTR(wide.as_ptr()), None)
                     .map_err(|e| NexoraError::Engine(format!("ExecuteScript failed: {}", e)))?;
             }
         }
@@ -714,16 +749,15 @@ impl WebViewEngine {
         if let Some(view) = views.get(&tab_id) {
             unsafe {
                 if let Ok(wv8) = view.webview.cast::<ICoreWebView2_8>() {
-                    let _ = wv8.SetIsMuted(BOOL(if muted { 1 } else { 0 }));
+                    if wv8.SetIsMuted(BOOL::from(muted)).is_ok() {
+                        return;
+                    }
                 }
             }
-            let script = format!(
-                "try {{ document.querySelectorAll('audio, video').forEach(el => {{ el.muted = {}; }}); }} catch(e) {{}}",
-                muted
-            );
-            let wide = pwstr_from_str(&script);
+            let script = crate::media::mute_js_snippet(muted);
+            let wide = windows::core::HSTRING::from(script.as_str());
             unsafe {
-                let _ = view.webview.ExecuteScript(PCWSTR(wide.0), None);
+                let _ = view.webview.ExecuteScript(PCWSTR(wide.as_ptr()), None);
             }
         }
     }
@@ -1016,22 +1050,85 @@ impl WebViewEngine {
         )
     }
 
+    fn is_player_popup(
+        args: &ICoreWebView2NewWindowRequestedEventArgs,
+        page_url: &str,
+        destination: &str,
+        recently_playing: bool,
+    ) -> bool {
+        // WebView2 supplies canonical absolute URLs for the page, frame and popup.
+        fn authority(url: &str) -> Option<&str> {
+            let (_, rest) = url.split_once("://")?;
+            rest.split(['/', '?', '#']).next()?.rsplit('@').next()
+        }
+
+        let target = authority(destination);
+        if target == authority(page_url) {
+            return false;
+        }
+        // Watchtopia's embedded player opens rotating redirect URLs on pause and
+        // resume, even with audio muted. Keep off-site popups out of playback.
+        if matches!(authority(page_url), Some("watchtopia.tech" | "www.watchtopia.tech")) {
+            let path = page_url.split('/').nth(3);
+            if matches!(path, Some("tv" | "movie")) {
+                return true;
+            }
+        }
+        if !recently_playing {
+            return false;
+        }
+        unsafe {
+            let Ok(frame) = args.cast::<ICoreWebView2NewWindowRequestedEventArgs3>()
+                .and_then(|a| a.OriginalSourceFrameInfo()) else { return false };
+            let mut kind = COREWEBVIEW2_FRAME_KIND_UNKNOWN;
+            let mut src = PWSTR::null();
+            if frame.cast::<ICoreWebView2FrameInfo2>().and_then(|f| f.FrameKind(&mut kind)).is_err()
+                || kind != COREWEBVIEW2_FRAME_KIND_IFRAME || frame.Source(&mut src).is_err()
+            {
+                return false;
+            }
+            let source = take_pwstr(src);
+            authority(&source) != target && authority(&source) != authority(page_url)
+        }
+    }
+
+    fn add_request_filters(webview: &ICoreWebView2, filters: impl Iterator<Item = String>) {
+        for pattern in filters {
+            let filter = windows::core::HSTRING::from(pattern.as_str());
+            unsafe {
+                if webview.AddWebResourceRequestedFilter(
+                    PCWSTR(filter.as_ptr()), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+                ).is_err() {
+                    log::warn!("Cannot install URI prefilter, using full request inspection");
+                    let _ = webview.AddWebResourceRequestedFilter(
+                        windows::core::w!("*"), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+                    );
+                    break;
+                }
+            }
+        }
+    }
+
     fn setup_tab_event_handlers(&self, tab_id: usize, controller: &ICoreWebView2Controller, webview: &ICoreWebView2, hwnd: HWND) -> Result<()> {
         let hwnd_parent = hwnd;
 
         // 1. NavigationStarting
+        let latest_navigation = std::rc::Rc::new(Cell::new(0u64));
+        let started = latest_navigation.clone();
         let starting_handler = NavigationStartingEventHandler::create(Box::new(move |_sender, args| {
             if let Some(args) = args {
                 unsafe {
+                    let mut navigation_id = 0;
+                    args.NavigationId(&mut navigation_id)?;
+                    started.set(navigation_id);
                     let mut uri = PWSTR::null();
                     if args.Uri(&mut uri).is_ok() {
-                        let url_str = string_from_pcwstr(&PCWSTR(uri.0));
-                        log::info!("[WebView2 Tab #{}] Navigation Starting: {}", tab_id, url_str);
-
+                        let url_str = take_pwstr(uri);
                         // Strict Guard: Never overwrite omnibox or tab state with about:blank or data: URIs
                         if url_str.is_empty() || url_str == "about:blank" || url_str.starts_with("data:") {
                             return Ok(());
                         }
+                        log::info!("[WebView2 Tab #{}] Navigation Starting: {}", tab_id, url_str);
 
                         let ptr = windows::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(
                             hwnd_parent,
@@ -1041,17 +1138,6 @@ impl WebViewEngine {
                             let is_active = (*ptr).tab_manager.borrow().active_tab_id() == Some(tab_id);
                             let mut tabs = (*ptr).tab_manager.borrow_mut();
                             tabs.set_loading(tab_id, true);
-                            if let Some(tab) = tabs.get_tab_mut(tab_id) {
-                                if !tab.url.starts_with("nexora://") {
-                                    tab.url = url_str.clone();
-                                    tab.push_history(&url_str);
-                                    if is_active {
-                                        if let Some(ref chrome) = (*ptr).chrome {
-                                            chrome.set_omnibox_text(&url_str);
-                                        }
-                                    }
-                                }
-                            }
                             drop(tabs);
                             if is_active {
                                 (*ptr).start_loader_timer(hwnd_parent);
@@ -1074,13 +1160,12 @@ impl WebViewEngine {
                 unsafe {
                     let mut uri = PWSTR::null();
                     if sender.Source(&mut uri).is_ok() {
-                        let url_str = string_from_pcwstr(&PCWSTR(uri.0));
-                        log::info!("[WebView2 Tab #{}] Source Changed: {}", tab_id, url_str);
-
+                        let url_str = take_pwstr(uri);
                         // Strict Guard: Never overwrite omnibox or tab state with about:blank or data: URIs
                         if url_str.is_empty() || url_str == "about:blank" || url_str.starts_with("data:") {
                             return Ok(());
                         }
+                        log::info!("[WebView2 Tab #{}] Source Changed: {}", tab_id, url_str);
 
                         let ptr = windows::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(
                             hwnd_parent,
@@ -1089,9 +1174,8 @@ impl WebViewEngine {
                         if !ptr.is_null() {
                             let is_active = (*ptr).tab_manager.borrow().active_tab_id() == Some(tab_id);
                             let mut tabs = (*ptr).tab_manager.borrow_mut();
-                            tabs.set_loading(tab_id, false);
                             if let Some(tab) = tabs.get_tab_mut(tab_id) {
-                                if !tab.url.starts_with("nexora://") {
+                                if url_str.starts_with("https://") || url_str.starts_with("http://") {
                                     tab.url = url_str.clone();
                                     tab.push_history(&url_str);
                                     if is_active {
@@ -1102,9 +1186,6 @@ impl WebViewEngine {
                                 }
                             }
                             drop(tabs);
-                            if is_active {
-                                (*ptr).stop_loader_timer(hwnd_parent);
-                            }
                             let _ = windows::Win32::Graphics::Gdi::InvalidateRect(hwnd_parent, None, false);
                         }
                     }
@@ -1123,7 +1204,7 @@ impl WebViewEngine {
                 unsafe {
                     let mut title = PWSTR::null();
                     if sender.DocumentTitle(&mut title).is_ok() {
-                        let title_str = string_from_pcwstr(&PCWSTR(title.0));
+                        let title_str = take_pwstr(title);
                         log::info!("[WebView2 Tab #{}] Document Title Changed: {}", tab_id, title_str);
 
                         // Guard: Do not overwrite titles with blank, about:blank, or data:
@@ -1169,75 +1250,60 @@ impl WebViewEngine {
                 unsafe {
                     let mut uri = PWSTR::null();
                     if s.Source(&mut uri).is_ok() {
-                        let url_str = string_from_pcwstr(&PCWSTR(uri.0));
+                        let url_str = take_pwstr(uri);
                         let mut title = PWSTR::null();
                         let title_str = if s.DocumentTitle(&mut title).is_ok() {
-                            string_from_pcwstr(&PCWSTR(title.0))
+                            take_pwstr(title)
                         } else {
                             String::new()
                         };
 
-                        // Check navigation status: if failed and not canceled by user, render custom dark error page
+                        // A late cancellation must not clear a newer load. Keep the
+                        // native error document so Reload retries the actual request.
                         let mut is_success = BOOL(1);
-                        let mut web_status = COREWEBVIEW2_WEB_ERROR_STATUS(0);
                         if let Some(ref args) = args {
-                            let _ = args.IsSuccess(&mut is_success);
-                            let _ = args.WebErrorStatus(&mut web_status);
+                            let mut navigation_id = 0;
+                            args.NavigationId(&mut navigation_id)?;
+                            if navigation_id != latest_navigation.get() {
+                                return Ok(());
+                            }
+                            args.IsSuccess(&mut is_success)?;
                         }
-
-                        if !is_success.as_bool() && web_status.0 != 1 && !url_str.starts_with("nexora://") && !url_str.is_empty() && url_str != "about:blank" {
-                            let err_name = match web_status.0 {
-                                1 => "OPERATION_CANCELED",
-                                2 => "ERR_CERTIFICATE_COMMON_NAME_INVALID",
-                                3 => "ERR_CERTIFICATE_DATE_INVALID",
-                                4 => "ERR_CERTIFICATE_AUTHORITY_INVALID",
-                                5 => "ERR_CERTIFICATE_INVALID",
-                                6 => "ERR_CONNECTION_ABORTED",
-                                7 => "ERR_CONNECTION_RESET",
-                                8 => "ERR_DISCONNECTED",
-                                9 => "ERR_CONNECTION_TIMED_OUT",
-                                10 => "ERR_CONNECTION_FAILED",
-                                11 => "ERR_NAME_NOT_RESOLVED",
-                                12 => "ERR_INTERNET_DISCONNECTED",
-                                13 => "ERR_SSL_PROTOCOL_ERROR",
-                                14 => "ERR_HTTP_INVALID_SERVER_RESPONSE",
-                                15 => "ERR_CONNECTION_REFUSED",
-                                _ => "ERR_NAME_NOT_RESOLVED",
-                            };
-                            log::warn!("[WebView2 Tab #{}] Navigation failed: {} ({})", tab_id, url_str, err_name);
-                            let error_html = WebViewEngine::render_error_page(&url_str, err_name);
-                            let wide_err = pwstr_from_str(&error_html);
-                            let _ = s.NavigateToString(PCWSTR(wide_err.0));
+                        let ptr = windows::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(
+                            hwnd_parent, windows::Win32::UI::WindowsAndMessaging::GWLP_USERDATA,
+                        ) as *mut crate::browser::host_window::WindowContext;
+                        if !ptr.is_null() {
+                            let mut tabs = (*ptr).tab_manager.borrow_mut();
+                            tabs.set_loading(tab_id, false);
+                            let active = tabs.active_tab_id() == Some(tab_id);
+                            drop(tabs);
+                            if active {
+                                (*ptr).stop_loader_timer(hwnd_parent);
+                            }
                         }
 
                         // Guard: Never record or sync about:blank or data: URIs
                         if !url_str.is_empty() && url_str != "about:blank" && !url_str.starts_with("data:") {
-                            let ptr = windows::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(
-                                hwnd_parent,
-                                windows::Win32::UI::WindowsAndMessaging::GWLP_USERDATA,
-                            ) as *mut crate::browser::host_window::WindowContext;
                             if !ptr.is_null() {
                                 let is_active = (*ptr).tab_manager.borrow().active_tab_id() == Some(tab_id);
                                 let mut tabs = (*ptr).tab_manager.borrow_mut();
-                                tabs.set_loading(tab_id, false);
                                 if let Some(tab) = tabs.get_tab_mut(tab_id) {
                                     if tab.is_muted {
-                                        if let Ok(wv8) = s.cast::<ICoreWebView2_8>() {
-                                            let _ = wv8.SetIsMuted(BOOL(1));
+                                        if s.cast::<ICoreWebView2_8>().and_then(|wv| wv.SetIsMuted(BOOL(1))).is_err() {
+                                            let mute_js = crate::media::mute_js_snippet(true);
+                                            let wide_mute = windows::core::HSTRING::from(mute_js.as_str());
+                                            let _ = s.ExecuteScript(PCWSTR(wide_mute.as_ptr()), None);
                                         }
-                                        let mute_js = crate::media::mute_js_snippet(true);
-                                        let wide_mute = pwstr_from_str(&mute_js);
-                                        let _ = s.ExecuteScript(PCWSTR(wide_mute.0), None);
                                     }
                                     if let Some((sx, sy)) = tab.pending_restore_scroll.take() {
                                         let scroll_js = format!(
                                             "try {{ requestAnimationFrame(() => window.scrollTo({}, {})); }} catch(e) {{}}",
                                             sx, sy
                                         );
-                                        let wide_scroll = pwstr_from_str(&scroll_js);
-                                        let _ = s.ExecuteScript(PCWSTR(wide_scroll.0), None);
+                                        let wide_scroll = windows::core::HSTRING::from(scroll_js.as_str());
+                                        let _ = s.ExecuteScript(PCWSTR(wide_scroll.as_ptr()), None);
                                     }
-                                    if !tab.url.starts_with("nexora://") {
+                                    if url_str.starts_with("https://") || url_str.starts_with("http://") {
                                         tab.url = url_str.clone();
                                         tab.push_history(&url_str);
                                         if !title_str.trim().is_empty() && title_str != "about:blank" && !title_str.starts_with("data:") {
@@ -1265,26 +1331,25 @@ impl WebViewEngine {
                                 }
 
                                 drop(tabs);
-                                if is_active {
-                                    (*ptr).stop_loader_timer(hwnd_parent);
-                                }
                                 let _ = windows::Win32::Graphics::Gdi::InvalidateRect(hwnd_parent, None, false);
 
                                 // Auto-inject update banner if a new release is available and active
                                 if let Some(ref release) = (*ptr).update_service.cached_update() {
                                     if !(*ptr).update_service.is_dismissed() {
                                         let script = crate::updater::UpdateBanner::script_show(release);
-                                        let wide_up = pwstr_from_str(&script);
-                                        let _ = s.ExecuteScript(PCWSTR(wide_up.0), None);
+                                        let wide_up = windows::core::HSTRING::from(script.as_str());
+                                        let _ = s.ExecuteScript(PCWSTR(wide_up.as_ptr()), None);
                                     }
                                 }
                             }
 
-                            if !url_str.starts_with("nexora://") {
+                            if !ptr.is_null() && is_success.as_bool()
+                                && (*ptr).tab_manager.borrow().get_tab(tab_id).is_some_and(|tab| !tab.is_private)
+                                && (url_str.starts_with("https://") || url_str.starts_with("http://"))
+                            {
                                 crate::storage::db::enqueue_history_visit(&url_str, &title_str);
                             }
 
-                            let _ = crate::performance::memory::trim_child_processes();
                         }
                     }
                 }
@@ -1296,6 +1361,11 @@ impl WebViewEngine {
             let _ = webview.add_NavigationCompleted(&completed_handler, &mut completed_token);
         }
 
+        // A player can call window.open from a trusted pause click, so
+        // IsUserInitiated alone cannot distinguish it from a deliberate link.
+        let last_audio_change = std::rc::Rc::new(Cell::new(None::<std::time::Instant>));
+        let audio_change_for_popup = last_audio_change.clone();
+
         // 5. NewWindowRequested (Intercept target="_blank" and popups -> open as native Nexora tab)
         let new_window_handler = NewWindowRequestedEventHandler::create(Box::new(move |_sender, args| {
             if let Some(args) = args {
@@ -1303,34 +1373,34 @@ impl WebViewEngine {
                     let _ = args.SetHandled(true);
                     let mut uri = PWSTR::null();
                     if args.Uri(&mut uri).is_ok() {
-                        let target_url = string_from_pcwstr(&PCWSTR(uri.0));
-                        log::info!("[WebView2 Tab #{}] NewWindowRequested for '{}' -> Opening as tab in Nexora", tab_id, target_url);
-
-                        let ptr = windows::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(
-                            hwnd_parent,
-                            windows::Win32::UI::WindowsAndMessaging::GWLP_USERDATA,
-                        ) as *mut crate::browser::host_window::WindowContext;
+                        let target_url = take_pwstr(uri);
+                        let mut user_initiated = BOOL(0);
+                        args.IsUserInitiated(&mut user_initiated)?;
+                        if !user_initiated.as_bool() || !(target_url.starts_with("https://") || target_url.starts_with("http://")) {
+                            return Ok(());
+                        }
+                        // Controller creation pumps messages. Finish this WebView2 callback
+                        // first so a frame waiting for window.open can process input again.
+                        use crate::browser::host_window::{WindowContext, WM_NEXORA_OPEN_LINK};
+                        use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW, PostMessageW, GWLP_USERDATA};
+                        let ptr = GetWindowLongPtrW(hwnd_parent, GWLP_USERDATA) as *mut WindowContext;
                         if !ptr.is_null() {
-                            let new_tab_id = {
-                                let mut tabs = (*ptr).tab_manager.borrow_mut();
-                                let id = tabs.create_tab(&target_url, None);
-                                tabs.switch_tab(id);
-                                id
-                            };
-                            let tab_count = (*ptr).tab_manager.borrow().tab_count();
-
-                            let (x, y, w, h) = (*ptr).layout.webview_rect();
-                            let bounds = RECT { left: x, top: y, right: x + w, bottom: y + h };
-
-                            if let Some(ref webview_eng) = (*ptr).webview {
-                                let _ = webview_eng.create_tab_view(new_tab_id, &target_url, bounds, true);
-                                let _ = webview_eng.switch_to_tab(new_tab_id, bounds);
+                            let blocker = &(*ptr).adblock_engine;
+                            if blocker.enabled {
+                                let tabs = (*ptr).tab_manager.borrow();
+                                let Some(tab) = tabs.get_tab(tab_id) else { return Ok(()) };
+                                let recently_playing = tab.is_playing_audio || audio_change_for_popup.get()
+                                    .is_some_and(|time| time.elapsed() < std::time::Duration::from_secs(3));
+                                if blocker.should_block(&target_url).0
+                                    || Self::is_player_popup(&args, &tab.url, &target_url, recently_playing)
+                                {
+                                    return Ok(());
+                                }
                             }
-                            if let Some(ref chrome) = (*ptr).chrome {
-                                chrome.set_omnibox_text(&target_url);
-                                chrome.layout_controls(&(*ptr).layout, tab_count);
+                            (*ptr).pending_links.push_back((tab_id, target_url));
+                            if PostMessageW(hwnd_parent, WM_NEXORA_OPEN_LINK, WPARAM(0), LPARAM(0)).is_err() {
+                                (*ptr).pending_links.pop_back();
                             }
-                            let _ = windows::Win32::Graphics::Gdi::InvalidateRect(hwnd_parent, None, false);
                         }
                     }
                 }
@@ -1354,7 +1424,7 @@ impl WebViewEngine {
                     if let Some(ref s) = sender {
                         let mut uri = PWSTR::null();
                         if s.Source(&mut uri).is_ok() {
-                            uri_str = string_from_pcwstr(&PCWSTR(uri.0));
+                            uri_str = take_pwstr(uri);
                         }
                     }
 
@@ -1460,6 +1530,7 @@ impl WebViewEngine {
                             let mut is_audio = BOOL(0);
                             if wv8_sender.IsDocumentPlayingAudio(&mut is_audio).is_ok() {
                                 let playing_bool = is_audio.as_bool();
+                                last_audio_change.set(Some(std::time::Instant::now()));
                                 log::info!("[WebView2 Tab #{}] Audio playing state changed: {}", tab_id, playing_bool);
 
                                 let ptr = windows::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(
@@ -1471,9 +1542,6 @@ impl WebViewEngine {
                                     tabs.set_audio_playing(tab_id, playing_bool);
                                     drop(tabs);
 
-                                    if playing_bool {
-                                        let _ = crate::performance::memory::trim_child_processes();
-                                    }
                                     let _ = windows::Win32::Graphics::Gdi::InvalidateRect(hwnd_parent, None, false);
                                 }
                             }
@@ -1495,7 +1563,7 @@ impl WebViewEngine {
                     let mut uri = PWSTR::null();
                     let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
                     if args.Uri(&mut uri).is_ok() && args.PermissionKind(&mut kind).is_ok() {
-                        let origin = string_from_pcwstr(&PCWSTR(uri.0));
+                        let origin = take_pwstr(uri);
                         let maybe_pk = match kind {
                             COREWEBVIEW2_PERMISSION_KIND_CAMERA => Some(crate::privacy::PermissionKind::Camera),
                             COREWEBVIEW2_PERMISSION_KIND_MICROPHONE => Some(crate::privacy::PermissionKind::Microphone),
@@ -1545,32 +1613,37 @@ impl WebViewEngine {
         // 10. WebResourceRequested (High-Speed Ad & Tracker Blocker linked to live WindowContext)
         let env_for_adblock = self.environment.clone();
         let adblock_hwnd = self.hwnd;
-        let fallback_adblock = std::sync::Arc::new({
-            let cfg = crate::app::application::ApplicationPaths::resolve()
-                .map(|p| crate::app::config::NexoraConfig::load_or_default(&p.app_data_dir))
-                .unwrap_or_default();
-            let eng = crate::privacy::AdBlockEngine::new(cfg.ad_block_enabled, cfg.tracker_protection_enabled);
-            if let Ok(paths) = crate::app::application::ApplicationPaths::resolve() {
-                if let Ok(rules_txt) = std::fs::read_to_string(paths.app_data_dir.join("custom_rules.txt")) {
-                    let _ = eng.reload_custom_rules(&rules_txt);
-                }
+        // Reuse the window's compiled rules. A detached controller has no requests to filter.
+        let fallback_adblock = unsafe {
+            let ptr = windows::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(
+                adblock_hwnd, windows::Win32::UI::WindowsAndMessaging::GWLP_USERDATA,
+            ) as *mut crate::browser::host_window::WindowContext;
+            if ptr.is_null() {
+                std::sync::Arc::new(crate::privacy::AdBlockEngine::default())
+            } else {
+                (*ptr).adblock_engine.clone()
             }
-            eng
-        });
+        };
+        let filters = fallback_adblock.request_filters();
         let adblock_handler = WebResourceRequestedEventHandler::create(Box::new(move |_sender, args| {
             if let Some(args) = args {
                 unsafe {
                     if let Ok(req) = args.Request() {
                         let mut uri = PWSTR::null();
                         if req.Uri(&mut uri).is_ok() {
-                            let url_str = string_from_pcwstr(&PCWSTR(uri.0));
+                            let url_str = take_pwstr(uri);
 
-                            // Ensure YouTube iframe embeds always receive a valid Referer header in WebView2
-                            if url_str.contains("youtube.com") || url_str.contains("youtube-nocookie.com") || url_str.contains("googlevideo.com") {
+                            // Preserve site-provided referrers and leave stream requests alone.
+                            if ["https://www.youtube.com/embed/", "https://youtube.com/embed/",
+                                "https://www.youtube-nocookie.com/embed/", "https://youtube-nocookie.com/embed/"]
+                                .iter().any(|prefix| url_str.starts_with(prefix)) {
                                 if let Ok(headers) = req.Headers() {
-                                    let ref_key = pwstr_from_str("Referer");
-                                    let ref_val = pwstr_from_str("https://www.youtube.com/");
-                                    let _ = headers.SetHeader(PCWSTR(ref_key.0), PCWSTR(ref_val.0));
+                                    let ref_key = windows::core::HSTRING::from("Referer");
+                                    let ref_val = windows::core::HSTRING::from("https://www.youtube.com/");
+                                    let mut present = BOOL(0);
+                                    if headers.Contains(PCWSTR(ref_key.as_ptr()), &mut present).is_ok() && !present.as_bool() {
+                                        let _ = headers.SetHeader(PCWSTR(ref_key.as_ptr()), PCWSTR(ref_val.as_ptr()));
+                                    }
                                 }
                             }
 
@@ -1588,16 +1661,15 @@ impl WebViewEngine {
                                 fallback_adblock.clone()
                             };
 
-                            let (should_block, category) = adblock.should_block(&url_str);
+                            let (should_block, _) = adblock.should_block(&url_str);
                             if should_block {
-                                log::info!("[AdBlock Intercept Tab #{}] Blocked {:?}: {}", tab_id, category, url_str);
-                                let reason = pwstr_from_str("Blocked by Nexora AdBlock");
-                                let headers = pwstr_from_str("Content-Type: text/plain\r\n");
+                                let reason = windows::core::HSTRING::from("Blocked by Nexora AdBlock");
+                                let headers = windows::core::HSTRING::from("Content-Type: text/plain\r\n");
                                 if let Ok(resp) = env_for_adblock.CreateWebResourceResponse(
                                     None,
                                     403,
-                                    PCWSTR(reason.0),
-                                    PCWSTR(headers.0),
+                                    PCWSTR(reason.as_ptr()),
+                                    PCWSTR(headers.as_ptr()),
                                 ) {
                                     let _ = args.SetResponse(&resp);
                                 }
@@ -1610,11 +1682,9 @@ impl WebViewEngine {
         }));
         let mut adblock_token = EventRegistrationToken::default();
         unsafe {
-            let filter_all = pwstr_from_str("*");
-            let _ = webview.AddWebResourceRequestedFilter(
-                PCWSTR(filter_all.0),
-                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
-            );
+            Self::add_request_filters(webview, filters.into_iter().chain([
+                "*youtube.com/embed/*".to_owned(), "*youtube-nocookie.com/embed/*".to_owned(),
+            ]));
             let _ = webview.add_WebResourceRequested(&adblock_handler, &mut adblock_token);
         }
 
@@ -1625,11 +1695,11 @@ impl WebViewEngine {
                     let mut message = PWSTR::null();
                     let got_str = args.TryGetWebMessageAsString(&mut message).is_ok();
                     let msg_str = if got_str && !message.0.is_null() {
-                        string_from_pcwstr(&PCWSTR(message.0))
+                        take_pwstr(message)
                     } else {
                         let mut json_str = PWSTR::null();
                         if args.WebMessageAsJson(&mut json_str).is_ok() && !json_str.0.is_null() {
-                            string_from_pcwstr(&PCWSTR(json_str.0))
+                            take_pwstr(json_str)
                         } else {
                             String::new()
                         }
@@ -1702,8 +1772,8 @@ impl WebViewEngine {
 
                         if let Some(s) = sender {
                             unsafe {
-                                let wide = pwstr_from_str(&url);
-                                let _ = s.Navigate(PCWSTR(wide.0));
+                                let wide = windows::core::HSTRING::from(url.as_str());
+                                let _ = s.Navigate(PCWSTR(wide.as_ptr()));
                             }
                         }
                     }
@@ -1756,12 +1826,12 @@ impl WebViewEngine {
                 "clear_cache" => {
                     log::info!("[IPC Action] Clearing browser HTTP & disk cache...");
                     if let Some(s) = sender {
-                        let method = pwstr_from_str("Network.clearBrowserCache");
-                        let params = pwstr_from_str("{}");
+                        let method = windows::core::HSTRING::from("Network.clearBrowserCache");
+                        let params = windows::core::HSTRING::from("{}");
                         unsafe {
                             let _ = s.CallDevToolsProtocolMethod(
-                                windows::core::PCWSTR(method.0),
-                                windows::core::PCWSTR(params.0),
+                                windows::core::PCWSTR(method.as_ptr()),
+                                windows::core::PCWSTR(params.as_ptr()),
                                 None,
                             );
                         }
@@ -1829,7 +1899,14 @@ impl WebViewEngine {
                     };
                     if !ptr.is_null() {
                         unsafe {
+                            let previous = (*ptr).adblock_engine.request_filters();
                             let (doms, pths) = (*ptr).adblock_engine.reload_custom_rules(rules_str);
+                            let filters = (*ptr).adblock_engine.request_filters();
+                            if let Some(crate::engine::BrowserEngine::WebView2(engine)) = (*ptr).webview.as_deref() {
+                                for view in engine.tab_views.borrow().values() {
+                                    Self::add_request_filters(&view.webview, filters.difference(&previous).cloned());
+                                }
+                            }
                             log::info!("[IPC Action] Reloaded custom adblock rules into host: {} domains, {} paths", doms, pths);
                         }
                     }
@@ -1837,13 +1914,13 @@ impl WebViewEngine {
                 "open_file" => {
                     if let Some(target) = payload.url.or_else(|| payload.value.as_ref().and_then(|v| v.as_str()).map(String::from)) {
                         log::info!("[IPC Action] Opening file via ShellExecute: {}", target);
-                        let wide_target = pwstr_from_str(&target);
-                        let wide_op = pwstr_from_str("open");
+                        let wide_target = windows::core::HSTRING::from(target.as_str());
+                        let wide_op = windows::core::HSTRING::from("open");
                         unsafe {
                             windows::Win32::UI::Shell::ShellExecuteW(
                                 hwnd,
-                                windows::core::PCWSTR(wide_op.0),
-                                windows::core::PCWSTR(wide_target.0),
+                                windows::core::PCWSTR(wide_op.as_ptr()),
+                                windows::core::PCWSTR(wide_target.as_ptr()),
                                 windows::core::PCWSTR::null(),
                                 windows::core::PCWSTR::null(),
                                 windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
@@ -1933,7 +2010,6 @@ impl WebViewEngine {
                                                 webview.suspend_tab_view(tid);
                                             }
                                         }
-                                        let _ = crate::performance::memory::trim_working_set();
                                         let _ = windows::Win32::Graphics::Gdi::InvalidateRect(hwnd, None, false);
                                     }
                                 }
@@ -1963,32 +2039,32 @@ impl WebViewEngine {
                             }
                             "open_settings" => {
                                 if let Some(s) = sender {
-                                    let wide = pwstr_from_str("nexora://settings");
-                                    unsafe { let _ = s.Navigate(windows::core::PCWSTR(wide.0)); }
+                                    let wide = windows::core::HSTRING::from("nexora://settings");
+                                    unsafe { let _ = s.Navigate(windows::core::PCWSTR(wide.as_ptr())); }
                                 } else if !ptr.is_null() {
                                     unsafe { if let Some(ref wv) = (*ptr).webview { let _ = wv.navigate("nexora://settings"); } }
                                 }
                             }
                             "open_bookmarks" => {
                                 if let Some(s) = sender {
-                                    let wide = pwstr_from_str("nexora://bookmarks");
-                                    unsafe { let _ = s.Navigate(windows::core::PCWSTR(wide.0)); }
+                                    let wide = windows::core::HSTRING::from("nexora://bookmarks");
+                                    unsafe { let _ = s.Navigate(windows::core::PCWSTR(wide.as_ptr())); }
                                 } else if !ptr.is_null() {
                                     unsafe { if let Some(ref wv) = (*ptr).webview { let _ = wv.navigate("nexora://bookmarks"); } }
                                 }
                             }
                             "open_history" => {
                                 if let Some(s) = sender {
-                                    let wide = pwstr_from_str("nexora://history");
-                                    unsafe { let _ = s.Navigate(windows::core::PCWSTR(wide.0)); }
+                                    let wide = windows::core::HSTRING::from("nexora://history");
+                                    unsafe { let _ = s.Navigate(windows::core::PCWSTR(wide.as_ptr())); }
                                 } else if !ptr.is_null() {
                                     unsafe { if let Some(ref wv) = (*ptr).webview { let _ = wv.navigate("nexora://history"); } }
                                 }
                             }
                             "open_downloads" => {
                                 if let Some(s) = sender {
-                                    let wide = pwstr_from_str("nexora://downloads");
-                                    unsafe { let _ = s.Navigate(windows::core::PCWSTR(wide.0)); }
+                                    let wide = windows::core::HSTRING::from("nexora://downloads");
+                                    unsafe { let _ = s.Navigate(windows::core::PCWSTR(wide.as_ptr())); }
                                 } else if !ptr.is_null() {
                                     unsafe { if let Some(ref wv) = (*ptr).webview { let _ = wv.navigate("nexora://downloads"); } }
                                 }
@@ -2325,6 +2401,210 @@ impl WebViewEngine {
 mod tests {
     use super::*;
     use crate::browser::HostWindow;
+
+    #[test]
+    #[ignore = "requires the Windows desktop and WebView2 runtime"]
+    fn restored_tab_hover_and_navigation() {
+        use crate::app::config::StreamingEngineMode::Standard;
+        use crate::engine::BrowserEngine;
+        use crate::performance::baseline::{pump_messages_for, BenchmarkFixtureServer};
+        use crate::ui::{layout::TOP_CHROME_HEIGHT, theme::ThemePalette};
+        use std::time::{Duration, Instant};
+        use windows::Win32::Foundation::{LPARAM, WPARAM};
+        use windows::Win32::Graphics::Gdi::{GetDC, GetPixel, GetUpdateRect, ReleaseDC, UpdateWindow};
+        use windows::Win32::UI::WindowsAndMessaging::{DestroyWindow, SendMessageW, WM_MOUSEMOVE};
+
+        let fixture = BenchmarkFixtureServer::start().unwrap();
+        let root = format!("{}/", fixture.base_url);
+        let tabs = std::rc::Rc::new(RefCell::new(crate::tabs::TabManager::new()));
+        let first = tabs.borrow_mut().create_tab("nexora://home", None);
+        let id = tabs.borrow_mut().create_tab(&root, None);
+        let window = HostWindow::new(
+            "Nexora restore test", 960, 640, ThemePalette::dark(),
+            &root, "Google", tabs.clone(), true, 10, Standard,
+        ).unwrap();
+        window.init_chrome().unwrap();
+        let hwnd = window.hwnd();
+        let paths = crate::app::application::ApplicationPaths::resolve().unwrap();
+        let bounds = RECT { left: 0, top: TOP_CHROME_HEIGHT, right: 960, bottom: 640 };
+        let engine = std::rc::Rc::new(BrowserEngine::new_for_tab(
+            Standard, hwnd, &paths.engine_data_dir, id, &root, bounds,
+        ).unwrap());
+        window.set_webview(engine.clone());
+        window.show();
+        assert!(!engine.has_tab_view(first) && engine.has_tab_view(id));
+        let BrowserEngine::WebView2(view) = engine.as_ref() else { unreachable!() };
+        let wait_for = |url: &str| {
+            let deadline = Instant::now() + Duration::from_secs(25);
+            loop {
+                pump_messages_for(Duration::from_millis(25));
+                let source = view.get_source().unwrap();
+                let title = view.get_title().unwrap();
+                let state = tabs.borrow();
+                let tab = state.get_tab(id).unwrap();
+                if !tab.is_loading && tab.url == url && source == url && !title.is_empty() {
+                    break;
+                }
+                assert!(Instant::now() < deadline, "Expected {url}, got {source}, {title}, {}", tab.url);
+            }
+        };
+        wait_for(&root);
+        // Load uncached resources while a video is playing. Count UI-thread
+        // interceptions independently of network timing and machine speed.
+        let ctx = unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(
+            hwnd, windows::Win32::UI::WindowsAndMessaging::GWLP_USERDATA,
+        ) as *mut crate::browser::host_window::WindowContext };
+        let blocker = unsafe { (*ctx).adblock_engine.clone() };
+        let wv = view.tab_views.borrow()[&id].webview.clone();
+        let measure = |label: &str| {
+            blocker.reset_stats();
+            view.execute_script(&format!("window.runLabel = '{label}'")).unwrap();
+            view.execute_script(r#"(async () => {
+                document.title = 'starting video';
+                document.querySelector('video')?.remove();
+                const clip = document.createElement('video');
+                clip.muted = clip.loop = true;
+                clip.src = '/clip.webm';
+                document.body.prepend(clip);
+                await clip.play();
+                const before = clip.getVideoPlaybackQuality();
+                document.title = 'fetching';
+                const start = performance.now();
+                await Promise.all(Array.from({length: 100}, (_, i) =>
+                    fetch('/asset/' + i).then(r => r.text())));
+                const elapsed = Math.round(performance.now() - start);
+                const status = await fetch('/AdS/banner/test').then(r => r.status, () => 'blocked');
+                const after = clip.getVideoPlaybackQuality();
+                const frames = after.totalVideoFrames - before.totalVideoFrames;
+                const dropped = after.droppedVideoFrames - before.droppedVideoFrames;
+                document.title = window.runLabel + ' ' + elapsed + 'ms frames=' + frames +
+                    ' dropped=' + dropped + ' ' + status;
+            })().catch(e => document.title = 'error ' + String(e));
+            "#).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(25);
+            loop {
+                pump_messages_for(Duration::from_millis(25));
+                let title = view.get_title().unwrap();
+                assert!(!title.starts_with("error "), "{title} {:?}", blocker.get_stats());
+                if title.starts_with(label) {
+                    println!("{title}, {:?}", blocker.get_stats());
+                    assert!(title.ends_with(" 403") || title.ends_with(" blocked"));
+                    assert_eq!(blocker.get_stats().blocked_ads, 1);
+                    break;
+                }
+                assert!(Instant::now() < deadline, "Resource load timed out: {title}, {:?}", blocker.get_stats());
+            }
+        };
+        pump_messages_for(Duration::from_millis(500));
+        WebViewEngine::add_request_filters(&wv, std::iter::once("*".to_owned()));
+        measure("broad");
+        assert!(blocker.get_stats().total_inspected >= 101);
+        unsafe {
+            wv.RemoveWebResourceRequestedFilter(
+                windows::core::w!("*"), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+            ).unwrap();
+        }
+        measure("filtered");
+        assert_eq!(blocker.get_stats().total_inspected, 1);
+        drop(wv);
+        unsafe {
+            let _ = UpdateWindow(hwnd);
+            let dc = GetDC(hwnd);
+            for i in 0..200 {
+                let x = if i % 2 == 0 { 20 } else { 85 };
+                let _ = SendMessageW(hwnd, WM_MOUSEMOVE, WPARAM(0), LPARAM(x | (57 << 16)));
+                let mut dirty = RECT::default();
+                let changed = GetUpdateRect(hwnd, Some(&mut dirty), false).as_bool();
+                assert!(changed || i == 0);
+                assert!(dirty.bottom <= TOP_CHROME_HEIGHT);
+                let _ = UpdateWindow(hwnd);
+                assert_eq!(GetPixel(dc, 620, 16), ThemePalette::dark().tab_bar_bg);
+            }
+            let _ = ReleaseDC(hwnd, dc);
+        }
+        engine.navigate_tab(id, &format!("{root}slow")).unwrap();
+        pump_messages_for(Duration::from_millis(100));
+        let article = format!("{root}article");
+        engine.navigate_tab(id, &article).unwrap();
+        wait_for(&article);
+        view.hard_suspend_tab_view(id);
+        engine.navigate_tab(id, &root).unwrap();
+        wait_for(&root);
+        engine.close_tab_view(id);
+        unsafe { DestroyWindow(hwnd).unwrap(); }
+    }
+
+    #[test]
+    #[ignore = "requires the Windows desktop and WebView2 runtime"]
+    fn iframe_controls_after_popup_and_tab_switch() {
+        use crate::performance::baseline::{pump_messages_for, BenchmarkFixtureServer};
+        use std::rc::Rc;
+        use std::time::{Duration, Instant};
+
+        let fixture = BenchmarkFixtureServer::start().unwrap();
+        let tabs = Rc::new(RefCell::new(crate::tabs::TabManager::new()));
+        let id = tabs.borrow_mut().create_tab("nexora://home", None);
+        let window = HostWindow::new(
+            "Nexora iframe test", 960, 640, crate::ui::theme::ThemePalette::dark(),
+            "nexora://home", "Google", tabs.clone(), true, 10,
+            crate::app::config::StreamingEngineMode::Standard,
+        ).unwrap();
+        window.init_chrome().unwrap();
+        let paths = crate::app::application::ApplicationPaths::resolve().unwrap();
+        let engine = Rc::new(crate::engine::BrowserEngine::WebView2(
+            WebViewEngine::new(window.hwnd(), &paths.engine_data_dir, "nexora://home").unwrap()
+        ));
+        window.set_webview(engine.clone());
+        window.show();
+        let crate::engine::BrowserEngine::WebView2(view) = engine.as_ref() else { unreachable!() };
+        let wait_for = |expected: &str| {
+            let deadline = Instant::now() + Duration::from_secs(15);
+            while tabs.borrow().get_tab(id).unwrap().title != expected {
+                assert!(Instant::now() < deadline, "Waiting for {expected}, got {}", tabs.borrow().get_tab(id).unwrap().title);
+                pump_messages_for(Duration::from_millis(25));
+            }
+        };
+        let click = |x: i32| {
+            let wv = view.tab_views.borrow()[&id].webview.clone();
+            for event in ["mousePressed", "mouseReleased"] {
+                let params = serde_json::json!({
+                    "type": event, "button": "left", "clickCount": 1, "x": x, "y": 30
+                }).to_string();
+                unsafe {
+                    wv.CallDevToolsProtocolMethod(
+                        windows::core::w!("Input.dispatchMouseEvent"),
+                        &windows::core::HSTRING::from(params.as_str()), None,
+                    ).unwrap();
+                }
+            }
+        };
+        wait_for("Nexora Home");
+        view.navigate_to_string(&format!(r#"<body style="margin:0">
+            <iframe style="border:0;width:600px;height:400px" src="{}/frame-test"></iframe>
+            <script>onmessage = e => document.title = e.data</script>"#, fixture.base_url)).unwrap();
+        wait_for("playing");
+        click(50);
+        wait_for("paused");
+        click(50);
+        wait_for("playing");
+        click(200);
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while tabs.borrow().tab_count() != 2 || !engine.has_tab_view(id + 1) {
+            assert!(Instant::now() < deadline, "Popup failed to open");
+            pump_messages_for(Duration::from_millis(25));
+        }
+        tabs.borrow_mut().switch_tab(id);
+        engine.switch_to_tab(id, view.bounds.get()).unwrap();
+        // Cross several five-second suspension checks while the embedded video loops.
+        pump_messages_for(Duration::from_secs(17));
+        click(50);
+        wait_for("paused");
+        click(50);
+        wait_for("playing");
+        engine.close_tab_view(id + 1);
+        engine.close_tab_view(id);
+        unsafe { windows::Win32::UI::WindowsAndMessaging::DestroyWindow(window.hwnd()).unwrap(); }
+    }
 
     #[test]
     fn test_webview_engine_initialization() {

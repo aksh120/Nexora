@@ -138,6 +138,9 @@ impl BenchmarkFixtureServer {
                     match listener.accept() {
                         Ok((mut stream, _)) => {
                             std::thread::spawn(move || {
+                                // Accepted sockets can inherit the nonblocking listener on Windows.
+                                // Wait for the request instead of closing a speculative connection.
+                                if stream.set_nonblocking(false).is_err() { return; }
                                 let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
                                 let mut buf = [0u8; 4096];
                                 let n = stream.read(&mut buf).unwrap_or(0);
@@ -155,6 +158,13 @@ impl BenchmarkFixtureServer {
                                     .unwrap_or("/");
 
                                 let (content_type, body): (&str, Vec<u8>) = match path {
+                                    #[cfg(test)]
+                                    "/frame-test" => ("text/html", br#"<body style="margin:0">
+                                        <button style="width:120px;height:60px" onclick="v.paused ? v.play() : v.pause()">Play</button>
+                                        <a style="display:inline-block;width:150px;line-height:60px" target="_blank" href="/article">Open article</a>
+                                        <br><video id="v" muted autoplay loop src="/clip.webm"
+                                            onplaying="parent.postMessage('playing','*')"
+                                            onpause="parent.postMessage('paused','*')"></video>"#.to_vec()),
                                     "/clip.webm" => ("video/webm", SAMPLE_WEBM.to_vec()),
                                     "/article" => ("text/html; charset=utf-8", render_article_html().into_bytes()),
                                     "/video" | "/shorts/1" => ("text/html; charset=utf-8", render_video_html("Short 1", "/shorts/2").into_bytes()),

@@ -95,6 +95,7 @@ pub const WM_NEXORA_EXEC_SCRIPT: u32 = windows::Win32::UI::WindowsAndMessaging::
 pub const WM_NEXORA_ATTACH_CHILD: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 102;
 pub const WM_NEXORA_IPC_MESSAGE: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 103;
 pub const WM_NEXORA_SYNC_TAB_META: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 104;
+pub const WM_NEXORA_OPEN_LINK: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 106;
 pub const WM_NEXORA_MEDIA_PAGE: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 105;
 
 const ZOOM_LEVELS: [f64; 11] = [0.50, 0.67, 0.75, 0.80, 0.90, 1.00, 1.10, 1.25, 1.50, 1.75, 2.00];
@@ -110,6 +111,9 @@ pub struct WindowContext {
     pub is_closing: Arc<AtomicBool>,
     pub suspension_engine: SmartSuspensionEngine,
     pub recovery_manager: Option<Arc<crate::storage::CrashRecoveryManager>>,
+    pub pending_links: std::collections::VecDeque<(usize, String)>,
+    last_checkpoint: Option<(Option<usize>, Vec<crate::storage::recovery::CheckpointTab>)>,
+    checkpoint_worker: Option<std::thread::JoinHandle<bool>>,
     pub session_manager: Option<Arc<crate::storage::SessionManager>>,
     pub omnibox_brush: HBRUSH,
     pub fullscreen: crate::media::FullscreenController,
@@ -132,6 +136,18 @@ impl WindowContext {
         self.layout.webview_rect_for(self.fullscreen.is_fullscreen())
     }
 
+    fn invalidate_chrome(&self, hwnd: HWND) {
+        let (left, top, _, _) = self.current_webview_rect();
+        let strip = RECT { left: 0, top: 0, right: self.layout.window_width, bottom: top };
+        unsafe {
+            let _ = InvalidateRect(hwnd, Some(&strip), false);
+            if left > 0 {
+                let sidebar = RECT { left: 0, top, right: left, bottom: self.layout.window_height };
+                let _ = InvalidateRect(hwnd, Some(&sidebar), false);
+            }
+        }
+    }
+
     pub fn loader_invalidate_rect(&self) -> RECT {
         let bottom = match self.layout.orientation {
             crate::ui::layout::TabOrientation::Horizontal => crate::ui::layout::TOP_CHROME_HEIGHT,
@@ -139,7 +155,7 @@ impl WindowContext {
         };
         RECT {
             left: self.layout.vertical_sidebar_width(),
-            top: bottom - 4,
+            top: bottom - 2,
             right: self.layout.window_width,
             bottom,
         }
@@ -405,6 +421,9 @@ impl HostWindow {
                 suspension_engine,
                 recovery_manager: None,
                 session_manager: None,
+                last_checkpoint: None,
+                checkpoint_worker: None,
+                pending_links: Default::default(),
                 omnibox_brush,
                 fullscreen: crate::media::FullscreenController::new(),
                 adblock_engine: Arc::new(adblock_instance),
@@ -568,17 +587,25 @@ impl HostWindow {
                             crate::navigation::NavigationTarget::Internal(u) => u,
                         };
 
-                        let active_id = (*ptr).tab_manager.borrow().active_tab_id().unwrap_or(1);
-                        if !dest_url.starts_with("nexora://") {
-                            (*ptr).start_loader_timer(hwnd_parent);
+                        let Some(active_id) = (*ptr).tab_manager.borrow().active_tab_id() else { return };
+                        let Some(webview) = (*ptr).webview.clone() else { return };
+                        if let Err(err) = webview.navigate_tab(active_id, &dest_url) {
+                            log::error!("Navigation rejected for tab #{active_id}: {err}");
+                            (*ptr).reset_loader(hwnd_parent);
+                            if let Some(tab) = (*ptr).tab_manager.borrow().get_active_tab() {
+                                if let Some(chrome) = &(*ptr).chrome {
+                                    chrome.set_omnibox_text(&tab.url);
+                                }
+                            }
+                            return;
                         }
-                        if let Some(ref webview) = (*ptr).webview {
-                            let _ = webview.navigate_tab(active_id, &dest_url);
+                        // WebView2 commits addresses through SourceChanged. Its request
+                        // may still be cancelled or redirected after Navigate returns.
+                        if matches!(webview.as_ref(), BrowserEngine::WebView2(_)) {
+                            return;
                         }
-
-                        // Update active tab URL
                         let mut tabs = (*ptr).tab_manager.borrow_mut();
-                        if let Some(active) = tabs.get_active_tab_mut() {
+                        if let Some(active) = tabs.get_tab_mut(active_id) {
                             let clean_history_url = if dest_url.starts_with("nexora://player") {
                                 if let Some(vid) = crate::media::stream_engine::extract_youtube_video_id(&dest_url) {
                                     format!("https://www.youtube.com/watch?v={}", vid)
@@ -751,12 +778,24 @@ impl HostWindow {
                 let mut ps = PAINTSTRUCT::default();
                 let hdc = BeginPaint(hwnd, &mut ps);
                 if !ptr.is_null() {
-                    let is_fs = (*ptr).fullscreen.is_fullscreen();
-                    if !is_fs {
-                        if let Some(ref chrome) = (*ptr).chrome {
-                            let tabs = (*ptr).tab_manager.borrow();
-                            let is_maximized = IsZoomed(hwnd).as_bool();
-                            chrome.render(hdc, &(*ptr).layout, tabs.tabs(), tabs.active_tab_id(), is_maximized);
+                    let ctx = &*ptr;
+                    let (left, top, _, _) = ctx.current_webview_rect();
+                    // Clear only exposed page pixels. The tab strip and toolbar are
+                    // presented from the back buffer without an intermediate erase.
+                    let page = RECT {
+                        left: ps.rcPaint.left.max(left),
+                        top: ps.rcPaint.top.max(top),
+                        ..ps.rcPaint
+                    };
+                    if page.right > page.left && page.bottom > page.top {
+                        let brush = CreateSolidBrush(ctx.theme.window_bg);
+                        windows::Win32::Graphics::Gdi::FillRect(hdc, &page, brush);
+                        let _ = DeleteObject(brush);
+                    }
+                    if ps.rcPaint.top < top || ps.rcPaint.left < left {
+                        if let Some(ref chrome) = ctx.chrome {
+                            let tabs = ctx.tab_manager.borrow();
+                            chrome.render(hdc, &ctx.layout, tabs.tabs(), tabs.active_tab_id(), IsZoomed(hwnd).as_bool(), ps.rcPaint);
                         }
                     }
                 }
@@ -931,7 +970,7 @@ impl HostWindow {
                         }
 
                         if chrome.update_hover(hit) {
-                            let _ = InvalidateRect(hwnd, None, false);
+                            (*ptr).invalidate_chrome(hwnd);
                         }
                     }
                 }
@@ -946,7 +985,7 @@ impl HostWindow {
                     }
                     if let Some(ref mut chrome) = (*ptr).chrome {
                         if chrome.update_hover(ChromeHitResult::None) {
-                            let _ = InvalidateRect(hwnd, None, false);
+                            (*ptr).invalidate_chrome(hwnd);
                         }
                     }
                 }
@@ -1860,12 +1899,42 @@ impl HostWindow {
                         .map(|t| t.id)
                         .collect();
 
-                    // Periodic session checkpointing (TASK-801)
-                    if let Some(ref recovery) = (*ptr).recovery_manager {
-                        let _ = recovery.save_checkpoint(tabs.tabs(), tabs.active_tab_id());
+                    // Avoid synchronous JSON and SQLite writes while a page is playing or idle.
+                    let snapshot = (tabs.active_tab_id(), tabs.tabs().iter()
+                        .filter(|tab| !tab.is_private)
+                        .map(crate::storage::recovery::CheckpointTab::from)
+                        .collect::<Vec<_>>());
+                    if (*ptr).checkpoint_worker.as_ref().is_some_and(|job| job.is_finished()) {
+                        if let Some(job) = (*ptr).checkpoint_worker.take() {
+                            if !job.join().unwrap_or(false) {
+                                (*ptr).last_checkpoint = None;
+                            }
+                        }
                     }
-                    if let Some(ref session_mgr) = (*ptr).session_manager {
-                        let _ = session_mgr.save_session(tabs.tabs(), tabs.active_tab_id());
+                    // Never queue snapshots behind a slow disk. The next sweep
+                    // picks up the newest state once the single writer is done.
+                    if (*ptr).checkpoint_worker.is_none() && (*ptr).last_checkpoint.as_ref() != Some(&snapshot)
+                        && ((*ptr).session_manager.is_some() || (*ptr).recovery_manager.is_some()) {
+                        let recovery = (*ptr).recovery_manager.clone();
+                        let session = (*ptr).session_manager.clone();
+                        let public = tabs.tabs().iter().filter(|t| !t.is_private).cloned().collect::<Vec<_>>();
+                        let active = snapshot.0;
+                        match std::thread::Builder::new().name("session-checkpoint".into()).spawn(move || {
+                            let mut saved = true;
+                            if let Some(manager) = recovery {
+                                saved &= manager.save_checkpoint(&public, active).is_ok();
+                            }
+                            if let Some(manager) = session {
+                                saved &= manager.save_session(&public, active).is_ok();
+                            }
+                            saved
+                        }) {
+                            Ok(job) => {
+                                (*ptr).checkpoint_worker = Some(job);
+                                (*ptr).last_checkpoint = Some(snapshot);
+                            }
+                            Err(err) => log::warn!("Cannot start session checkpoint: {err}"),
+                        }
                     }
                     drop(tabs);
 
@@ -1887,9 +1956,8 @@ impl HostWindow {
                         let _ = webview.hibernate_idle_tabs(max_warm, min_idle_secs);
                     }
 
-                    // Periodic Working Set Trimming only when enabled in configuration
-                    if (*ptr).memory_governor.config.auto_trim_working_set {
-                        let _ = crate::performance::memory::trim_working_set();
+                    if (reclaimed > 0 || !suspended.is_empty()) && (*ptr).memory_governor.config.auto_trim_working_set {
+                        let _ = crate::performance::memory::trim_host_working_set();
                     }
                 } else if !ptr.is_null() && wparam.0 == IDT_TAB_HOVER_PREVIEW {
                     let _ = KillTimer(hwnd, IDT_TAB_HOVER_PREVIEW);
@@ -1919,6 +1987,17 @@ impl HostWindow {
                     if !ptr.is_null() {
                         if let Some(ref webview) = (*ptr).webview {
                             let _ = webview.execute_script(&script);
+                        }
+                    }
+                }
+                LRESULT(0)
+            }
+            WM_NEXORA_OPEN_LINK => {
+                if !ptr.is_null() && !(*ptr).is_closing.load(Ordering::SeqCst) {
+                    if let Some((source_id, url)) = (*ptr).pending_links.pop_front() {
+                        let private = (*ptr).tab_manager.borrow().get_tab(source_id).map(|tab| tab.is_private);
+                        if let Some(private) = private {
+                            Self::open_tab_at(hwnd, ptr, private, url);
                         }
                     }
                 }
@@ -2005,6 +2084,9 @@ impl HostWindow {
                     (*ptr).is_closing.store(true, Ordering::SeqCst);
 
                     // Final atomic checkpoint and clean exit marker (TASK-801)
+                    if let Some(job) = (*ptr).checkpoint_worker.take() {
+                        let _ = job.join();
+                    }
                     let tabs = (*ptr).tab_manager.borrow();
                     if let Some(ref recovery) = (*ptr).recovery_manager {
                         let _ = recovery.save_checkpoint(tabs.tabs(), tabs.active_tab_id());
@@ -2129,7 +2211,12 @@ impl HostWindow {
     fn action_open_tab(hwnd: HWND, ptr: *mut WindowContext, is_private: bool) {
         unsafe {
             if ptr.is_null() { return; }
-            let homepage = (*ptr).homepage.clone();
+            Self::open_tab_at(hwnd, ptr, is_private, (*ptr).homepage.clone());
+        }
+    }
+
+    unsafe fn open_tab_at(hwnd: HWND, ptr: *mut WindowContext, is_private: bool, homepage: String) {
+        unsafe {
             let base_title = if homepage == "nexora://home" || homepage == "nexora://newtab" {
                 "Nexora Home"
             } else {

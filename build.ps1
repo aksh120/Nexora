@@ -29,11 +29,17 @@ Write-Host "Compiling Nexora (Args: $($buildArgs -join ' '))..." -ForegroundColo
 & $cargo @buildArgs
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+$targetDir = if ($Release) { "release" } else { "debug" }
+$exe = ".\target\$targetDir\Nexora.exe"
+# winres can be unavailable on Windows machines without the SDK.
+$version = (Select-String -Path "Cargo.toml" -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
+& $cargo build --release --manifest-path "installer\Cargo.toml" --bin stamp_pe
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+& ".\installer\target\release\stamp_pe.exe" $exe "assets\branding\icon.ico" "assets\manifest\nexora.manifest" $version "Nexora Browser" "Nexora.exe"
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 Write-Host "Build completed successfully." -ForegroundColor Green
 
 if ($Run) {
-    $targetDir = if ($Release) { "release" } else { "debug" }
-    $exe = ".\target\$targetDir\Nexora.exe"
     Write-Host "Launching $exe..." -ForegroundColor Green
     & $exe
 }

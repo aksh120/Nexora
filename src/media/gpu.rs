@@ -45,7 +45,7 @@ impl GpuCapabilities {
         vec![
             "--enable-gpu-rasterization",
             "--enable-accelerated-video-decode",
-            "--disable-features=Translate,OptimizationHints,MediaRouter,CalculateNativeWinOcclusion,AudioServiceOutOfProcess",
+            "--disable-features=Translate,OptimizationHints,MediaRouter",
             "--disable-background-networking",
             "--disable-sync",
             "--disable-breakpad",

@@ -111,7 +111,7 @@ pub fn mute_js_snippet(muted: bool) -> String {
   function applyMedia(el){{
     if(!el) return;
     try {{
-      if (m) {{
+      if (window.__nexoraTabMuted) {{
         if (!el.hasAttribute('data-nexora-prev-muted')) {{
           el.setAttribute('data-nexora-prev-muted', el.muted ? '1' : '0');
         }}
@@ -121,8 +121,6 @@ pub fn mute_js_snippet(muted: bool) -> String {
         if (prev !== null) {{
           el.muted = (prev === '1');
           el.removeAttribute('data-nexora-prev-muted');
-        }} else {{
-          el.muted = false;
         }}
       }}
     }} catch(_) {{}}
@@ -138,12 +136,12 @@ pub fn mute_js_snippet(muted: bool) -> String {
     try {{
       document.addEventListener('play', function(ev){{
         if (window.__nexoraTabMuted && ev && ev.target && (ev.target.tagName === 'VIDEO' || ev.target.tagName === 'AUDIO')) {{
-          ev.target.muted = true;
+          applyMedia(ev.target);
         }}
       }}, true);
       document.addEventListener('volumechange', function(ev){{
         if (window.__nexoraTabMuted && ev && ev.target && (ev.target.tagName === 'VIDEO' || ev.target.tagName === 'AUDIO') && !ev.target.muted) {{
-          ev.target.muted = true;
+          applyMedia(ev.target);
         }}
       }}, true);
       if (typeof MutationObserver !== 'undefined') {{
@@ -156,7 +154,7 @@ pub fn mute_js_snippet(muted: bool) -> String {
       if (typeof HTMLMediaElement !== 'undefined' && HTMLMediaElement.prototype && HTMLMediaElement.prototype.play) {{
         var origPlay = HTMLMediaElement.prototype.play;
         HTMLMediaElement.prototype.play = function() {{
-          if (window.__nexoraTabMuted) {{ try {{ this.muted = true; }} catch(_) {{}} }}
+          if (window.__nexoraTabMuted) {{ applyMedia(this); }}
           return origPlay.apply(this, arguments);
         }};
       }}

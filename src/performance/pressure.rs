@@ -188,10 +188,6 @@ impl MemoryGovernor {
             }
         }
 
-        if suspended_count > 0 && self.config.auto_trim_working_set {
-            let _ = crate::performance::memory::trim_working_set();
-        }
-
         suspended_count
     }
 }

@@ -128,7 +128,7 @@ impl Default for MemoryGovernorConfig {
 }
 
 fn default_raster_threads() -> u32 {
-    1
+    0
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -175,7 +175,7 @@ impl Default for NexoraConfig {
             vertical_tabs_collapsed: false,
             memory_governor: MemoryGovernorConfig::default(),
             angle_backend: AngleBackend::default(),
-            raster_threads: 1,
+            raster_threads: default_raster_threads(),
         }
     }
 }

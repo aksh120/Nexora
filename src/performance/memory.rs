@@ -82,6 +82,13 @@ pub fn get_process_memory() -> Result<ProcessMemoryInfo> {
 /// Instruct the Windows Memory Manager to trim unused physical pages from the working set
 /// of the current process and all child WebView2 processes.
 pub fn trim_working_set() -> Result<WorkingSetTrimResult> {
+    let result = trim_host_working_set()?;
+    let _ = trim_child_processes();
+    Ok(result)
+}
+
+/// Automatic reclamation must leave the active renderer, audio and GPU processes resident.
+pub fn trim_host_working_set() -> Result<WorkingSetTrimResult> {
     let before = get_process_memory().unwrap_or_default();
 
     unsafe {
@@ -90,9 +97,6 @@ pub fn trim_working_set() -> Result<WorkingSetTrimResult> {
         SetProcessWorkingSetSize(process, usize::MAX, usize::MAX)
             .map_err(|e| NexoraError::Win32(format!("Failed to trim working set: {:?}", e)))?;
     }
-
-    // Also trim all child processes (WebView2 browser, renderer, GPU, and utility processes)
-    let _ = trim_child_processes();
 
     let after = get_process_memory().unwrap_or_default();
     let bytes_freed = if before.working_set_bytes > after.working_set_bytes {

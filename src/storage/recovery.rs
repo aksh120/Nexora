@@ -35,6 +35,19 @@ pub struct CrashRecoveryManager {
     marker_file: PathBuf,
 }
 
+impl From<&Tab> for CheckpointTab {
+    fn from(tab: &Tab) -> Self {
+        Self {
+            id: tab.id,
+            url: tab.url.clone(),
+            title: tab.title.clone(),
+            is_suspended: tab.is_suspended(),
+            is_pinned: tab.is_pinned,
+            zoom_factor: tab.zoom_factor,
+        }
+    }
+}
+
 impl CrashRecoveryManager {
     pub fn new(data_dir: &Path) -> Self {
         Self {
@@ -69,20 +82,12 @@ impl CrashRecoveryManager {
             .unwrap_or_default()
             .as_secs();
 
+        let public_tabs: Vec<_> = tabs.iter().filter(|tab| !tab.is_private).map(CheckpointTab::from).collect();
         let checkpoint = SessionCheckpoint {
             timestamp: now,
-            active_tab_id: active_id,
-            tabs: tabs
-                .iter()
-                .map(|t| CheckpointTab {
-                    id: t.id,
-                    url: t.url.clone(),
-                    title: t.title.clone(),
-                    is_suspended: t.is_suspended(),
-                    is_pinned: t.is_pinned,
-                    zoom_factor: t.zoom_factor,
-                })
-                .collect(),
+            active_tab_id: active_id.filter(|id| public_tabs.iter().any(|tab| tab.id == *id))
+                .or_else(|| public_tabs.first().map(|tab| tab.id)),
+            tabs: public_tabs,
         };
 
         let json = serde_json::to_string_pretty(&checkpoint)?;

@@ -1,4 +1,4 @@
-# build_installer.ps1 - Builds Nexora v0.1.3 and packs the All-In-One Installer
+# build_installer.ps1 - Builds Nexora and packs the All-In-One Installer
 param(
     [switch]$SkipAppBuild
 )
@@ -7,8 +7,6 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $root
 
-Get-Process Nexora,servoshell,NexoraSetup -ErrorAction SilentlyContinue | Stop-Process -Force
-
 if (-not $SkipAppBuild) {
     Write-Host "[1/4] Building Nexora release binary..." -ForegroundColor Cyan
     cargo build --release
@@ -16,6 +14,8 @@ if (-not $SkipAppBuild) {
 }
 
 $version = (Select-String -Path "Cargo.toml" -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
+$installerVersion = (Select-String -Path "installer\Cargo.toml" -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
+if ($installerVersion -ne $version) { throw "Installer and browser versions must match." }
 
 Write-Host "[1b/4] Building PE resource stamper..." -ForegroundColor Cyan
 cargo build --release --manifest-path "installer\Cargo.toml" --bin stamp_pe
@@ -73,9 +73,10 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 New-Item -ItemType Directory -Force "dist" | Out-Null
 $setupOut = Join-Path $root "dist\Nexora-Setup-v$version.exe"
-Copy-Item "installer\target\release\NexoraSetup.exe" $setupOut -Force
-& $stamper $setupOut "assets\branding\icon.ico" "assets\manifest\nexora.manifest" $version "Nexora Browser Setup v$version" "Nexora-Setup-v$version.exe"
+$setupBinary = Join-Path $root "installer\target\release\NexoraSetup.exe"
+& $stamper $setupBinary "assets\branding\icon.ico" "assets\manifest\nexora.manifest" $version "Nexora Browser Setup v$version" "Nexora-Setup-v$version.exe"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+Copy-Item $setupBinary $setupOut -Force
 Copy-Item "target\release\Nexora.exe" (Join-Path $root "dist\Nexora.exe") -Force
 
 $setupMb = [math]::Round((Get-Item $setupOut).Length / 1MB, 2)

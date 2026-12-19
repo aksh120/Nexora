@@ -2,7 +2,6 @@ use std::time::{Duration, Instant};
 use crate::tabs::tab::{Tab, TabState};
 use crate::tabs::tab_manager::TabManager;
 use crate::performance::pressure::{MemoryPressureLevel, MemoryPressureMonitor};
-use crate::performance::memory::trim_working_set;
 
 /// Smart Suspension Engine orchestrating idle detection, pressure adaptation,
 /// and tab memory reclamation.
@@ -76,11 +75,6 @@ impl SmartSuspensionEngine {
             }
         }
 
-        // If any tabs were suspended, trim working set to immediately return pages to Windows
-        if !suspended_ids.is_empty() {
-            let _ = trim_working_set();
-        }
-
         suspended_ids
     }
 
@@ -91,7 +85,6 @@ impl SmartSuspensionEngine {
                 let success = tab.suspend();
                 if success {
                     log::info!("Manually suspended tab #{} '{}'", tab.id, tab.title);
-                    let _ = trim_working_set();
                 }
                 return success;
             }

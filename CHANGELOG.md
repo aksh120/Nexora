@@ -9,6 +9,16 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.1.4] - 2026-12-19
+
+- Fixed toolbar flicker during rapid hovering and reduced redraws during page loading.
+- Fixed restored tabs opening without a page and stale navigation events interfering with newer loads.
+- Reduced UI-thread work during playback by filtering requests earlier and saving sessions in the background.
+- Improved embedded video controls, popup handling, and background tab suspension.
+- Embedded the Nexora logo and version information in the Windows browser and setup executables.
+
+---
+
 ## [0.1.3] - 2026-12-07
 
 ### Cross-Engine Performance, Memory Efficiency & Responsiveness
