@@ -637,7 +637,7 @@ impl SettingsUi {
                         <div class="setting-row">
                             <div class="setting-info">
                                 <div class="setting-title">Clear Engine Cache</div>
-                                <div class="setting-desc">Delete temporary web assets and cookies from disk cache</div>
+                                <div class="setting-desc">Remove cached HTTP resources and keep cookies and site storage. Available in Standard mode.</div>
                             </div>
                             <button class="btn btn-ghost btn-sm" id="btn-clear-cache" onclick="clearCache()">Clear Cache</button>
                         </div>
@@ -673,6 +673,7 @@ impl SettingsUi {
                             </div>
                             <div style="display: flex; align-items: center; gap: 8px;">
                                 <span id="update-status-badge" class="badge num">v{version}</span>
+                                <button hidden class="btn btn-primary btn-sm" id="verified-update" onclick="window.chrome.webview.postMessage(JSON.stringify({{action:'trigger_update'}}))">Verify, install and restart</button>
                                 <button class="btn btn-primary btn-sm" id="btn-check-updates" onclick="checkForUpdates()">Check for Updates</button>
                             </div>
                         </div>

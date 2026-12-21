@@ -35,6 +35,8 @@ pub struct Tab {
     pub is_loading: bool,
     pub zoom_factor: f64,
     pub has_active_pip: bool,
+    pub playback: Option<(u64,u64,u64)>,
+    pub suspension_reason: Option<&'static str>,
     pub thumbnail_data: Option<Vec<u8>>,
     pub favicon_url: Option<String>,
     pub scroll_position: (i32, i32),
@@ -81,6 +83,8 @@ impl Tab {
             is_loading: false,
             zoom_factor: 1.0,
             has_active_pip: false,
+            playback: None,
+            suspension_reason: None,
             thumbnail_data: None,
             favicon_url: None,
             scroll_position: (0, 0),
@@ -264,6 +268,7 @@ impl Tab {
     pub fn suspend(&mut self) -> bool {
         if self.can_be_suspended() {
             self.state = TabState::Suspended;
+            self.suspension_reason = Some("Manual suspension");
             true
         } else {
             false
@@ -273,6 +278,7 @@ impl Tab {
     pub fn restore(&mut self) {
         if self.is_suspended() {
             self.state = TabState::Inactive;
+            self.suspension_reason = None;
             self.last_accessed = Instant::now();
         }
     }

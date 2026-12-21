@@ -16,6 +16,8 @@ pub struct ReleaseInfo {
     pub download_url: Option<String>,
     pub asset_name: Option<String>,
     pub asset_size: Option<u64>,
+    #[serde(default)]
+    pub digest: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -317,6 +319,7 @@ impl UpdateDetector {
             let mut download_url = None;
             let mut asset_name = None;
             let mut asset_size = None;
+            let mut digest = None;
 
             if let Some(assets) = obj.get("assets").and_then(|a| a.as_array()) {
                 // Setup packages must never be passed to the binary updater.
@@ -324,6 +327,7 @@ impl UpdateDetector {
                     asset_name = Some("Nexora.exe".to_owned());
                     download_url = asset["browser_download_url"].as_str().map(String::from);
                     asset_size = asset["size"].as_u64();
+                    digest = asset["digest"].as_str().map(String::from);
                 }
             }
 
@@ -335,7 +339,7 @@ impl UpdateDetector {
                 html_url,
                 download_url,
                 asset_name,
-                asset_size,
+                asset_size, digest,
             };
 
             let replace = match &best_release {

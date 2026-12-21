@@ -28,6 +28,7 @@ pub struct WebViewEngine {
     bounds: Cell<RECT>,
     tab_views: RefCell<HashMap<usize, TabView>>,
     pending: RefCell<HashMap<usize, String>>,
+    transfers: std::rc::Rc<crate::downloads::native::Transfers>,
 }
 
 // Keep the loader in memory for delayed WebView2 callbacks. Lightweight modes
@@ -151,6 +152,7 @@ impl WebViewEngine {
             bounds: Cell::new(default_bounds),
             tab_views: RefCell::new(HashMap::new()),
             pending: RefCell::new(HashMap::new()),
+            transfers: crate::downloads::native::Transfers::new(),
         };
 
         engine.create_tab_view(initial_tab_id, initial_url, default_bounds, true)?;
@@ -281,6 +283,12 @@ impl WebViewEngine {
             let script = windows::core::HSTRING::from(include_str!("../media/media_events.js"));
             let _ = webview.AddScriptToExecuteOnDocumentCreated(PCWSTR(script.as_ptr()), None);
         }
+        let private = unsafe {
+            let ptr = windows::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(self.hwnd,
+                windows::Win32::UI::WindowsAndMessaging::GWLP_USERDATA) as *mut crate::browser::host_window::WindowContext;
+            ptr.is_null() || (*ptr).tab_manager.borrow().get_tab(tab_id).is_none_or(|tab|tab.is_private)
+        };
+        self.transfers.attach(&webview,private);
         // Hook per-tab event handlers
         self.setup_tab_event_handlers(tab_id, &controller, &webview, self.hwnd)?;
 
@@ -321,27 +329,27 @@ impl WebViewEngine {
         }
 
         if make_active {
-            // Guarantee all other tab controllers are hidden and hinted to low memory usage
-            for (&id, view) in self.tab_views.borrow().iter() {
-                if id != tab_id {
-                    unsafe {
-                        let _ = view.controller.SetIsVisible(false);
-                        Self::set_memory_usage_target(&view.webview, true);
-                    }
-                }
-            }
-            self.active_tab_id.set(Some(tab_id));
+            self.hide_previous(tab_id);
         }
-
         log::info!("[TabView] Tab #{} initialized successfully.", tab_id);
         Ok(())
     }
 
-    /// Performs instantaneous tab switching (< 15ms) via `SetIsVisible` toggling.
-    /// Strictly guarantees that ONLY `tab_id` is visible, and all other controllers are hidden.
-    pub fn switch_to_tab(&self, tab_id: usize, bounds: RECT) -> Result<()> {
-        self.active_tab_id.set(Some(tab_id));
+    // Background controllers are already hidden. Only touch the view being
+    // replaced, and only after the destination was shown successfully.
+    fn hide_previous(&self,tab_id:usize) {
+        if let Some(old) = self.active_tab_id.replace(Some(tab_id)).filter(|id|*id!=tab_id) {
+            if let Some(view) = self.tab_views.borrow().get(&old) {
+                unsafe {
+                    let _ = view.controller.SetIsVisible(false);
+                    Self::set_memory_usage_target(&view.webview,true);
+                }
+            }
+        }
+    }
 
+    pub fn switch_to_tab(&self, tab_id: usize, bounds: RECT) -> Result<()> {
+        self.bounds.set(bounds);
         // 1. Ensure destination tab view exists (lazy restore if suspended)
         let exists = self.tab_views.borrow().contains_key(&tab_id);
         if !exists {
@@ -379,15 +387,10 @@ impl WebViewEngine {
             target.controller.SetBounds(bounds)
                 .and_then(|_| target.controller.SetIsVisible(true))
                 .map_err(|err| NexoraError::Navigation(format!("Cannot show tab {tab_id}: {err}")))?;
-            for (&id, view) in views.iter() {
-                if id != tab_id {
-                    let _ = view.controller.SetIsVisible(false);
-                    Self::set_memory_usage_target(&view.webview, true);
-                }
-            }
         }
         let controller = views[&tab_id].controller.clone();
         drop(views);
+        self.hide_previous(tab_id);
         unsafe {
             let _ = controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
         }
@@ -924,8 +927,9 @@ impl WebViewEngine {
             };
             Some(crate::storage::HistoryUi::render_html(&history))
         } else if clean == "nexora://downloads" {
-            let items = Vec::new();
-            Some(crate::downloads::downloads_ui::DownloadsUi::render_html(&items))
+            let items = crate::downloads::DownloadManager::load_public().get_all();
+            Some(crate::downloads::downloads_ui::DownloadsUi::history(&items)
+                .replace("Files you download will appear here", "Only Standard mode supports download tracking"))
         } else {
             None
         }
@@ -933,6 +937,9 @@ impl WebViewEngine {
 
     fn render_internal_page(&self, clean_url: &str) -> String {
         let clean = clean_url.trim_end_matches('/');
+        if clean == "nexora://downloads" {
+            return crate::downloads::downloads_ui::DownloadsUi::render_html(&self.transfers.manager.get_all());
+        }
         if clean == "nexora://diagnostics" {
             let (total_tabs, active_title, active_url, suspended_tabs, adblock_stats) = unsafe {
                 let ptr = windows::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(
@@ -953,7 +960,7 @@ impl WebViewEngine {
                 }
             };
             let resident_views = self.tab_views.borrow().len();
-            let snapshot = crate::diagnostics::DiagnosticsSnapshot::capture(
+            let mut snapshot = crate::diagnostics::DiagnosticsSnapshot::capture(
                 total_tabs,
                 &active_title,
                 &active_url,
@@ -962,6 +969,14 @@ impl WebViewEngine {
                 adblock_stats,
                 false,
             );
+            unsafe {
+                let ptr = windows::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(self.hwnd,
+                    windows::Win32::UI::WindowsAndMessaging::GWLP_USERDATA) as *mut crate::browser::host_window::WindowContext;
+                if !ptr.is_null() {
+                    snapshot.tab_rows = crate::diagnostics::DiagnosticsUi::tab_rows(
+                        (*ptr).tab_manager.borrow().tabs(), |_| "WebView2");
+                }
+            }
             return crate::diagnostics::DiagnosticsUi::render_html(&snapshot);
         }
 
@@ -1194,6 +1209,14 @@ impl WebViewEngine {
                     let mut navigation_id = 0;
                     args.NavigationId(&mut navigation_id)?;
                     started.set(navigation_id);
+                    let ptr = windows::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(hwnd_parent,
+                        windows::Win32::UI::WindowsAndMessaging::GWLP_USERDATA) as *mut crate::browser::host_window::WindowContext;
+                    if !ptr.is_null() {
+                        if let Some(t) = (*ptr).tab_manager.borrow_mut().get_tab_mut(tab_id) {
+                            t.playback = None;
+                            t.set_active_pip(false);
+                        }
+                    }
                     let mut uri = PWSTR::null();
                     if args.Uri(&mut uri).is_ok() {
                         let url_str = take_pwstr(uri);
@@ -1779,7 +1802,16 @@ impl WebViewEngine {
                     };
 
                     if !msg_str.is_empty() {
-                        log::info!("[WebView2 IPC Tab #{}] Received WebMessage: {}", tab_id, msg_str);
+                        // Ordinary pages can report media state but cannot operate browser settings.
+                        let mut source = PWSTR::null();
+                        args.Source(&mut source)?;
+                        let source = take_pwstr(source);
+                        if source != "about:blank" && !source.starts_with("data:text/html") {
+                            let data = serde_json::from_str::<serde_json::Value>(&msg_str).unwrap_or_default();
+                            if !matches!(data["action"].as_str(),Some("playback"|"pip_state"|"dismiss_update")) {
+                                return Ok(());
+                            }
+                        }
                         Self::handle_ipc_message(hwnd_parent, tab_id, sender.as_ref(), &msg_str);
                     }
                 }
@@ -1811,6 +1843,49 @@ impl WebViewEngine {
         let parsed: std::result::Result<IpcPayload, _> = serde_json::from_str(msg_str);
         match parsed {
             Ok(payload) => match payload.action.as_str() {
+                "diagnostic_rows" => unsafe {
+                    let ptr = windows::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(hwnd,
+                        windows::Win32::UI::WindowsAndMessaging::GWLP_USERDATA) as *mut crate::browser::host_window::WindowContext;
+                    if ptr.is_null() { return; }
+                    let Some(engine) = (*ptr).webview.as_ref() else {return};
+                    let tabs = (*ptr).tab_manager.borrow();
+                    if !tabs.get_tab(tab_id).is_some_and(|t|t.url.trim_end_matches('/')=="nexora://diagnostics") {return}
+                    let rows = crate::diagnostics::DiagnosticsUi::tab_rows(tabs.tabs(), |id|match engine.as_ref() {
+                        crate::engine::BrowserEngine::WebView2(_) => "WebView2",
+                        crate::engine::BrowserEngine::Ultralight(ul) if !ul.is_media_tab(id) => "Ultralight",
+                        _ => "Servo",
+                    });
+                    drop(tabs);
+                    let script = format!("var list=document.getElementById('tab-activity'); if(list)list.innerHTML={}",serde_json::to_string(&rows).unwrap());
+                    let _ = engine.execute_script_tab(tab_id,&script);
+                },
+                "download_action" => unsafe {
+                    let ptr = windows::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(hwnd,
+                        windows::Win32::UI::WindowsAndMessaging::GWLP_USERDATA) as *mut crate::browser::host_window::WindowContext;
+                    if ptr.is_null() { return; }
+                    let Some(s) = sender else { return };
+                    let Some(crate::engine::BrowserEngine::WebView2(engine)) = (*ptr).webview.as_deref() else { return };
+                    let allowed = engine.tab_views.borrow().get(&tab_id).is_some_and(|v|
+                        v.is_internal_page && v.current_url == "nexora://downloads" && &v.webview == s);
+                    if !allowed { return; }
+                    let transfers = &engine.transfers;
+                    let cmd = payload.command.as_deref().unwrap_or("");
+                    if cmd == "clear" { transfers.manager.clear_completed(); }
+                    else if cmd != "refresh" { transfers.action(payload.id.unwrap_or(0) as u64,cmd); }
+                    let rows = crate::downloads::downloads_ui::DownloadsUi::rows(&transfers.manager.get_all());
+                    let script = format!("window.updateTransfers?.({})",serde_json::to_string(&rows).unwrap());
+                    let js = windows::core::HSTRING::from(script.as_str());
+                    let _ = s.ExecuteScript(PCWSTR(js.as_ptr()),None);
+                },
+                "playback" => unsafe {
+                    let ptr = windows::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(hwnd,
+                        windows::Win32::UI::WindowsAndMessaging::GWLP_USERDATA) as *mut crate::browser::host_window::WindowContext;
+                    if !ptr.is_null() {
+                        if let Some(tab) = (*ptr).tab_manager.borrow_mut().get_tab_mut(tab_id) {
+                            tab.playback = payload.value.and_then(|v|serde_json::from_value(v).ok());
+                        }
+                    }
+                },
                 "pip_state" => unsafe {
                     let ptr = windows::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(hwnd,
                         windows::Win32::UI::WindowsAndMessaging::GWLP_USERDATA) as *mut crate::browser::host_window::WindowContext;
@@ -2156,9 +2231,17 @@ impl WebViewEngine {
                     }
                 }
                 "trigger_update" => {
-                    // Releases currently ship a full installer. Never swap it over the browser.
-                    if let Some(s) = sender {
-                        unsafe { let _ = s.Navigate(windows::core::w!("https://github.com/aksh120/Nexora/releases/latest")); }
+                    unsafe {
+                        let ptr = windows::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(hwnd,
+                            windows::Win32::UI::WindowsAndMessaging::GWLP_USERDATA) as *mut crate::browser::host_window::WindowContext;
+                        if ptr.is_null() { return; }
+                        let Some(s) = sender else {return};
+                        let Some(crate::engine::BrowserEngine::WebView2(engine)) = (*ptr).webview.as_deref() else {return};
+                        if engine.tab_views.borrow().get(&tab_id).is_some_and(|v|v.is_internal_page &&
+                            v.current_url=="nexora://settings" && &v.webview==s) &&
+                            (*ptr).tab_manager.borrow().active_tab_id()==Some(tab_id) {
+                            (*ptr).update_service.install_verified(hwnd.0 as isize);
+                        }
                     }
                 }
                 "dismiss_update" => {
@@ -2195,6 +2278,10 @@ impl WebViewEngine {
                             };
                             match outcome {
                                 crate::updater::UpdateCheckOutcome::UpdateAvailable(release) => {
+                                    if crate::updater::installer::binary_digest(&release).is_some() {
+                                        crate::browser::HostWindow::post_execute_script(hwnd_raw,
+                                            "document.getElementById('verified-update')?.removeAttribute('hidden')".into());
+                                    }
                                     let banner_script = crate::updater::UpdateBanner::script_show(&release);
                                     crate::browser::HostWindow::post_execute_script(hwnd_raw, banner_script);
                                     let ui_script = format!(
@@ -2578,6 +2665,57 @@ mod tests {
         view.hard_suspend_tab_view(id);
         engine.navigate_tab(id, &root).unwrap();
         wait_for(&root);
+        let wait = |label:&str, check: &dyn Fn()->bool| {
+            let until = Instant::now()+Duration::from_secs(30);
+            while !check() {
+                assert!(Instant::now()<until,"Timed out waiting for {label}");
+                pump_messages_for(Duration::from_millis(25));
+            }
+        };
+        let stale = tabs.borrow_mut().create_tab(&root,None);
+        view.activate(&engine,stale,bounds).unwrap();
+        view.close_tab_view(stale);
+        tabs.borrow_mut().close_tab(stale);
+        let next = tabs.borrow_mut().create_tab(&format!("{root}slow"),None);
+        view.activate(&engine,next,bounds).unwrap();
+        view.navigate_tab(next,&root).unwrap();
+        wait("latest navigation",&||view.active_tab_id()==Some(next) && view.get_title().unwrap()=="Fixture Root");
+        assert!(!view.has_tab_view(stale));
+        view.execute_script(r#"localStorage.setItem("keep","yes"); document.cookie="keep=yes";
+            window.cacheResult=ok=>document.title=ok?'cleared':'failed';
+            indexedDB.open("keep",1).onsuccess = () => document.title="stored";"#).unwrap();
+        wait("site data",&||view.get_title().unwrap()=="stored");
+        let page = view.tab_views.borrow()[&next].webview.clone();
+        WebViewEngine::handle_ipc_message(hwnd,next,Some(&page),r#"{"action":"clear_cache"}"#);
+        wait("cache clear",&||view.get_title().unwrap()=="cleared");
+        view.execute_script(r#"const db=indexedDB.open("keep",1); let missing=false;
+            db.onupgradeneeded=()=>missing=true;
+            db.onsuccess=()=>{if(!missing && localStorage.keep==="yes" && document.cookie.includes("keep=yes")) document.title="preserved"}"#).unwrap();
+        wait("preserved site data",&||view.get_title().unwrap()=="preserved");
+        let download = "let a=document.createElement('a');a.href='/download';a.download='fixture.txt';document.body.append(a);a.click();";
+        view.execute_script(download).unwrap();
+        wait("real download",&||view.transfers.manager.get_all().iter().any(|i|i.state==crate::downloads::DownloadState::Completed));
+        let dir = paths.app_data_dir.parent().unwrap();
+        assert_eq!(std::fs::read(dir.join("public.txt")).unwrap(),b"Nexora!");
+        let interrupted = tabs.borrow_mut().create_tab(&root,None);
+        view.activate(&engine,interrupted,bounds).unwrap();
+        wait("interrupted transfer tab",&||view.active_tab_id()==Some(interrupted) && view.get_title().unwrap()=="Fixture Root");
+        view.navigate_tab(interrupted,&format!("{root}incomplete")).unwrap();
+        wait("interrupted download",&||view.transfers.manager.get_all().iter()
+            .any(|i|i.state==crate::downloads::DownloadState::Failed && i.error.is_some()));
+        view.close_tab_view(interrupted);
+        tabs.borrow_mut().close_tab(interrupted);
+        assert!(crate::downloads::DownloadManager::load_public().get_all().iter().any(|i|i.state==crate::downloads::DownloadState::Completed));
+        let count = view.transfers.manager.get_all().len();
+        let private = tabs.borrow_mut().create_private_tab(&root,None);
+        view.activate(&engine,private,bounds).unwrap();
+        wait("private document",&||view.active_tab_id()==Some(private) && view.get_title().unwrap()=="Fixture Root");
+        view.execute_script(download).unwrap();
+        wait("private download",&||std::fs::read(dir.join("private.txt")).is_ok_and(|v|v==b"Nexora!"));
+        assert_eq!(view.transfers.manager.get_all().len(),count);
+        assert!(!std::fs::read_to_string(paths.data_dir.join("downloads.json")).unwrap().contains("private.txt"));
+        engine.close_tab_view(private);
+        engine.close_tab_view(next);
         engine.close_tab_view(id);
         unsafe { DestroyWindow(hwnd).unwrap(); }
     }

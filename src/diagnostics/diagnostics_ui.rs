@@ -31,7 +31,8 @@ pub struct DiagnosticsSnapshot {
     pub resident_views: usize,
     pub adblock_stats: AdBlockStats,
     pub gpu_adapter: String,
-    pub d3d11_active: bool,
+    pub acceleration_requested: bool,
+    pub tab_rows: String,
     pub priority_boosted: bool,
     pub db_schema_version: i32,
     pub db_wal_active: bool,
@@ -76,6 +77,11 @@ impl DiagnosticsSnapshot {
             crate::app::config::StreamingEngineMode::Servo => "Option 2: Servo (Pure Rust Engine)",
         }.to_string();
         let gpu_caps = crate::media::GpuCapabilities::detect(cfg.hardware_acceleration);
+        let db = crate::storage::db::shared_db().ok().map(|c| {
+            let version = c.query("PRAGMA user_version", &[], |r| Ok(r.get_i32(0))).unwrap_or_default();
+            let mode = c.query("PRAGMA journal_mode", &[], |r| Ok(r.get_text(0))).unwrap_or_default();
+            (version.first().copied().unwrap_or_default(), mode.first().is_some_and(|m|m.eq_ignore_ascii_case("wal")))
+        }).unwrap_or_default();
 
         Self {
             host_memory_bytes: if host_ws > 0 { host_ws } else { host_info.working_set_bytes },
@@ -94,10 +100,11 @@ impl DiagnosticsSnapshot {
             resident_views,
             adblock_stats,
             gpu_adapter: gpu_caps.adapter_name,
-            d3d11_active: cfg.hardware_acceleration && gpu_caps.d3d11_supported,
+            acceleration_requested: cfg.hardware_acceleration,
+            tab_rows: String::new(),
             priority_boosted,
-            db_schema_version: 2,
-            db_wal_active: true,
+            db_schema_version: db.0,
+            db_wal_active: db.1,
             cache_limit_mb: cfg.disk_cache_limit_mb as usize,
             streaming_engine_mode: engine_str,
             engine_variant: cfg.streaming_engine_mode,
@@ -111,6 +118,19 @@ pub struct DiagnosticsUi;
 
 impl DiagnosticsUi {
     /// Generates modern, truthful HTML dashboard for diagnostics inspection
+    pub fn tab_rows(tabs: &[crate::tabs::Tab], engine: impl Fn(usize)->&'static str) -> String {
+        let mut html = String::from(r#"<section class="diag-card"><div class="diag-card-header">Tab activity</div><div class="diag-card-body">"#);
+        for tab in tabs.iter().filter(|t|!t.is_private) {
+            let playback = tab.playback.map(|(frames,dropped,waiting)|format!("{dropped} dropped of {frames} frames · {waiting} ms buffering"))
+                .unwrap_or_else(|| "Playback data unavailable".to_string());
+            let status = if tab.is_suspended() { tab.suspension_reason.unwrap_or("Suspended") }
+                else if tab.has_active_pip { "Picture in picture" } else if tab.is_active() { "Active" } else { "Background" };
+            html.push_str(&format!(r#"<div class="diag-row"><span class="diag-label">Tab {} · {} · {}</span><span class="diag-value">{}</span></div>"#,tab.id,engine(tab.id),status,playback));
+        }
+        html.push_str("</div></section>");
+        html
+    }
+
     pub fn render_html(snapshot: &DiagnosticsSnapshot) -> String {
         let shared_css = DesignTokens::shared_css(DesignTokens::current_is_dark());
 
@@ -146,9 +166,9 @@ impl DiagnosticsUi {
         let (process_model_str, hw_accel_str, drm_str, swapchain_str) = match snapshot.engine_variant {
             crate::app::config::StreamingEngineMode::Standard => (
                 "Multi-Controller Views",
-                if snapshot.d3d11_active { "Direct3D 11 NVDEC Active" } else { "Software Fallback" },
-                "Widevine CDM & PlayReady",
-                if snapshot.d3d11_active { "D3D11 Swapchain" } else { "Disabled" },
+                if snapshot.acceleration_requested { "Hardware requested · decoder unknown" } else { "Software requested · decoder unknown" },
+                "Unknown",
+                "WebView2 · backend unknown",
             ),
             crate::app::config::StreamingEngineMode::Ultralight => (
                 "In-Process C SDK FFI",
@@ -158,7 +178,7 @@ impl DiagnosticsUi {
             ),
             crate::app::config::StreamingEngineMode::Servo => (
                 "Isolated Child Process (WebDriver)",
-                "WebRender ANGLE / D3D11",
+                "WebRender · decoder unknown",
                 "Unsupported (No DRM)",
                 "Winit Child Compositor",
             ),
@@ -601,6 +621,7 @@ impl DiagnosticsUi {
             </div>
         </div>
 
+        <div id="tab-activity">{tab_rows}</div>
         <!-- 4. PRIVACY AND LOCAL STORAGE -->
         <div class="diag-card">
             <div class="diag-card-header">
@@ -634,7 +655,7 @@ impl DiagnosticsUi {
                 </div>
                 <div class="diag-row">
                     <span class="diag-label">Local Database Storage</span>
-                    <span class="diag-value">SQLite v{db_schema_version} (WAL Mode Active)</span>
+                    <span class="diag-value">Schema v{db_schema_version} · {wal_status}</span>
                 </div>
                 <div class="diag-row">
                     <span class="diag-label">Disk Cache Limit</span>
@@ -647,6 +668,13 @@ impl DiagnosticsUi {
     <div id="toast"></div>
 
     <script>
+        function refreshTabs() {{
+            if (!document.hidden && window.chrome?.webview) {{
+                window.chrome.webview.postMessage(JSON.stringify({{action: "diagnostic_rows"}}));
+            }}
+        }}
+        addEventListener('load',refreshTabs);
+        setInterval(refreshTabs,3000);
         const diagData = {{
             nexora_version: "{version}",
             timestamp: new Date().toISOString(),
@@ -742,7 +770,8 @@ impl DiagnosticsUi {
             child_count = snapshot.child_process_count,
             active_title_escaped = active_title_escaped,
             active_url_escaped = active_url_escaped,
-            gpu_adapter = snapshot.gpu_adapter,
+            gpu_adapter = html_escape(&snapshot.gpu_adapter),
+            tab_rows = snapshot.tab_rows,
             priority_badge = priority_badge,
             total_inspected = snapshot.adblock_stats.total_inspected,
             blocked_ads = snapshot.adblock_stats.blocked_ads,
@@ -751,6 +780,7 @@ impl DiagnosticsUi {
             block_rate = block_rate,
             total_blocked = total_blocked,
             db_schema_version = snapshot.db_schema_version,
+            wal_status = if snapshot.db_wal_active { "WAL enabled" } else { "WAL unavailable" },
             cache_limit_mb = snapshot.cache_limit_mb,
             streaming_engine_mode = snapshot.streaming_engine_mode.as_str(),
             process_model_str = process_model_str,

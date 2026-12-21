@@ -264,7 +264,7 @@ mod tests {
             html_url: "https://github.com/aksh120/Nexora/releases/v0.2.0".into(),
             download_url: Some("https://github.com/aksh120/Nexora/releases/download/v0.2.0/Nexora.exe".into()),
             asset_name: Some("Nexora.exe".into()),
-            asset_size: Some(1646080),
+            asset_size: Some(1646080), digest: None,
         };
 
         let script = UpdateBanner::script_show(&rel);

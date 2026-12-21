@@ -7,6 +7,16 @@ pub struct TabManager {
     next_tab_id: usize,
 }
 
+#[test]
+fn launch_url_preserves_dormant_session() {
+    let mut tabs = TabManager::new();
+    let saved = tabs.create_tab("https://saved.example/", None);
+    let launched = tabs.open_launch_url("https://external.example/");
+    assert_eq!(tabs.active_tab_id(), Some(launched));
+    assert_eq!(tabs.tabs().len(), 2);
+    assert!(tabs.get_tab_mut(saved).unwrap().state == TabState::Suspended);
+}
+
 impl TabManager {
     pub fn new() -> Self {
         Self {
@@ -44,8 +54,18 @@ impl TabManager {
         self.tabs.push(new_tab);
         self.active_tab_id = Some(id);
 
-        log::info!("Created {}tab #{} ({})", if is_private { "private " } else { "" }, id, url);
+        log::info!("Created tab #{}", id);
         id
+    }
+
+    /// Restored tabs have no engine view yet when an external URL opens at startup.
+    pub fn open_launch_url(&mut self, url: &str) -> usize {
+        if let Some(id) = self.active_tab_id {
+            if let Some(tab) = self.get_tab_mut(id) {
+                tab.state = TabState::Suspended;
+            }
+        }
+        self.create_tab(url, None)
     }
 
     pub fn close_tab(&mut self, id: usize) -> Option<usize> {

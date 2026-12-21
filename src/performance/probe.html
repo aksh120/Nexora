@@ -1,8 +1,11 @@
 <script>
 (() => {
   const path = location.pathname.slice(1).replace(/\//g, '-');
+  const pending = new Set();
   const report = window.reportProbe = (name, ...values) => {
     const request = new Image();
+    pending.add(request);
+    request.onload = request.onerror = () => pending.delete(request);
     request.src = '/__probe/' + name + '/' + values.join('/') + '?nonce=' + Math.random();
   };
   addEventListener('pageshow', () => requestAnimationFrame(() =>

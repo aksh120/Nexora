@@ -180,6 +180,18 @@ impl BenchmarkFixtureServer {
                                         <br><video id="v" muted autoplay loop src="/clip.webm"
                                             onplaying="parent.postMessage('playing','*')"
                                             onpause="parent.postMessage('paused','*')"></video>"#.to_vec()),
+                                    #[cfg(test)]
+                                    "/incomplete" => {
+                                        let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=interrupted.txt\r\nContent-Length: 1000000\r\nConnection: close\r\n\r\npartial");
+                                        return;
+                                    }
+                                    #[cfg(test)]
+                                    "/soak" => ("text/html",include_bytes!("soak.html").to_vec()),
+                                    #[cfg(test)]
+                                    "/download" => {
+                                        let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=fixture.txt\r\nContent-Length: 7\r\nConnection: close\r\n\r\nNexora!");
+                                        return;
+                                    }
                                     "/clip.webm" => ("video/webm", SAMPLE_WEBM.to_vec()),
                                     "/article" => ("text/html; charset=utf-8", render_article_html().into_bytes()),
                                     "/video" | "/shorts/1" => ("text/html; charset=utf-8", render_video_html("Short 1", "/shorts/2").into_bytes()),
@@ -489,10 +501,13 @@ pub fn measure_engine_baseline(mode: StreamingEngineMode, server: &BenchmarkFixt
     let video_url = format!("{base_url}/video");
     let tab_video = tabs.borrow_mut().create_tab(&video_url, Some("Video"));
     let vid_t0 = Instant::now();
+    let mut retained_scroll = None;
     if let BrowserEngine::Ultralight(ul) = engine.as_ref() {
         // Exercise the same retained article -> media transition as explicit Play.
         ul.create_tab_view(tab_video, &format!("{base_url}/article"), bounds, true)?;
         let _ = server.wait("ready-article",10);
+        engine.execute_script_tab(tab_video,"window.scrollTo(0,480);requestAnimationFrame(()=>window.reportProbe('retained',scrollY))")?;
+        retained_scroll = server.wait("retained",4).and_then(|s|s.first().copied());
         ul.open_media(tab_video,&video_url)?;
     } else {
         engine.create_tab_view(tab_video, &video_url, bounds, true)?;
@@ -523,6 +538,9 @@ pub fn measure_engine_baseline(mode: StreamingEngineMode, server: &BenchmarkFixt
     let _ = server.wait("ready-shorts-1", 8);
     if let BrowserEngine::Ultralight(ul) = engine.as_ref() {
         if !ul.return_from_media(tab_video)? { checks.article_scroll_preserved = false; }
+        engine.execute_script_tab(tab_video,"requestAnimationFrame(()=>window.reportProbe('returned',scrollY))")?;
+        let restored = server.wait("returned",4).and_then(|s|s.first().copied());
+        checks.article_scroll_preserved &= retained_scroll.zip(restored).is_some_and(|(x,y)|x>0. && (x-y).abs()<3.);
     }
     let mut tab_ids = vec![tab_article,tab_video];
     for path in ["docs","dashboard","issues"] {
@@ -534,15 +552,17 @@ pub fn measure_engine_baseline(mode: StreamingEngineMode, server: &BenchmarkFixt
         let _ = server.wait(&format!("ready-{path}"), 12);
     }
     let issues_tab = *tab_ids.last().unwrap();
-    let _ = engine.execute_script("window.scrollTo(0,600);requestAnimationFrame(()=>window.reportProbe('before',scrollY))");
+    engine.execute_script_tab(issues_tab, "window.scrollTo(0,600);requestAnimationFrame(()=>window.reportProbe('before',scrollY))")?;
     let before = server.wait("before",4).and_then(|v|v.first().copied());
     engine.navigate_tab(issues_tab, &format!("{base_url}/issues/42"))?;
-    if server.wait("ready-issues-42",10).is_some() {
-        if engine.go_back_tab(issues_tab).unwrap_or(false) && server.wait("ready-issues",10).is_some() {
-            let _ = engine.execute_script("window.reportProbe('after',scrollY)");
-            let after = server.wait("after",4).and_then(|v|v.first().copied());
-            checks.issues_back_restored_scroll = before.zip(after).map(|(a,b)| a>0. && (a-b).abs() < 3.);
-        } else { checks.issues_back_restored_scroll = Some(false); }
+    // The pageshow probe already carries the actual scroll position after two
+    // animation frames. Avoid racing another command against the restored view.
+    let after = if server.wait("ready-issues-42",10).is_some() && engine.go_back_tab(issues_tab)? {
+        server.wait("ready-issues",10).and_then(|v|v.first().copied())
+    } else { None };
+    checks.issues_back_restored_scroll = before.zip(after).map(|(a,b)| a>0. && (a-b).abs() < 3.);
+    if checks.issues_back_restored_scroll != Some(true) {
+        checks.notes.push(format!("Back scroll samples before={before:?}, restored={after:?}"));
     }
     let mut switch_latencies = Vec::new();
     for &tid in &tab_ids {
@@ -669,8 +689,65 @@ mod tests {
         assert!(report.cold_startup_ms.is_some() && report.warm_view_ms.is_some());
         assert!(report.checks.video_played_and_seeked, "play/seek did not complete");
         assert!(report.checks.article_scroll_preserved);
+        assert_eq!(report.checks.muted_short_remained_silent,Some(true));
         assert_eq!(report.checks.issues_back_restored_scroll,Some(true));
         assert_eq!(report.tab_switch_latencies_ms.len(),5);
+    }
+
+    #[test]
+    #[ignore = "requires a Windows desktop and engine runtimes"]
+    fn sustained_iframe_controls() {
+        let mode = match std::env::var("NEXORA_TEST_ENGINE").as_deref() {
+            Ok("ultralight") => StreamingEngineMode::Ultralight,
+            Ok("servo") => StreamingEngineMode::Servo,
+            _ => StreamingEngineMode::Standard,
+        };
+        let server = BenchmarkFixtureServer::start().unwrap();
+        let frame = BenchmarkFixtureServer::start().unwrap();
+        let article = format!("{}/article",server.base_url);
+        let tabs = Rc::new(RefCell::new(TabManager::new()));
+        let id = tabs.borrow_mut().create_tab(&article,None);
+        let window = HostWindow::new("Nexora embedded playback test", 710,520,ThemePalette::dark(),
+            &article,"Google",tabs.clone(),false,10,mode).unwrap();
+        window.init_chrome().unwrap();
+        let bounds = RECT { left:0, top:80,right:710,bottom:520 };
+        let data = ApplicationPaths::resolve().unwrap().engine_data_dir;
+        let engine = Rc::new(BrowserEngine::new_for_mode(mode,window.hwnd(),&data,&article,bounds).unwrap());
+        window.set_webview(engine.clone());
+        window.show();
+        // Keep video areas visible when the three desktop tests run together.
+        use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOSIZE, SWP_NOZORDER, SWP_NOACTIVATE};
+        let x = match mode { StreamingEngineMode::Standard => 0, StreamingEngineMode::Ultralight => 580, _ => 1160 };
+        unsafe { let _ = SetWindowPos(window.hwnd(), None, x, 40, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE); }
+        assert!(server.wait("ready-article",30).is_some());
+        if let BrowserEngine::Ultralight(ul) = engine.as_ref() {
+            ul.open_media(id,&article).unwrap();
+            assert!(server.wait("ready-article",30).is_some());
+        }
+        let load = format!(r#"if (!window.probeFrame) {{
+            const f = window.probeFrame = document.createElement("iframe");
+            f.width=500; f.height=300; f.allow="autoplay"; f.src="{}/soak";
+            document.body.prepend(f); scrollTo(0,0);
+        }}"#,frame.base_url);
+        for _ in 0..10 {
+            engine.execute_script_tab(id,&load).unwrap();
+            if frame.wait("ready-soak",3).is_some() {break}
+        }
+        let seconds = std::env::var("NEXORA_SOAK_SECONDS").ok().and_then(|s|s.parse().ok()).unwrap_or(20u64);
+        let start = Instant::now();
+        let mut cycles = 0;
+        loop {
+            let js = format!("window.probeFrame.contentWindow.postMessage('check{cycles}', '{}')",frame.base_url);
+            engine.execute_script_tab(id,&js).unwrap();
+            let sample = frame.wait(&format!("check{cycles}"),15);
+            assert!(sample.as_ref().is_some_and(|v|v.first()==Some(&1.)), "Iframe did not resume after pause and seek. Cycle {cycles}, {sample:?}");
+            cycles += 1;
+            if start.elapsed().as_secs() >= seconds {break}
+            pump_messages_for(Duration::from_secs(10));
+        }
+        println!("{mode:?} completed {cycles} iframe control cycles in {:?}",start.elapsed());
+        engine.close_tab_view(id);
+        unsafe {DestroyWindow(window.hwnd()).unwrap();}
     }
 
     #[test]

@@ -10,9 +10,21 @@ pub struct DownloadsUi;
 
 impl DownloadsUi {
     pub fn render_html(downloads: &[DownloadItem]) -> String {
-        let shared_css = DesignTokens::shared_css(DesignTokens::current_is_dark());
+        Self::page(&Self::rows(downloads),true)
+    }
+
+    pub fn history(downloads: &[DownloadItem]) -> String {
+        Self::page(&Self::render_rows(downloads,false),false)
+    }
+
+    pub fn rows(downloads: &[DownloadItem]) -> String {
+        Self::render_rows(downloads,true)
+    }
+
+    fn render_rows(downloads: &[DownloadItem], live: bool) -> String {
+
         let download_icon = LucideIcon::Download.to_svg(16, 1.5, "currentColor");
-        let folder_icon = LucideIcon::ExternalLink.to_svg(16, 1.5, "currentColor");
+
         let hash_icon = LucideIcon::ShieldCheck.to_svg(16, 1.5, "currentColor");
 
         let mut rows = String::new();
@@ -32,11 +44,12 @@ impl DownloadsUi {
                     DownloadState::Completed => "Completed".to_string(),
                     DownloadState::Paused => "Paused".to_string(),
                     DownloadState::Cancelled => "Cancelled".to_string(),
-                    DownloadState::Failed => "Failed".to_string(),
+                    DownloadState::Failed => html_escape(item.error.as_deref().unwrap_or("Failed")),
                 };
 
                 let hash_badge = if let Some(ref h) = item.sha256_hash {
-                    let short_hash = if h.len() > 16 { &h[..16] } else { h.as_str() };
+                    let h = html_escape(h);
+                    let short_hash = h.chars().take(16).collect::<String>();
                     format!(
                         r#"<span class="badge badge-success num" title="SHA-256: {}">{} SHA-256 {}</span>"#,
                         h, hash_icon, short_hash
@@ -45,6 +58,13 @@ impl DownloadsUi {
                     String::new()
                 };
 
+                let id = item.id;
+                let button = |cmd:&str,label:&str| format!(r#"<button class="btn btn-sm" onclick="transfer({id},'{cmd}')">{label}</button>"#);
+                let actions = if !live { String::new() } else if item.state == DownloadState::InProgress {
+                    button("pause","Pause") + &button("cancel","Cancel")
+                } else if item.resumable {
+                    button("resume", if item.state == DownloadState::Paused { "Resume" } else { "Retry" }) + &button("cancel","Cancel")
+                } else { String::new() };
                 let escaped_name = html_escape(&item.file_name);
                 let escaped_path = html_escape(&item.file_path.to_string_lossy());
 
@@ -63,7 +83,7 @@ impl DownloadsUi {
                             </div>
                         </div>
                         <div class="card-actions">
-                            <button class="btn btn-sm" onclick="openFile('{escaped_path}')" title="Open file">{folder_icon} Open</button>
+                            {actions}
                         </div>
                     </div>"###,
                     item.formatted_size(),
@@ -72,6 +92,13 @@ impl DownloadsUi {
             }
         }
 
+        rows
+    }
+
+    fn page(rows:&str, live:bool) -> String {
+        let controls = if live { r#"<button class="btn btn-sm" onclick="clearCompleted()">Clear Finished</button>"# } else { "Standard mode download history (read only)" };
+        let shared_css = DesignTokens::shared_css(DesignTokens::current_is_dark());
+        let download_icon = LucideIcon::Download.to_svg(16,1.5,"currentColor");
         format!(
             r###"<!DOCTYPE html>
 <html lang="en">
@@ -208,23 +235,23 @@ impl DownloadsUi {
 <body>
     <div class="header">
         <div class="title">{download_icon} Downloads</div>
-        <button class="btn btn-sm" onclick="clearCompleted()">Clear Finished</button>
+        {controls}
     </div>
     <div class="download-list">
         {rows}
     </div>
     <script>
-        function openFile(path) {{
-            if (window.chrome && window.chrome.webview) {{
-                window.chrome.webview.postMessage(JSON.stringify({{ action: "open_download_file", path: path }}));
-            }}
+        function transfer(id,command) {{
+            window.chrome?.webview?.postMessage(JSON.stringify({{ action: "download_action",id,command }}));
         }}
-        function clearCompleted() {{
-            if (window.chrome && window.chrome.webview) {{
-                window.chrome.webview.postMessage(JSON.stringify({{ action: "clear_downloads" }}));
-                window.location.reload();
-            }}
-        }}
+        function clearCompleted() {{ transfer(0,'clear'); }}
+        window.updateTransfers = html => {{
+            const list = document.querySelector('.download-list');
+            if (list.innerHTML !== html) list.innerHTML = html;
+        }};
+        if ({live}) setInterval(() => {{
+            if (!document.hidden && !document.querySelector('.card-actions:hover')) transfer(0,'refresh');
+        }},1000);
     </script>
 </body>
 </html>"###

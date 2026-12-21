@@ -62,6 +62,27 @@ impl UpdateService {
         self.dismissed.store(true, Ordering::SeqCst);
     }
 
+    pub fn install_verified(&self,hwnd:isize) {
+        use std::os::windows::process::CommandExt;
+        let Some(release) = self.cached_update() else { return };
+        let Some(hash) = installer::binary_digest(&release).map(str::to_owned) else { return };
+        if self.is_updating.swap(true,Ordering::SeqCst) {return}
+        let updating = self.is_updating.clone();
+        std::thread::spawn(move || {
+            let system = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+            let shell = std::path::PathBuf::from(system).join("System32/WindowsPowerShell/v1.0/powershell.exe");
+            let outcome = std::process::Command::new(shell)
+                .args(["-NoProfile","-NonInteractive","-Command",include_str!("../../scripts/verified_update.ps1")])
+                .env("NEXORA_VERSION",release.version).env("NEXORA_SHA256",hash)
+                .env("NEXORA_PARENT",std::process::id().to_string()).creation_flags(0x08000000).status();
+            updating.store(false,Ordering::SeqCst);
+            if !outcome.is_ok_and(|s|s.success()) {
+                crate::browser::HostWindow::post_execute_script(hwnd,
+                    "window.__nexora_on_update_check_result?.('error','Signed update unavailable. Use the release installer.','')".into());
+            }
+        });
+    }
+
     pub fn is_updating(&self) -> bool {
         self.is_updating.load(Ordering::SeqCst)
     }

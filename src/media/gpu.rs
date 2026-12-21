@@ -10,24 +10,18 @@ pub enum GpuVendor {
 pub struct GpuCapabilities {
     pub adapter_name: String,
     pub vendor: GpuVendor,
-    pub vram_mb: u64,
-    pub d3d11_supported: bool,
-    pub dxva2_supported: bool,
     pub hardware_accel_enabled: bool,
 }
 
 impl GpuCapabilities {
     pub fn detect(hardware_accel_config: bool) -> Self {
         // Query system video controller details or detect via Windows API
-        let (name, vram) = Self::query_primary_adapter();
+        let name = Self::query_primary_adapter();
         let vendor = Self::classify_vendor(&name);
 
         Self {
             adapter_name: name,
             vendor,
-            vram_mb: vram,
-            d3d11_supported: true, // Windows 10/11 requires D3D11 runtime
-            dxva2_supported: true,
             hardware_accel_enabled: hardware_accel_config,
         }
     }
@@ -69,9 +63,18 @@ impl GpuCapabilities {
         }
     }
 
-    fn query_primary_adapter() -> (String, u64) {
-        // Fallback default matching target system
-        ("NVIDIA GeForce GT 730".to_string(), 4096)
+    fn query_primary_adapter() -> String {
+        use windows::Win32::Graphics::Gdi::{EnumDisplayDevicesW, DISPLAY_DEVICEW, DISPLAY_DEVICE_PRIMARY_DEVICE};
+        let mut device = DISPLAY_DEVICEW::default();
+        device.cb = std::mem::size_of::<DISPLAY_DEVICEW>() as u32;
+        for index in 0..32 {
+            if !unsafe { EnumDisplayDevicesW(None,index,&mut device,0) }.as_bool() { break; }
+            if device.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE != 0 {
+                let end = device.DeviceString.iter().position(|c| *c == 0).unwrap_or(device.DeviceString.len());
+                if end > 0 { return String::from_utf16_lossy(&device.DeviceString[..end]); }
+            }
+        }
+        "Unknown".into()
     }
 }
 

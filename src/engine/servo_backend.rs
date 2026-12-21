@@ -257,11 +257,7 @@ impl ServoBackend {
         };
 
         let bridge_stop = Arc::new(AtomicBool::new(false));
-        let bridge_port = if internal_pages {
-            Some(Self::start_bridge(parent_hwnd, bridge_stop.clone())?)
-        } else {
-            None
-        };
+        let bridge_port = Some(Self::start_bridge(parent_hwnd, bridge_stop.clone(), internal_pages)?);
 
         Ok(Self {
             servo_exe,
@@ -281,14 +277,14 @@ impl ServoBackend {
         })
     }
 
-    fn start_bridge(parent: HWND, stop: Arc<AtomicBool>) -> Result<u16> {
+    fn start_bridge(parent: HWND, stop: Arc<AtomicBool>, internal_pages:bool) -> Result<u16> {
         let listener = TcpListener::bind("127.0.0.1:0")?;
         let port = listener.local_addr()?.port();
         listener.set_nonblocking(true)?;
         let hwnd = parent.0 as isize;
         std::thread::Builder::new()
             .name("nexora-servo-bridge".into())
-            .spawn(move || Self::run_bridge_server(listener, stop, hwnd))?;
+            .spawn(move || Self::run_bridge_server(listener, stop, hwnd,internal_pages))?;
         Ok(port)
     }
 
@@ -1644,11 +1640,12 @@ impl ServoBackend {
 
     // --- Local Micro-Bridge HTTP Server ---
 
-    fn run_bridge_server(listener: TcpListener, stop: Arc<AtomicBool>, parent_raw: isize) {
+    fn run_bridge_server(listener: TcpListener, stop: Arc<AtomicBool>, parent_raw: isize,internal_pages:bool) {
         while !stop.load(Ordering::SeqCst) {
             match listener.accept() {
                 Ok((mut stream, _)) => {
                     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                    let _ = stream.set_nonblocking(false);
                     let mut buf = [0u8; 16384];
                     let n = stream.read(&mut buf).unwrap_or(0);
                     if n == 0 {
@@ -1676,6 +1673,8 @@ impl ServoBackend {
                     if method == "POST" && path == "/_nexora_ipc" {
                         let body = req.split("\r\n\r\n").nth(1).unwrap_or("").trim().to_string();
                         if !body.is_empty() {
+                            let action = serde_json::from_str::<serde_json::Value>(&body).unwrap_or_default();
+                            if !internal_pages && !matches!(action["action"].as_str(),Some("playback"|"pip_state")) { continue; }
                             if let Ok(val) = serde_json::from_str::<serde_json::Value>(&body) {
                                 if val.get("type").and_then(|v| v.as_str()) == Some("servo_meta") {
                                     let url = val.get("url").and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -1695,6 +1694,7 @@ impl ServoBackend {
                         continue;
                     }
 
+                    if !internal_pages {continue;}
                     if let Some(page) = path.strip_prefix("/nexora/") {
                         let nexora_url = format!("nexora://{}", page);
                         let html = crate::engine::WebViewEngine::resolve_internal_page(&nexora_url)

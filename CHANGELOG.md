@@ -9,6 +9,15 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.1.7]
+
+- Verify matching signed browser updates, retain the previous executable and roll back on an early launch failure. Setup-only releases stay manual.
+- Add repeatable cross-origin iframe playback checks and a three-engine workload runner.
+
+- Track public WebView2 downloads with transfer progress and state-aware controls. Private downloads stay in the runtime's private flyout.
+- Show the Windows primary display adapter, acceleration preference, measured database state and per-tab media statistics where available.
+- Exercise cancelled tab creation, cache retention and public and private transfers on an isolated desktop profile.
+
 ## [0.1.6]
 
 - Open WebView2 tabs asynchronously and ignore pending controllers for closed tabs.

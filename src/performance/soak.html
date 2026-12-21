@@ -1,0 +1,35 @@
+<!doctype html><body>
+<video controls autoplay muted loop playsinline src="/clip.webm"></video>
+<button id="pause">Pause</button><button id="seek">Seek</button><button id="resume">Resume</button>
+<script>
+const player = document.querySelector('video');
+player.muted = true;
+document.getElementById('pause').onclick = () => player.pause();
+document.getElementById('seek').onclick = () => { player.currentTime = 0.35; };
+document.getElementById('resume').onclick = () => player.play().catch(()=>{});
+addEventListener('message', event => {
+    if (event.source !== parent || !/^check\d+$/.test(event.data)) return;
+    const deadline = performance.now()+11000;
+    let stage = 0;
+    const timer = setInterval(() => {
+        if (performance.now() >= deadline) {
+            clearInterval(timer);
+            reportProbe(event.data,0,stage,player.readyState,player.currentTime,+player.paused);
+        } else if (stage === 0 && player.videoWidth && player.currentTime > 0) {
+            document.getElementById('pause').click();
+            stage = 1;
+        } else if (stage === 1 && player.paused) {
+            player.addEventListener('seeked',()=>{stage=3;},{once:true});
+            stage = 2;
+            document.getElementById('seek').click();
+        } else if (stage === 3) {
+            document.getElementById('resume').click();
+            stage = 4;
+        } else if (stage === 4 && !player.paused && player.currentTime > .55) {
+            clearInterval(timer);
+            reportProbe(event.data,1,player.currentTime);
+        }
+    },80);
+});
+</script>
+</body>

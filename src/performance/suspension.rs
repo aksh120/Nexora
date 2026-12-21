@@ -70,6 +70,7 @@ impl SmartSuspensionEngine {
                         idle_duration.as_secs(),
                         pressure
                     );
+                    tab.suspension_reason = Some("Idle timeout");
                     suspended_ids.push(tab.id);
                 }
             }

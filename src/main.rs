@@ -34,8 +34,6 @@ fn main() {
         let _ = windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(windows::core::w!("Nexora.Browser"));
     }
 
-    // Clean up any old update backup binaries from prior in-place updates
-
 
     if let Some(out_arg) = std::env::args().find(|a| a.starts_with("--benchmark-baseline=")) {
         let out_path = std::path::PathBuf::from(out_arg.trim_start_matches("--benchmark-baseline="));
@@ -191,10 +189,7 @@ fn main() {
 
     // 5. Initialize Multi-Tab State Machine via Lazy Session Restoration / Crash Recovery Pipeline
     let tab_manager = Rc::new(RefCell::new(TabManager::new()));
-    let initial_url = if let Some(url) = crate::app::application::launch_url() {
-        tab_manager.borrow_mut().create_tab(&url, None);
-        url
-    } else if should_restore_crash {
+    let restored_url = if should_restore_crash {
         if let Ok(Some(checkpoint)) = recovery_mgr.load_checkpoint() {
             log::info!("Auto-recovering {} tabs from crash checkpoint...", checkpoint.tabs.len());
             let saved = crate::storage::SavedSession {
@@ -245,6 +240,14 @@ fn main() {
         let initial_tab_id = tab_manager.borrow_mut().create_tab(&app.config.homepage, Some("Nexora Home"));
         log::info!("Created initial browser tab #{}", initial_tab_id);
         app.config.homepage.clone()
+    };
+
+    // External links must not replace the saved session on a cold launch.
+    let initial_url = if let Some(url) = crate::app::application::launch_url() {
+        tab_manager.borrow_mut().open_launch_url(&url);
+        url
+    } else {
+        restored_url
     };
 
     // 6. Create the native Win32 Host Window

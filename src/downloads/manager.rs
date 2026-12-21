@@ -43,6 +43,10 @@ pub struct DownloadItem {
     pub start_time: Instant,
     pub speed_mb_s: f64,
     pub sha256_hash: Option<String>,
+    #[serde(default)]
+    pub error: Option<String>,
+    #[serde(skip)]
+    pub resumable: bool,
 }
 
 impl DownloadItem {
@@ -85,6 +89,54 @@ impl DownloadManager {
         Self::default()
     }
 
+    fn metadata_path() -> Option<PathBuf> {
+        crate::app::application::ApplicationPaths::resolve().ok().map(|p|p.data_dir.join("downloads.json"))
+    }
+
+    pub fn load_public() -> Self {
+        let manager = Self::new();
+        let data = Self::metadata_path().and_then(|file|std::fs::read(file).ok());
+        if let Some(mut items) = data.and_then(|b|serde_json::from_slice::<Vec<DownloadItem>>(&b).ok()) {
+            for item in &mut items {
+                if matches!(item.state,DownloadState::InProgress|DownloadState::Paused) {
+                    item.state = DownloadState::Failed;
+                    item.error = Some("Browser closed during transfer".into());
+                }
+            }
+            let next = items.iter().map(|i|i.id).max().unwrap_or(0).saturating_add(1);
+            manager.next_id.store(next,std::sync::atomic::Ordering::Relaxed);
+            *manager.downloads.lock().unwrap() = items;
+        }
+        manager
+    }
+
+    fn save_public(&self) {
+        let Some(path) = Self::metadata_path() else {return};
+        let mut rows = self.get_all();
+        rows.truncate(250);
+        let tmp = path.with_extension("tmp");
+        if let Ok(json) = serde_json::to_vec(&rows) {
+            if std::fs::write(&tmp,json).and_then(|_|std::fs::rename(&tmp,&path)).is_err() {
+                log::warn!("Download history could not be saved");
+            }
+        }
+    }
+
+    pub fn record_state(&self,id:u64,state:DownloadState,path:Option<PathBuf>,error:Option<String>,resumable:bool) {
+        if let Ok(mut items) = self.downloads.lock() {
+            if let Some(item) = items.iter_mut().find(|i|i.id==id) {
+                item.state = state;
+                item.resumable = resumable;
+                item.error = error;
+                if let Some(path) = path.filter(|p|p.file_name().is_some()) {
+                    item.file_name = path.file_name().unwrap().to_string_lossy().into_owned();
+                    item.file_path = path;
+                }
+            }
+        }
+        self.save_public();
+    }
+
     pub fn start_download(&self, url: &str, file_path: PathBuf, total_bytes: i64) -> u64 {
         let id = self.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let file_name = file_path
@@ -102,7 +154,7 @@ impl DownloadManager {
             state: DownloadState::InProgress,
             start_time: Instant::now(),
             speed_mb_s: 0.0,
-            sha256_hash: None,
+            sha256_hash: None, error: None, resumable: false,
         };
 
         if let Ok(mut lock) = self.downloads.lock() {
@@ -117,8 +169,7 @@ impl DownloadManager {
             if let Some(item) = lock.iter_mut().find(|d| d.id == id) {
                 let elapsed = item.start_time.elapsed().as_secs_f64();
                 if elapsed > 0.1 {
-                    let bytes_diff = received_bytes.saturating_sub(item.received_bytes);
-                    item.speed_mb_s = (bytes_diff as f64 / (1024.0 * 1024.0)) / elapsed.max(1.0);
+                    item.speed_mb_s = (received_bytes as f64 / (1024.0 * 1024.0)) / elapsed;
                 }
                 item.received_bytes = received_bytes;
                 if total_bytes > 0 {
@@ -170,8 +221,9 @@ impl DownloadManager {
 
     pub fn clear_completed(&self) {
         if let Ok(mut lock) = self.downloads.lock() {
-            lock.retain(|d| d.state != DownloadState::Completed && d.state != DownloadState::Cancelled);
+            lock.retain(|d| d.state == DownloadState::InProgress || d.resumable);
         }
+        self.save_public();
     }
 
     /// Fast standard-library SHA-256 checksum calculation without external cryptography crates
@@ -346,7 +398,7 @@ mod tests {
             state: DownloadState::InProgress,
             start_time: Instant::now(),
             speed_mb_s: 1.5,
-            sha256_hash: None,
+            sha256_hash: None, error: None, resumable: false,
         };
         assert_eq!(item.progress_percent(), 50.0);
     }

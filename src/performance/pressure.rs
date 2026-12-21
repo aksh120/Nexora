@@ -184,6 +184,7 @@ impl MemoryGovernor {
         let mut suspended_count = 0;
         for (id, _) in candidates {
             if tab_manager.suspend_tab(id) {
+                if let Some(t) = tab_manager.get_tab_mut(id) { t.suspension_reason = Some("Memory pressure"); }
                 suspended_count += 1;
             }
         }
