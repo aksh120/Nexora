@@ -9,6 +9,12 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.1.6]
+
+- Open WebView2 tabs asynchronously and ignore pending controllers for closed tabs.
+- Reap Servo children outside the window message loop and track picture-in-picture events.
+- Measure all three engines with isolated benchmark profiles, frame callbacks, actual seek events and observed scroll positions.
+
 ## [0.1.5]
 
 - Limit cache clearing to the engine HTTP cache and keep site storage intact.

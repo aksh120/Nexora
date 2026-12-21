@@ -44,9 +44,11 @@ fn main() {
             .map(|a| a.trim_start_matches("--benchmark-mode=").to_string())
             .unwrap_or_else(|| "all".to_string());
         let modes = match mode_arg.as_str() {
+            "standard" => vec![crate::app::config::StreamingEngineMode::Standard],
             "ultralight" => vec![crate::app::config::StreamingEngineMode::Ultralight],
             "servo" => vec![crate::app::config::StreamingEngineMode::Servo],
             _ => vec![
+                crate::app::config::StreamingEngineMode::Standard,
                 crate::app::config::StreamingEngineMode::Ultralight,
                 crate::app::config::StreamingEngineMode::Servo,
             ],

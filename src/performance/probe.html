@@ -1,0 +1,60 @@
+<script>
+(() => {
+  const path = location.pathname.slice(1).replace(/\//g, '-');
+  const report = window.reportProbe = (name, ...values) => {
+    const request = new Image();
+    request.src = '/__probe/' + name + '/' + values.join('/') + '?nonce=' + Math.random();
+  };
+  addEventListener('pageshow', () => requestAnimationFrame(() =>
+    requestAnimationFrame(() => report('ready-' + path, scrollY))));
+  window.measureScroll = () => {
+    const samples = [];
+    let last;
+    function step(now) {
+      if (last !== undefined) samples.push(now - last);
+      last = now;
+      if (samples.length >= 40) return report('scroll', scrollY, ...samples);
+      scrollBy(0, 30);
+      requestAnimationFrame(step);
+    }
+    requestAnimationFrame(step);
+  };
+  if (path !== 'video') return;
+  const video = document.querySelector('video');
+  if (!video) return;
+  video.muted = video.loop = true;
+  let buffering = 0, waiting = null, seeking = false, seeked = false, finished = false;
+  video.addEventListener('waiting', () => { if (waiting === null) waiting = performance.now(); });
+  video.addEventListener('playing', () => {
+    if (waiting !== null) buffering += performance.now() - waiting;
+    waiting = null;
+  });
+  if (video.requestVideoFrameCallback) video.requestVideoFrameCallback((_, frame) => {
+    if (frame.presentedFrames > 0 && frame.width > 0) report('frame', frame.mediaTime);
+  });
+  video.addEventListener('seeked', () => { if (seeking) seeked = true; });
+  const observe = () => {
+    if (finished || !video.videoWidth) return;
+    if (!seeking && video.currentTime > .1 && isFinite(video.duration)) {
+      seeking = true;
+      video.currentTime = video.duration * .35;
+    } else if (seeked && video.currentTime > video.duration * .35 + .1) {
+      finished = true;
+      let q;
+      try { q = video.getVideoPlaybackQuality?.(); } catch (_) {}
+      report('seek', 1, q ? q.droppedVideoFrames : -1, buffering);
+      video.pause();
+    }
+  };
+  video.addEventListener('timeupdate', observe);
+  video.addEventListener('error', () => report('sample', -1, video.error?.code || 0));
+  let tick = 0;
+  const timer = setInterval(() => {
+    if (finished) { clearInterval(timer); return; }
+    observe();
+    if (!finished && ++tick % 10 === 0) report('sample', video.readyState, video.currentTime, video.duration, video.videoWidth, +seeking, +seeked, +video.paused, +video.seeking);
+    if (video.paused && video.readyState >= 2) video.play().catch(() => {});
+  }, 100);
+  video.play().catch(() => {});
+})();
+</script>

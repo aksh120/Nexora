@@ -764,6 +764,12 @@ impl ServoBackend {
 
                     if url_changed {
                         last_url = cur_url.clone();
+                        if let Some(bridge_port) = bridge_port {
+                        let script = include_str!("../media/media_events.js").replace(
+                            "window.chrome?.webview?.postMessage",
+                            &format!("(m=>fetch('http://127.0.0.1:{bridge_port}/_nexora_ipc?tab={tab_id}',{{method:'POST',body:m}}))"));
+                        let _ = wd_exec(wd_port,sess_id,&script);
+                        }
                         if let Ok(mut g) = shared_bg.last_url.lock() {
                             *g = cur_url.clone();
                         }
@@ -894,7 +900,7 @@ impl ServoBackend {
     }
 
     pub fn close_tab_view(&self, tab_id: usize) {
-        if let Some(mut entry) = self.tabs.borrow_mut().remove(&tab_id) {
+        if let Some(entry) = self.tabs.borrow_mut().remove(&tab_id) {
             entry.shared.closed.store(true, Ordering::SeqCst);
             // Send WM_CLOSE first so clean exits can flush normal profile storage before kill fallback
             let hwnd_raw = entry.shared.child_hwnd.load(Ordering::SeqCst);
@@ -902,18 +908,19 @@ impl ServoBackend {
                 unsafe {
                     let _ = PostMessageW(HWND(hwnd_raw as *mut _), WM_CLOSE, WPARAM(0), LPARAM(0));
                 }
+                unsafe { let _ = windows::Win32::UI::WindowsAndMessaging::ShowWindowAsync(
+                    HWND(hwnd_raw as *mut _), windows::Win32::UI::WindowsAndMessaging::SW_HIDE); }
+            }
+            let mut child = entry.child;
+            std::thread::spawn(move || {
                 let deadline = Instant::now() + Duration::from_millis(450);
                 while Instant::now() < deadline {
-                    if let Ok(Some(_)) = entry.child.try_wait() {
-                        break;
-                    }
+                    if let Ok(Some(_)) = child.try_wait() { return; }
                     std::thread::sleep(Duration::from_millis(25));
                 }
-            }
-            if matches!(entry.child.try_wait(), Ok(None) | Err(_)) {
-                let _ = entry.child.kill();
-                let _ = entry.child.wait();
-            }
+                let _ = child.kill();
+                let _ = child.wait();
+            });
             if self.active_tab_id.get() == Some(tab_id) {
                 self.active_tab_id.set(None);
             }

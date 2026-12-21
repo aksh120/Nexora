@@ -784,7 +784,11 @@ impl UltralightBackend {
         }
     }
 
-    fn open_media(&self, id: usize, url: &str) -> Result<()> {
+    pub(crate) fn navigate_media(&self,id:usize,url:&str) -> Result<()> {
+        self.media.get().ok_or_else(|| NexoraError::Engine("No active media view".into()))?.navigate_tab(id,url)
+    }
+
+    pub(crate) fn open_media(&self, id: usize, url: &str) -> Result<()> {
         let bounds = self.bounds.get();
         let (tab_muted, tab_zoom, tab_private, has_retained_article) = {
             let views = self.tab_views.borrow();
@@ -1637,6 +1641,7 @@ impl UltralightBackend {
             "window.chrome=window.chrome||{{}};window.chrome.webview={{postMessage:function(m){{if(window.__nexora_send)window.__nexora_send({},String(m));}}}};",
             st.tab_id
         );
+        let bridge_js = bridge_js + include_str!("../media/media_events.js");
         let ul_js = api.make_ul_string(&bridge_js);
         let mut ex = std::ptr::null_mut();
         let _ = (api.ul_view_evaluate_script)(caller, ul_js, &mut ex);

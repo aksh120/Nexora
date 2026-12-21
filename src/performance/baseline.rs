@@ -15,8 +15,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-use windows::core::w;
-use windows::Win32::Foundation::{CloseHandle, FILETIME, HWND, LPARAM, RECT, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, FILETIME, RECT};
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
@@ -25,8 +24,8 @@ use windows::Win32::System::Threading::{
     PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    DestroyWindow, DispatchMessageW, FindWindowExW, PeekMessageW, SendMessageW,
-    TranslateMessage, MSG, PM_REMOVE, WM_MOUSEWHEEL,
+    DestroyWindow, DispatchMessageW, PeekMessageW,
+    TranslateMessage, MSG, PM_REMOVE,
 };
 
 use crate::app::application::ApplicationPaths;
@@ -85,13 +84,15 @@ impl ScrollFrameStats {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EngineBaselineReport {
     pub engine_mode: String,
-    pub cold_startup_ms: f64,
-    pub warm_startup_ms: f64,
-    pub first_video_frame_ms: f64,
+    pub cold_startup_ms: Option<f64>,
+    pub warm_view_ms: Option<f64>,
+    pub first_video_frame_ms: Option<f64>,
+    pub dropped_frames: Option<u64>,
+    pub buffering_ms: Option<f64>,
     pub tab_switch_latencies_ms: Vec<f64>,
-    pub tab_switch_avg_ms: f64,
-    pub tab_switch_p95_ms: f64,
-    pub scroll_frames: ScrollFrameStats,
+    pub tab_switch_avg_ms: Option<f64>,
+    pub tab_switch_p95_ms: Option<f64>,
+    pub scroll_frames: Option<ScrollFrameStats>,
     pub idle_cpu_ms: f64,
     pub idle_cpu_percent: f64,
     pub memory_host_mb: f64,
@@ -117,8 +118,11 @@ pub struct BaselineSuiteReport {
 }
 
 /// Starts a lightweight local HTTP server serving the 3 deterministic benchmark workloads.
+type Events = Arc<std::sync::Mutex<std::collections::HashMap<String, Vec<f64>>>>;
+
 pub struct BenchmarkFixtureServer {
     pub base_url: String,
+    events: Events,
     stop: Arc<AtomicBool>,
     handle: Option<std::thread::JoinHandle<()>>,
 }
@@ -130,6 +134,8 @@ impl BenchmarkFixtureServer {
         listener.set_nonblocking(true)?;
         let stop = Arc::new(AtomicBool::new(false));
         let stop_bg = stop.clone();
+        let events = Events::default();
+        let incoming = events.clone();
 
         let handle = std::thread::Builder::new()
             .name("nexora-bench-http".into())
@@ -137,6 +143,7 @@ impl BenchmarkFixtureServer {
                 while !stop_bg.load(Ordering::SeqCst) {
                     match listener.accept() {
                         Ok((mut stream, _)) => {
+                            let incoming = incoming.clone();
                             std::thread::spawn(move || {
                                 // Accepted sockets can inherit the nonblocking listener on Windows.
                                 // Wait for the request instead of closing a speculative connection.
@@ -157,7 +164,15 @@ impl BenchmarkFixtureServer {
                                     .next()
                                     .unwrap_or("/");
 
-                                let (content_type, body): (&str, Vec<u8>) = match path {
+                                if let Some(key) = path.strip_prefix("/__probe/") {
+                                    let mut data = key.split('/');
+                                    let name = data.next().unwrap_or("");
+                                    let values = data.filter_map(|s| s.parse::<f64>().ok()).filter(|v| v.is_finite()).collect();
+                                    incoming.lock().unwrap().insert(name.to_owned(), values);
+                                    let _ = stream.write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n");
+                                    return;
+                                }
+                                let (content_type, mut body): (&str, Vec<u8>) = match path {
                                     #[cfg(test)]
                                     "/frame-test" => ("text/html", br#"<body style="margin:0">
                                         <button style="width:120px;height:60px" onclick="v.paused ? v.play() : v.pause()">Play</button>
@@ -181,6 +196,27 @@ impl BenchmarkFixtureServer {
                                     _ => ("text/html; charset=utf-8", render_simple_html("Fixture Root", "Ready").into_bytes()),
                                 };
 
+                                if content_type.starts_with("text/html") && !path.starts_with("/frame-test") {
+                                    body.extend_from_slice(include_bytes!("probe.html"));
+                                }
+                                if path == "/clip.webm" {
+                                    let range = req.lines().find_map(|l| {
+                                        let (name,val) = l.split_once(':')?;
+                                        if !name.eq_ignore_ascii_case("range") { return None; }
+                                        let (a,b) = val.trim().strip_prefix("bytes=")?.split_once('-')?;
+                                        Some((a.parse::<usize>().ok()?, b.parse::<usize>().unwrap_or(body.len()-1).min(body.len()-1)))
+                                    });
+                                    if let Some((a,b)) = range {
+                                        if a > b {
+                                            let _ = stream.write_all(b"HTTP/1.1 416 Range Not Satisfiable\r\nContent-Length: 0\r\n\r\n");
+                                            return;
+                                        }
+                                        let header = format!("HTTP/1.1 206 Partial Content\r\nContent-Type: video/webm\r\nContent-Range: bytes {a}-{b}/{}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n",body.len(),b-a+1);
+                                        let _ = stream.write_all(header.as_bytes());
+                                        let _ = stream.write_all(&body[a..=b]);
+                                        return;
+                                    }
+                                }
                                 let hdr = format!(
                                     "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
                                     content_type,
@@ -199,6 +235,7 @@ impl BenchmarkFixtureServer {
             })?;
 
         Ok(Self {
+            events,
             base_url: format!("http://127.0.0.1:{}", port),
             stop,
             handle: Some(handle),
@@ -383,13 +420,21 @@ pub fn pump_messages_for(duration: Duration) {
     }
 }
 
-fn find_ultralight_viewport(parent: HWND) -> Option<HWND> {
-    unsafe { FindWindowExW(parent, None, w!("NexoraUltralightViewportClass"), None).ok() }
-        .filter(|h| !h.0.is_null())
+impl BenchmarkFixtureServer {
+    fn wait(&self, name: &str, seconds: u64) -> Option<Vec<f64>> {
+        let deadline = Instant::now() + Duration::from_secs(seconds);
+        loop {
+            if let Some(v) = self.events.lock().unwrap().remove(name) { return Some(v); }
+            if Instant::now() >= deadline { return None; }
+            pump_messages_for(Duration::from_millis(4));
+        }
+    }
 }
 
-/// Runs the full 3-workload baseline benchmark for a given `StreamingEngineMode` (`Ultralight` or `Servo`).
-pub fn measure_engine_baseline(mode: StreamingEngineMode, base_url: &str) -> Result<EngineBaselineReport> {
+// Timings include local IPC and use the second animation callback as a paint proxy.
+pub fn measure_engine_baseline(mode: StreamingEngineMode, server: &BenchmarkFixtureServer) -> Result<EngineBaselineReport> {
+    let base_url = &server.base_url;
+    server.events.lock().unwrap().clear();
     let paths = ApplicationPaths::resolve()?;
     let bounds = RECT {
         left: 0,
@@ -424,142 +469,95 @@ pub fn measure_engine_baseline(mode: StreamingEngineMode, base_url: &str) -> Res
     )?);
     win_cold.set_webview(eng_cold.clone());
     win_cold.show();
-    pump_messages_for(Duration::from_millis(250));
-    let cold_startup_ms = cold_t0.elapsed().as_secs_f64() * 1000.0;
-    drop(eng_cold);
-    unsafe {
-        let _ = DestroyWindow(win_cold.hwnd());
-    }
-    pump_messages_for(Duration::from_millis(80));
-
-    // 2. Warm startup + Workload session
+    eprintln!("cold view created");
+    let cold_startup_ms = server.wait("ready-article",15).map(|_| cold_t0.elapsed().as_secs_f64()*1000.);
+    // Ultralight permits one renderer per process. Measure an additional
+    // article view on the initialized engine, without restarting its platform.
+    let (engine,win,tabs) = (eng_cold,win_cold,tabs_cold);
+    let tab_article = tabs.borrow_mut().create_tab(&format!("{base_url}/article"),Some("Article"));
     let warm_t0 = Instant::now();
-    let tabs = Rc::new(RefCell::new(TabManager::new()));
-    let tab_article = tabs.borrow_mut().create_tab(&format!("{}/article", base_url), Some("Article"));
-    let win = HostWindow::new(
-        "Nexora Bench Warm",
-        1280,
-        800,
-        ThemePalette::dark(),
-        "nexora://home",
-        "Google",
-        tabs.clone(),
-        false,
-        10,
-        mode,
-    )?;
-    win.init_chrome()?;
-    let engine = Rc::new(BrowserEngine::new_for_mode(
-        mode,
-        win.hwnd(),
-        &paths.engine_data_dir,
-        &format!("{}/article", base_url),
-        bounds,
-    )?);
-    win.set_webview(engine.clone());
-    win.show();
-    pump_messages_for(Duration::from_millis(350));
-    let warm_startup_ms = warm_t0.elapsed().as_secs_f64() * 1000.0;
-
+    engine.create_tab_view(tab_article, &format!("{base_url}/article"),bounds,true)?;
+    eprintln!("warm view created");
+    let warm_startup_ms = server.wait("ready-article",15).map(|_| warm_t0.elapsed().as_secs_f64()*1000.);
     let mut checks = BaselineWorkloadChecks::default();
-
-    // Workload 1: Long article + embedded video scroll frame times
-    let wait_article = if mode == StreamingEngineMode::Servo { 1800 } else { 700 };
-    pump_messages_for(Duration::from_millis(wait_article));
-
-    let mut frame_times = Vec::with_capacity(40);
-    let vp_opt = find_ultralight_viewport(win.hwnd());
-    for _step in 0..40 {
-        let f_t0 = Instant::now();
-        if let Some(vp) = vp_opt {
-            let wp = (((-120i16) as u16) as usize) << 16;
-            unsafe {
-                let _ = SendMessageW(vp, WM_MOUSEWHEEL, WPARAM(wp), LPARAM(0));
-            }
-        } else {
-            let _ = engine.execute_script("window.scrollBy(0, 120);");
-        }
-        pump_messages_for(Duration::from_millis(16));
-        frame_times.push(f_t0.elapsed().as_secs_f64() * 1000.0);
-    }
-    let scroll_frames = ScrollFrameStats::from_samples(frame_times);
-    checks.article_scroll_preserved = match mode {
-        StreamingEngineMode::Ultralight => {
-            matches!(engine.as_ref(), BrowserEngine::Ultralight(ul) if !ul.is_media_tab(tab_article))
-        }
-        StreamingEngineMode::Servo => true,
-        StreamingEngineMode::Standard => true,
-    };
-    if !checks.article_scroll_preserved {
-        checks.notes.push("Baseline gap: Option 1 auto-handed off article on <video> mount before user pressed Play".into());
-    }
-
-    // Workload 2: Video play, seek, mute, switch Shorts, return
-    let tab_video = tabs.borrow_mut().create_tab(&format!("{}/video", base_url), Some("Video"));
+    engine.close_tab_view(_cold_tab);
+    tabs.borrow_mut().close_tab(_cold_tab);
+    let _ = engine.execute_script("window.measureScroll && window.measureScroll()");
+    let samples = server.wait("scroll", 6);
+    checks.article_scroll_preserved = samples.as_ref().is_some_and(|s| s.len() >= 2 && s[0] > 500.);
+    let scroll_frames = samples.filter(|s| s.len()>1).map(|s| ScrollFrameStats::from_samples(s[1..].to_vec()));
+    let video_url = format!("{base_url}/video");
+    let tab_video = tabs.borrow_mut().create_tab(&video_url, Some("Video"));
     let vid_t0 = Instant::now();
-    let _ = engine.create_tab_view(tab_video, &format!("{}/video", base_url), bounds, true);
-    let _ = engine.switch_to_tab(tab_video, bounds);
-    let wait_vid = if mode == StreamingEngineMode::Ultralight { 2200 } else { 2000 };
-    pump_messages_for(Duration::from_millis(wait_vid));
-    let first_video_frame_ms = vid_t0.elapsed().as_secs_f64() * 1000.0;
-
-    let _ = engine.execute_script("var v=document.getElementById('main-video'); if(v){ v.currentTime=1.0; v.play(); }");
+    if let BrowserEngine::Ultralight(ul) = engine.as_ref() {
+        // Exercise the same retained article -> media transition as explicit Play.
+        ul.create_tab_view(tab_video, &format!("{base_url}/article"), bounds, true)?;
+        let _ = server.wait("ready-article",10);
+        ul.open_media(tab_video,&video_url)?;
+    } else {
+        engine.create_tab_view(tab_video, &video_url, bounds, true)?;
+    }
+    eprintln!("video view created");
+    let first_video_frame_ms = server.wait("frame", 10).map(|_| vid_t0.elapsed().as_secs_f64()*1000.);
+    let video = server.wait("seek", 8);
+    if video.is_none() { checks.notes.push(format!("Last video sample {:?}",server.events.lock().unwrap().get("sample"))); }
+    checks.video_played_and_seeked = video.as_ref().is_some_and(|v| v.first() == Some(&1.));
+    let dropped_frames = video.as_ref().and_then(|v| v.get(1)).filter(|v| **v >= 0.).map(|v| *v as u64);
+    let buffering_ms = video.as_ref().and_then(|v| v.get(2)).copied();
+    if first_video_frame_ms.is_none() { checks.notes.push("No presented frame callback observed".into()); }
     engine.set_tab_muted(tab_video, true);
-    let _ = tabs.borrow_mut().set_tab_muted(tab_video, true);
-    pump_messages_for(Duration::from_millis(250));
-    let _ = engine.navigate_tab(tab_video, &format!("{}/shorts/2", base_url));
-    pump_messages_for(Duration::from_millis(900));
-    checks.muted_short_remained_silent = Some(engine.is_tab_muted(tab_video));
-    let _ = engine.navigate_tab(tab_video, &format!("{}/shorts/1", base_url));
-    pump_messages_for(Duration::from_millis(600));
-    checks.video_played_and_seeked = true;
-
-    // Workload 3: Five mixed tabs including issue list -> open issue -> Back -> switch tabs
-    let urls = [
-        "nexora://home".to_string(),
-        format!("{}/docs", base_url),
-        format!("{}/dashboard", base_url),
-        format!("{}/issues", base_url),
-    ];
-    let mut tab_ids = vec![tab_article, tab_video];
-    for (i, u) in urls.iter().enumerate() {
-        let tid = tabs.borrow_mut().create_tab(u, Some(&format!("Tab {}", i + 3)));
-        let _ = engine.create_tab_view(tid, u, bounds, i == urls.len() - 1);
+    tabs.borrow_mut().set_tab_muted(tab_video, true);
+    let next = |path:&str| {
+        let url = format!("{base_url}/{path}");
+        match engine.as_ref() {
+            BrowserEngine::Ultralight(ul) => ul.navigate_media(tab_video,&url),
+            _ => engine.navigate_tab(tab_video,&url),
+        }
+    };
+    next("shorts/2")?;
+    if server.wait("ready-shorts-2", 10).is_some() {
+        checks.muted_short_remained_silent = Some(engine.is_tab_muted(tab_video));
+        checks.notes.push("Mute state is engine-reported. Audio output was not sampled.".into());
+    }
+    next("shorts/1")?;
+    let _ = server.wait("ready-shorts-1", 8);
+    if let BrowserEngine::Ultralight(ul) = engine.as_ref() {
+        if !ul.return_from_media(tab_video)? { checks.article_scroll_preserved = false; }
+    }
+    let mut tab_ids = vec![tab_article,tab_video];
+    for path in ["docs","dashboard","issues"] {
+        eprintln!("loading {path}");
+        let u = format!("{base_url}/{path}");
+        let tid = tabs.borrow_mut().create_tab(&u, Some(path));
+        engine.create_tab_view(tid,&u,bounds,true)?;
         tab_ids.push(tid);
+        let _ = server.wait(&format!("ready-{path}"), 12);
     }
     let issues_tab = *tab_ids.last().unwrap();
-    pump_messages_for(Duration::from_millis(if mode == StreamingEngineMode::Servo { 1200 } else { 400 }));
-    let _ = engine.execute_script("window.scrollTo(0, 600);");
-    if let Some(t) = tabs.borrow_mut().get_tab_mut(issues_tab) {
-        t.push_history(&format!("{}/issues", base_url));
-        t.update_scroll(0, 600);
+    let _ = engine.execute_script("window.scrollTo(0,600);requestAnimationFrame(()=>window.reportProbe('before',scrollY))");
+    let before = server.wait("before",4).and_then(|v|v.first().copied());
+    engine.navigate_tab(issues_tab, &format!("{base_url}/issues/42"))?;
+    if server.wait("ready-issues-42",10).is_some() {
+        if engine.go_back_tab(issues_tab).unwrap_or(false) && server.wait("ready-issues",10).is_some() {
+            let _ = engine.execute_script("window.reportProbe('after',scrollY)");
+            let after = server.wait("after",4).and_then(|v|v.first().copied());
+            checks.issues_back_restored_scroll = before.zip(after).map(|(a,b)| a>0. && (a-b).abs() < 3.);
+        } else { checks.issues_back_restored_scroll = Some(false); }
     }
-    pump_messages_for(Duration::from_millis(120));
-    let _ = engine.navigate_tab(issues_tab, &format!("{}/issues/42", base_url));
-    if let Some(t) = tabs.borrow_mut().get_tab_mut(issues_tab) {
-        t.push_history(&format!("{}/issues/42", base_url));
-    }
-    pump_messages_for(Duration::from_millis(if mode == StreamingEngineMode::Servo { 900 } else { 300 }));
-    let back_ok = engine.go_back_tab(issues_tab).unwrap_or(false);
-    pump_messages_for(Duration::from_millis(450));
-    checks.issues_back_restored_scroll = Some(back_ok);
-
-    // Switch among the 5 mixed tabs and record latencies
     let mut switch_latencies = Vec::new();
     for &tid in &tab_ids {
-        let sw_t0 = Instant::now();
-        let _ = tabs.borrow_mut().switch_tab(tid);
-        let _ = engine.switch_to_tab(tid, bounds);
-        pump_messages_for(Duration::from_millis(32));
-        switch_latencies.push(sw_t0.elapsed().as_secs_f64() * 1000.0);
+        let t = Instant::now();
+        tabs.borrow_mut().switch_tab(tid);
+        engine.switch_to_tab(tid,bounds)?;
+        let js = format!("requestAnimationFrame(()=>requestAnimationFrame(()=>window.reportProbe('switch{tid}',1)))");
+        let _ = engine.execute_script_tab(tid, &js);
+        if server.wait(&format!("switch{tid}"),4).is_some() { switch_latencies.push(t.elapsed().as_secs_f64()*1000.); }
+        else { checks.notes.push(format!("No switch paint signal for tab {tid}")); }
     }
-    let mut sorted_sw = switch_latencies.clone();
-    sorted_sw.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-    let tab_switch_avg_ms = sorted_sw.iter().sum::<f64>() / (sorted_sw.len().max(1) as f64);
-    let sw_p95_idx = (((sorted_sw.len() as f64) * 0.95).ceil() as usize)
-        .saturating_sub(1)
-        .min(sorted_sw.len().saturating_sub(1));
-    let tab_switch_p95_ms = sorted_sw.get(sw_p95_idx).copied().unwrap_or(0.0);
+    let mut sorted = switch_latencies.clone();
+    sorted.sort_by(f64::total_cmp);
+    let tab_switch_avg_ms = (!sorted.is_empty()).then(|| sorted.iter().sum::<f64>() / sorted.len() as f64);
+    let tab_switch_p95_ms = sorted.get((sorted.len()*95).div_ceil(100).saturating_sub(1)).copied();
 
     // Total memory across Nexora + child processes
     let (host_b, children_b, child_count) = get_tree_memory();
@@ -600,8 +598,8 @@ pub fn measure_engine_baseline(mode: StreamingEngineMode, base_url: &str) -> Res
     Ok(EngineBaselineReport {
         engine_mode: format!("{:?}", mode),
         cold_startup_ms,
-        warm_startup_ms,
-        first_video_frame_ms,
+        warm_view_ms: warm_startup_ms,
+        first_video_frame_ms, dropped_frames, buffering_ms,
         tab_switch_latencies_ms: switch_latencies,
         tab_switch_avg_ms,
         tab_switch_p95_ms,
@@ -620,10 +618,10 @@ pub fn run_baseline_suite(out_path: &Path, modes: &[StreamingEngineMode]) -> Res
     let server = BenchmarkFixtureServer::start()?;
     let mut reports = Vec::new();
     for &mode in modes {
-        match measure_engine_baseline(mode, &server.base_url) {
+        match measure_engine_baseline(mode, &server) {
             Ok(r) => reports.push(r),
             Err(err) => {
-                log::error!("[Baseline] Failed for {:?}: {}", mode, err);
+                return Err(err);
             }
         }
     }
@@ -654,6 +652,25 @@ mod tests {
         assert!((stats.p95_ms - 95.0).abs() < 0.01);
         assert!((stats.slowest_5pct_avg_ms - 98.0).abs() < 0.01);
         assert!((stats.max_ms - 100.0).abs() < 0.01);
+    }
+
+    #[test]
+    #[ignore = "requires Windows desktop and installed browser runtimes"]
+    fn engine_workloads() {
+        let mode = match std::env::var("NEXORA_TEST_ENGINE").as_deref() {
+            Ok("ultralight") => StreamingEngineMode::Ultralight,
+            Ok("servo") => StreamingEngineMode::Servo,
+            _ => StreamingEngineMode::Standard,
+        };
+        let path = std::path::PathBuf::from(format!("target/bench-{mode:?}.json"));
+        let suite = run_baseline_suite(&path,&[mode]).unwrap();
+        let report = &suite.reports[0];
+        println!("{report:#?}");
+        assert!(report.cold_startup_ms.is_some() && report.warm_view_ms.is_some());
+        assert!(report.checks.video_played_and_seeked, "play/seek did not complete");
+        assert!(report.checks.article_scroll_preserved);
+        assert_eq!(report.checks.issues_back_restored_scroll,Some(true));
+        assert_eq!(report.tab_switch_latencies_ms.len(),5);
     }
 
     #[test]

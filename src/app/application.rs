@@ -17,7 +17,12 @@ impl ApplicationPaths {
         let (app_data_dir, engine_data_dir) = {
             let dirs = ProjectDirs::from("com", "Nexora", "Nexora")
                 .ok_or_else(|| NexoraError::Other("Failed to determine system application directories".into()))?;
-            (dirs.config_dir().to_owned(), dirs.data_local_dir().join("EngineData"))
+            if std::env::args().any(|a| a.starts_with("--benchmark-baseline=") || a.starts_with("--verify-acceptance=")) {
+                let root = std::env::temp_dir().join(format!("nexora-bench-{}", std::process::id()));
+                (root.join("config"), root.join("EngineData"))
+            } else {
+                (dirs.config_dir().to_owned(), dirs.data_local_dir().join("EngineData"))
+            }
         };
         // Engine and settings tests navigate, save preferences and reset defaults.
         #[cfg(test)]

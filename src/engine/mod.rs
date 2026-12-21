@@ -62,10 +62,7 @@ impl BrowserEngine {
                         sv.create_tab_view(initial_tab_id, initial_url, initial_bounds, true)?;
                         Ok(Self::Servo(sv))
                     }
-                    Err(e) => {
-                        log::error!("[BrowserEngine] Servo startup failed ({}); falling back to WebView2.", e);
-                        Ok(Self::WebView2(WebViewEngine::new_for_tab(hwnd, user_data_dir, initial_tab_id, initial_url, initial_bounds)?))
-                    }
+                    Err(e) => Err(e),
                 }
             }
         }

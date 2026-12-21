@@ -27,6 +27,7 @@ pub struct WebViewEngine {
     active_tab_id: Cell<Option<usize>>,
     bounds: Cell<RECT>,
     tab_views: RefCell<HashMap<usize, TabView>>,
+    pending: RefCell<HashMap<usize, String>>,
 }
 
 // Keep the loader in memory for delayed WebView2 callbacks. Lightweight modes
@@ -149,6 +150,7 @@ impl WebViewEngine {
             active_tab_id: Cell::new(Some(initial_tab_id)),
             bounds: Cell::new(default_bounds),
             tab_views: RefCell::new(HashMap::new()),
+            pending: RefCell::new(HashMap::new()),
         };
 
         engine.create_tab_view(initial_tab_id, initial_url, default_bounds, true)?;
@@ -171,6 +173,17 @@ impl WebViewEngine {
             Ok(())
         }));
 
+        self.request_controller(tab_id, &ctl_handler)?;
+
+        let (res_ctl, ctl_opt) = wait_with_pump(rx_ctl)
+            .map_err(|e| NexoraError::Engine(format!("Controller pump failed for tab #{}: {}", tab_id, e)))?;
+        res_ctl.map_err(|e| NexoraError::Engine(format!("Controller creation returned error for tab #{}: {}", tab_id, e)))?;
+        let controller = ctl_opt.ok_or_else(|| NexoraError::Engine(format!("Null WebView2 Controller returned for tab #{}", tab_id)))?;
+
+        self.install_controller(controller,tab_id,initial_url,bounds,make_active)
+    }
+
+    fn request_controller(&self, tab_id: usize, ctl_handler: &ICoreWebView2CreateCoreWebView2ControllerCompletedHandler) -> Result<()> {
         unsafe {
             let ptr = windows::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(
                 self.hwnd, windows::Win32::UI::WindowsAndMessaging::GWLP_USERDATA,
@@ -181,19 +194,68 @@ impl WebViewEngine {
                 self.environment.cast::<ICoreWebView2Environment10>().and_then(|env| {
                     let options = env.CreateCoreWebView2ControllerOptions()?;
                     options.SetIsInPrivateModeEnabled(BOOL(1))?;
-                    env.CreateCoreWebView2ControllerWithOptions(self.hwnd, &options, &ctl_handler)
+                    env.CreateCoreWebView2ControllerWithOptions(self.hwnd, &options, ctl_handler)
                 })
             } else {
-                self.environment.CreateCoreWebView2Controller(self.hwnd, &ctl_handler)
+                self.environment.CreateCoreWebView2Controller(self.hwnd, ctl_handler)
             }
                 .map_err(|e| NexoraError::Engine(format!("Failed to invoke CreateCoreWebView2Controller for tab #{}: {}", tab_id, e)))?;
         }
 
-        let (res_ctl, ctl_opt) = wait_with_pump(rx_ctl)
-            .map_err(|e| NexoraError::Engine(format!("Controller pump failed for tab #{}: {}", tab_id, e)))?;
-        res_ctl.map_err(|e| NexoraError::Engine(format!("Controller creation returned error for tab #{}: {}", tab_id, e)))?;
-        let controller = ctl_opt.ok_or_else(|| NexoraError::Engine(format!("Null WebView2 Controller returned for tab #{}", tab_id)))?;
+        Ok(())
+    }
 
+    /// UI opens and restores must not nest a message loop inside a click handler.
+    pub fn activate(&self, owner: &std::rc::Rc<crate::engine::BrowserEngine>, tab_id: usize, bounds: RECT) -> Result<()> {
+        self.bounds.set(bounds);
+        if self.has_tab_view(tab_id) { return self.switch_to_tab(tab_id, bounds); }
+        if self.pending.borrow().contains_key(&tab_id) { return Ok(()); }
+        let hwnd = self.hwnd;
+        let ptr = unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(
+            hwnd, windows::Win32::UI::WindowsAndMessaging::GWLP_USERDATA
+        ) as *mut crate::browser::host_window::WindowContext };
+        if ptr.is_null() { return Err(NexoraError::Navigation("Window closed".into())); }
+        let tabs = unsafe { (*ptr).tab_manager.clone() };
+        let url = tabs.borrow().get_tab(tab_id).map(|t|t.url.clone())
+            .ok_or_else(|| NexoraError::Navigation("Tab closed".into()))?;
+        self.pending.borrow_mut().insert(tab_id,url);
+        tabs.borrow_mut().set_loading(tab_id,true);
+        unsafe { (*ptr).start_loader_timer(hwnd); }
+        let weak = std::rc::Rc::downgrade(owner);
+        let callback_tabs = tabs.clone();
+        let callback = CreateCoreWebView2ControllerCompletedHandler::create(Box::new(move |status, ctl| {
+            let tabs = &callback_tabs;
+            let Some(owner) = weak.upgrade() else { return Ok(()) };
+            let crate::engine::BrowserEngine::WebView2(view) = owner.as_ref() else { return Ok(()) };
+            let pending = view.pending.borrow_mut().remove(&tab_id);
+            let state = tabs.borrow().get_tab(tab_id).map(|t|(t.zoom_factor,t.is_muted));
+            let (Some(target), Some((zoom,muted))) = (pending,state) else {
+                if let Some(c) = ctl { unsafe { let _ = c.Close(); } }
+                return Ok(());
+            };
+            let active = tabs.borrow().active_tab_id() == Some(tab_id);
+            let result = match (status,ctl) {
+                (Ok(()),Some(controller)) => view.install_controller(controller,tab_id,&target,view.bounds.get(),active),
+                _ => Err(NexoraError::Navigation("Controller unavailable".into())),
+            };
+            if result.is_err() {
+                tabs.borrow_mut().set_loading(tab_id,false);
+                if active { crate::browser::HostWindow::tab_failed(hwnd,tab_id); }
+            } else {
+                if muted { view.set_tab_muted(tab_id,true); }
+                if zoom != 1.0 { let _ = view.set_tab_zoom(tab_id,zoom); }
+            }
+            Ok(())
+        }));
+        if let Err(err) = self.request_controller(tab_id,&callback) {
+            self.pending.borrow_mut().remove(&tab_id);
+            tabs.borrow_mut().set_loading(tab_id,false);
+            return Err(err);
+        }
+        Ok(())
+    }
+
+    fn install_controller(&self, controller: ICoreWebView2Controller, tab_id: usize, initial_url: &str, bounds: RECT, make_active: bool) -> Result<()> {
         let webview = unsafe {
             controller.CoreWebView2()
                 .map_err(|e| NexoraError::Engine(format!("Failed to get CoreWebView2 from controller for tab #{}: {}", tab_id, e)))?
@@ -215,6 +277,10 @@ impl WebViewEngine {
             }
         }
 
+        unsafe {
+            let script = windows::core::HSTRING::from(include_str!("../media/media_events.js"));
+            let _ = webview.AddScriptToExecuteOnDocumentCreated(PCWSTR(script.as_ptr()), None);
+        }
         // Hook per-tab event handlers
         self.setup_tab_event_handlers(tab_id, &controller, &webview, self.hwnd)?;
 
@@ -249,7 +315,10 @@ impl WebViewEngine {
         self.tab_views.borrow_mut().insert(tab_id, tab_view);
 
         // Perform initial navigation
-        self.navigate_tab(tab_id, initial_url)?;
+        if let Err(err) = self.navigate_tab(tab_id, initial_url) {
+            self.close_tab_view(tab_id);
+            return Err(err);
+        }
 
         if make_active {
             // Guarantee all other tab controllers are hidden and hinted to low memory usage
@@ -328,6 +397,7 @@ impl WebViewEngine {
 
     /// Closes a tab view and releases its WebView2 controller resources.
     pub fn close_tab_view(&self, tab_id: usize) {
+        self.pending.borrow_mut().remove(&tab_id);
         if let Some(view) = self.tab_views.borrow_mut().remove(&tab_id) {
             unsafe {
                 let _ = view.controller.SetIsVisible(false);
@@ -460,6 +530,10 @@ impl WebViewEngine {
     }
 
     pub fn navigate_tab(&self, tab_id: usize, target_url: &str) -> Result<()> {
+        if let Some(url) = self.pending.borrow_mut().get_mut(&tab_id) {
+            *url = target_url.to_owned();
+            return Ok(());
+        }
         if !self.has_tab_view(tab_id) {
             let active = unsafe {
                 let ptr = windows::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(
@@ -493,6 +567,7 @@ impl WebViewEngine {
                 if !ptr.is_null() {
                     let mut tabs = (*ptr).tab_manager.borrow_mut();
                     tabs.set_loading(tab_id, false);
+                    tabs.set_tab_pip(tab_id, false);
                     let page = match clean_url {
                         "" | "nexora:" | "nexora://newtab" => "nexora://home",
                         url => url,
@@ -1736,6 +1811,13 @@ impl WebViewEngine {
         let parsed: std::result::Result<IpcPayload, _> = serde_json::from_str(msg_str);
         match parsed {
             Ok(payload) => match payload.action.as_str() {
+                "pip_state" => unsafe {
+                    let ptr = windows::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(hwnd,
+                        windows::Win32::UI::WindowsAndMessaging::GWLP_USERDATA) as *mut crate::browser::host_window::WindowContext;
+                    if !ptr.is_null() {
+                        (*ptr).tab_manager.borrow_mut().set_tab_pip(tab_id,payload.value.and_then(|v|v.as_bool()).unwrap_or(false));
+                    }
+                },
                 "navigate" => {
                     if let Some(url) = payload.url {
                         log::info!("[IPC Action Tab #{}] Navigating to '{}'", tab_id, url);

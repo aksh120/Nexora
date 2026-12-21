@@ -1288,7 +1288,7 @@ impl HostWindow {
                             if current_active == Some(id) {
                                 drop(tabs);
                                 if let Some(ref webview) = (*ptr).webview {
-                                    let _ = webview.switch_to_tab(id, bounds);
+                                    Self::activate_tab(hwnd, webview, id, bounds);
                                 }
                                 return LRESULT(0);
                             }
@@ -1331,7 +1331,7 @@ impl HostWindow {
                                     let bounds = RECT { left: x, top: y, right: x + w, bottom: y + h };
                                     let t0 = std::time::Instant::now();
                                     if let Some(ref webview) = (*ptr).webview {
-                                        let _ = webview.switch_to_tab(id, bounds);
+                                        Self::activate_tab(hwnd, webview, id, bounds);
                                         let _ = webview.set_tab_zoom(id, tab_zoom);
                                         webview.set_tab_muted(id, tab_muted);
                                     }
@@ -1389,7 +1389,7 @@ impl HostWindow {
                                 );
 
                                 if let Some(ref webview) = (*ptr).webview {
-                                    let _ = webview.switch_to_tab(active_id, bounds);
+                                    Self::activate_tab(hwnd, webview, active_id, bounds);
                                 }
                             }
 
@@ -1432,8 +1432,7 @@ impl HostWindow {
                             (*ptr).reset_loader(hwnd);
 
                             if let Some(ref webview) = (*ptr).webview {
-                                let _ = webview.create_tab_view(new_id, &homepage, bounds, true);
-                                let _ = webview.switch_to_tab(new_id, bounds);
+                                Self::activate_tab(hwnd, webview, new_id, bounds);
                             }
 
                             let _ = InvalidateRect(hwnd, None, false);
@@ -1642,7 +1641,7 @@ impl HostWindow {
                                         let (x, y, w, h) = (*ptr).current_webview_rect();
                                         let bounds = RECT { left: x, top: y, right: x + w, bottom: y + h };
                                         if let Some(ref webview) = (*ptr).webview {
-                                            let _ = webview.switch_to_tab(target_id, bounds);
+                                            Self::activate_tab(hwnd, webview, target_id, bounds);
                                             let _ = webview.set_tab_zoom(target_id, tab_zoom);
                                             webview.set_tab_muted(target_id, tab_muted);
                                         }
@@ -1765,7 +1764,7 @@ impl HostWindow {
                                     let (x, y, w, h) = (*ptr).current_webview_rect();
                                     let bounds = RECT { left: x, top: y, right: x + w, bottom: y + h };
                                     if let Some(ref webview) = (*ptr).webview {
-                                        let _ = webview.switch_to_tab(new_id, bounds);
+                                        Self::activate_tab(hwnd, webview, new_id, bounds);
                                     }
                                     if let Some(ref chrome) = (*ptr).chrome {
                                         chrome.set_omnibox_text(&url);
@@ -2195,13 +2194,36 @@ impl HostWindow {
         }
     }
 
+    unsafe fn activate_tab(hwnd: HWND, engine: &Rc<BrowserEngine>, tab: usize, bounds: RECT) {
+        let result = match engine.as_ref() {
+            BrowserEngine::WebView2(view) => view.activate(engine,tab,bounds),
+            _ => engine.switch_to_tab(tab,bounds),
+        };
+        if result.is_err() { Self::tab_failed(hwnd,tab); }
+    }
+
+    pub(crate) fn tab_failed(hwnd: HWND, tab: usize) {
+        unsafe {
+            let ptr = GetWindowLongPtrW(hwnd,GWLP_USERDATA) as *mut WindowContext;
+            if ptr.is_null() { return; }
+            (*ptr).reset_loader(hwnd);
+            (*ptr).tab_manager.borrow_mut().update_title(tab,"Could not open tab — Reload to retry");
+            let _ = InvalidateRect(hwnd,None,false);
+        }
+    }
+
     fn action_reload(hwnd: HWND, ptr: *mut WindowContext) {
         unsafe {
             if ptr.is_null() { return; }
             let active_id = (*ptr).tab_manager.borrow().active_tab_id().unwrap_or(1);
             (*ptr).start_loader_timer(hwnd);
             if let Some(ref webview) = (*ptr).webview {
-                let _ = webview.reload_tab(active_id);
+                if webview.has_tab_view(active_id) {
+                    if webview.reload_tab(active_id).is_err() { Self::tab_failed(hwnd,active_id); }
+                } else {
+                    let (left,top,w,h) = (*ptr).current_webview_rect();
+                    Self::activate_tab(hwnd,webview,active_id,RECT{left,top,right:left+w,bottom:top+h});
+                }
             }
         }
     }
@@ -2256,8 +2278,7 @@ impl HostWindow {
             let bounds = RECT { left: x, top: y, right: x + w, bottom: y + h };
             if let Some(ref webview) = (*ptr).webview {
                 webview.set_tab_private(new_id, is_private);
-                let _ = webview.create_tab_view(new_id, &homepage, bounds, true);
-                let _ = webview.switch_to_tab(new_id, bounds);
+                Self::activate_tab(hwnd, webview, new_id, bounds);
             }
             if let Some(ref mut chrome) = (*ptr).chrome {
                 chrome.set_omnibox_text(&homepage);
@@ -2411,8 +2432,7 @@ impl HostWindow {
                     let (x, y, w, h) = (*ptr).current_webview_rect();
                     let bounds = RECT { left: x, top: y, right: x + w, bottom: y + h };
                     if let Some(ref webview) = (*ptr).webview {
-                        let _ = webview.create_tab_view(new_id, &homepage, bounds, true);
-                        let _ = webview.switch_to_tab(new_id, bounds);
+                        Self::activate_tab(hwnd, webview, new_id, bounds);
                     }
                     if let Some(ref chrome) = (*ptr).chrome {
                         chrome.set_omnibox_text(&homepage);
@@ -2435,10 +2455,9 @@ impl HostWindow {
                         let bounds = RECT { left: x, top: y, right: x + w, bottom: y + h };
                         if let Some(ref webview) = (*ptr).webview {
                             webview.set_tab_private(new_id, dup_private);
-                            let _ = webview.create_tab_view(new_id, &dup_url, bounds, true);
                             let _ = webview.set_tab_zoom(new_id, dup_zoom);
                             webview.set_tab_muted(new_id, dup_muted);
-                            let _ = webview.switch_to_tab(new_id, bounds);
+                            Self::activate_tab(hwnd, webview, new_id, bounds);
                         }
                         if let Some(ref chrome) = (*ptr).chrome {
                             chrome.set_omnibox_text(&dup_url);
@@ -2532,7 +2551,7 @@ impl HostWindow {
                             windows::core::PCWSTR(wide_title.as_ptr()),
                         );
                         if let Some(ref webview) = (*ptr).webview {
-                            let _ = webview.switch_to_tab(active_id, bounds);
+                            Self::activate_tab(hwnd, webview, active_id, bounds);
                         }
                     }
                     let _ = InvalidateRect(hwnd, None, false);
@@ -2549,7 +2568,7 @@ impl HostWindow {
                         }
                         let (x, y, w, h) = (*ptr).current_webview_rect();
                         let bounds = RECT { left: x, top: y, right: x + w, bottom: y + h };
-                        let _ = webview.switch_to_tab(tab_id, bounds);
+                        Self::activate_tab(hwnd, webview, tab_id, bounds);
                     }
                     let _ = InvalidateRect(hwnd, None, false);
                 }
