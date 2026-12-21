@@ -319,32 +319,11 @@ impl UpdateDetector {
             let mut asset_size = None;
 
             if let Some(assets) = obj.get("assets").and_then(|a| a.as_array()) {
-                // Priority: exact Nexora.exe -> any non-setup .exe -> any .exe
-                let mut fallback_exe: Option<(String, Option<String>, Option<u64>)> = None;
-                for asset in assets {
-                    let a_name = asset.get("name").and_then(|n| n.as_str()).unwrap_or("");
-                    if a_name.to_ascii_lowercase().ends_with(".exe") {
-                        let a_url = asset
-                            .get("browser_download_url")
-                            .and_then(|u| u.as_str())
-                            .map(String::from);
-                        let a_size = asset.get("size").and_then(|s| s.as_u64());
-                        if a_name.eq_ignore_ascii_case("Nexora.exe") {
-                            asset_name = Some(a_name.to_string());
-                            download_url = a_url;
-                            asset_size = a_size;
-                            break;
-                        } else if !a_name.to_ascii_lowercase().contains("setup") || fallback_exe.is_none() {
-                            fallback_exe = Some((a_name.to_string(), a_url, a_size));
-                        }
-                    }
-                }
-                if download_url.is_none() {
-                    if let Some((n, u, s)) = fallback_exe {
-                        asset_name = Some(n);
-                        download_url = u;
-                        asset_size = s;
-                    }
+                // Setup packages must never be passed to the binary updater.
+                if let Some(asset) = assets.iter().find(|a| matches!(a["name"].as_str().map(super::installer::classify), Some(super::installer::Package::Browser))) {
+                    asset_name = Some("Nexora.exe".to_owned());
+                    download_url = asset["browser_download_url"].as_str().map(String::from);
+                    asset_size = asset["size"].as_u64();
                 }
             }
 

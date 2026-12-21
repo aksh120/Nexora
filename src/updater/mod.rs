@@ -1,14 +1,12 @@
-//! Update Detection & Native In-Place Installer Module
-//!
-//! Checks GitHub Releases for new updates, displays an interactive
-//! update banner, and applies seamless in-place updates.
-
-pub mod detector;
+//! GitHub release notifications. Only signed, digest-verified browser packages
+//! are eligible for a binary swap. Unverified releases use manual setup.
 pub mod installer;
+pub mod detector;
+
 pub mod banner;
 
 pub use detector::{CheckStatus, ReleaseInfo, UpdateDetector};
-pub use installer::UpdateInstaller;
+
 pub use banner::UpdateBanner;
 
 #[derive(Debug, Clone)]
@@ -129,68 +127,4 @@ impl UpdateService {
             .expect("Failed to spawn update checker thread");
     }
 
-    /// Downloads the new version and performs an in-place atomic upgrade and restart.
-    pub fn apply_update_async<FProg, FErr>(&self, download_url: String, on_progress: FProg, on_error: FErr)
-    where
-        FProg: Fn(f64, String) + Send + Sync + 'static,
-        FErr: Fn(String) + Send + 'static,
-    {
-        if self.is_updating.swap(true, Ordering::SeqCst) {
-            log::warn!("[UpdateService] Update already in progress");
-            return;
-        }
-
-        let is_updating = self.is_updating.clone();
-
-        std::thread::Builder::new()
-            .name("nexora-installer".into())
-            .spawn(move || {
-                let current_exe = match std::env::current_exe() {
-                    Ok(p) => p,
-                    Err(e) => {
-                        is_updating.store(false, Ordering::SeqCst);
-                        on_error(format!("Failed to determine exe path: {}", e));
-                        return;
-                    }
-                };
-
-                let exe_dir = match current_exe.parent() {
-                    Some(p) => p,
-                    None => {
-                        is_updating.store(false, Ordering::SeqCst);
-                        on_error("Failed to determine exe directory".into());
-                        return;
-                    }
-                };
-
-                let staged_path = exe_dir.join("Nexora_update.tmp");
-                log::info!("[UpdateService] Downloading update payload to: {:?}", staged_path);
-
-                let progress_fn = move |percent: f64, received: i64, total: i64| {
-                    let rec_mb = received as f64 / (1024.0 * 1024.0);
-                    let status = if total > 0 {
-                        let tot_mb = total as f64 / (1024.0 * 1024.0);
-                        format!("Downloading update: {:.1} / {:.1} MB ({:.0}%)", rec_mb, tot_mb, percent)
-                    } else {
-                        format!("Downloading update: {:.1} MB...", rec_mb)
-                    };
-                    on_progress(percent, status);
-                };
-
-                if let Err(e) = UpdateInstaller::download_update_payload(&download_url, &staged_path, Some(progress_fn)) {
-                    is_updating.store(false, Ordering::SeqCst);
-                    let _ = std::fs::remove_file(&staged_path);
-                    on_error(format!("Download failed: {}", e));
-                    return;
-                }
-
-                log::info!("[UpdateService] Download verified. Applying in-place atomic swap...");
-                if let Err(e) = UpdateInstaller::apply_update_and_restart(&staged_path) {
-                    is_updating.store(false, Ordering::SeqCst);
-                    let _ = std::fs::remove_file(&staged_path);
-                    on_error(format!("Installation failed: {}", e));
-                }
-            })
-            .expect("Failed to spawn update installer thread");
-    }
 }

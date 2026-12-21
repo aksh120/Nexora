@@ -9,6 +9,13 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.1.5]
+
+- Limit cache clearing to the engine HTTP cache and keep site storage intact.
+- Forward repeat launches to the existing window, respect database locks and rotate verified snapshots.
+- Open the official release page for manual updates. Setup files can no longer replace the browser executable.
+- Move diagnostic logging to a bounded background queue and omit dynamic browsing details.
+
 ## [0.1.4] - 2026-12-19
 
 - Fixed toolbar flicker during rapid hovering and reduced redraws during page loading.

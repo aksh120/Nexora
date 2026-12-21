@@ -48,12 +48,55 @@ pub struct Application {
     _single_instance_handle: Option<windows::Win32::Foundation::HANDLE>,
 }
 
+#[test]
+fn launch_accepts_only_http_documents() {
+    assert!(valid_launch_url("https://example.org/?x=1"));
+    for url in ["file:///a", "javascript:alert(1)", "https://example.org/\n", "nexora://settings"] {
+        assert!(!valid_launch_url(url));
+    }
+}
+
+pub fn launch_url() -> Option<String> {
+    std::env::args().skip(1).find(|s| valid_launch_url(s))
+}
+
+pub fn valid_launch_url(s: &str) -> bool {
+    s.len() <= 8192 && (s.starts_with("https://") || s.starts_with("http://"))
+        && !s.chars().any(char::is_control)
+}
+
+#[repr(C)]
+pub struct LaunchData { pub kind: usize, pub len: u32, pub data: *const u8 }
+
+fn forward_launch() {
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    use windows::Win32::Foundation::{WPARAM, LPARAM};
+    for _ in 0..50 {
+        unsafe {
+            if let Ok(hwnd) = FindWindowW(windows::core::w!("NexoraBrowserHostWindowClass"), None) {
+                if IsIconic(hwnd).as_bool() { let _ = ShowWindowAsync(hwnd, SW_RESTORE); }
+                let _ = SetForegroundWindow(hwnd);
+                if let Some(url) = launch_url() {
+                    let payload = LaunchData { kind: 0x4e58, len: url.len() as u32, data: url.as_ptr() };
+                    let mut result = 0;
+                    let _ = SendMessageTimeoutW(hwnd, 0x004a, WPARAM(0), LPARAM(&payload as *const _ as isize),
+                        SMTO_ABORTIFHUNG, 1000, Some(&mut result));
+                    if result == 0 { std::thread::sleep(std::time::Duration::from_millis(100)); continue; }
+                }
+                break;
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
 impl Application {
     pub fn init() -> Result<Self> {
+        let single_instance_handle = Self::acquire_single_instance_lock()?;
         let paths = ApplicationPaths::resolve()?;
 
         // Initialize core logging
-        crate::core::logging::NexoraLogger::init(&paths.logs_dir, log::LevelFilter::Debug)?;
+        crate::core::logging::NexoraLogger::init(&paths.logs_dir, if std::env::var_os("NEXORA_DEBUG").is_some() { log::LevelFilter::Debug } else { log::LevelFilter::Warn })?;
 
         log::info!("Application directories initialized successfully:");
         log::info!("  AppData Dir:    {:?}", paths.app_data_dir);
@@ -86,8 +129,7 @@ impl Application {
             }
         }
 
-        // Verify single instance via Win32 Mutex
-        let single_instance_handle = Self::acquire_single_instance_lock()?;
+
 
         // Load configuration
         let config = NexoraConfig::load_or_default(&paths.app_data_dir);
@@ -112,7 +154,14 @@ impl Application {
                     .map_err(|e| NexoraError::Win32(format!("Failed to create single-instance mutex: {}", e)))?;
 
                 if GetLastError() == ERROR_ALREADY_EXISTS {
-                    log::warn!("Another instance of Nexora is already running.");
+                    use windows::Win32::Foundation::{WAIT_OBJECT_0, WAIT_ABANDONED};
+                    use windows::Win32::System::Threading::WaitForSingleObject;
+                    let timeout = if std::env::args().any(|a| a == "--restart") { 15000 } else { 0 };
+                    if !matches!(WaitForSingleObject(handle, timeout), WAIT_OBJECT_0 | WAIT_ABANDONED) {
+                        let _ = windows::Win32::Foundation::CloseHandle(handle);
+                        forward_launch();
+                        std::process::exit(0);
+                    }
                 } else {
                     log::info!("Single-instance mutex successfully acquired.");
                 }
@@ -134,6 +183,7 @@ impl Drop for Application {
             #[cfg(windows)]
             unsafe {
                 use windows::Win32::Foundation::CloseHandle;
+                let _ = windows::Win32::System::Threading::ReleaseMutex(handle);
                 let _ = CloseHandle(handle);
             }
         }

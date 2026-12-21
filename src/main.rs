@@ -24,7 +24,7 @@ use std::sync::Arc;
 use crate::app::Application;
 use crate::browser::HostWindow;
 use crate::engine::BrowserEngine;
-use crate::storage::{BookmarkManager, CacheManager, HistoryManager, SessionManager, SqliteConnection};
+use crate::storage::{BookmarkManager, HistoryManager, SessionManager};
 use crate::tabs::TabManager;
 use crate::ui::theme::{ThemeMode, ThemePalette};
 
@@ -35,7 +35,7 @@ fn main() {
     }
 
     // Clean up any old update backup binaries from prior in-place updates
-    crate::updater::UpdateInstaller::cleanup_previous_update_backups();
+
 
     if let Some(out_arg) = std::env::args().find(|a| a.starts_with("--benchmark-baseline=")) {
         let out_path = std::path::PathBuf::from(out_arg.trim_start_matches("--benchmark-baseline="));
@@ -115,10 +115,13 @@ fn main() {
     let db = match crate::storage::DatabaseBackupManager::open_or_recover(&db_path, &backup_path) {
         Ok(conn) => conn,
         Err(err) => {
-            log::error!("Failed to open or auto-recover database at {:?}: {}. Falling back to in-memory.", db_path, err);
-            let in_mem = SqliteConnection::open_in_memory().expect("In-memory SQLite failed");
-            let _ = in_mem.migrate();
-            Arc::new(in_mem)
+            log::error!("Cannot open the profile database: {err}");
+            unsafe {
+                windows::Win32::UI::WindowsAndMessaging::MessageBoxW(None,
+                    windows::core::w!("Nexora could not open the profile. Close any other instance and try again. Your profile has been preserved."),
+                    windows::core::w!("Nexora"), windows::Win32::UI::WindowsAndMessaging::MB_ICONERROR);
+            }
+            return;
         }
     };
 
@@ -175,11 +178,6 @@ fn main() {
     );
 
 
-    // 3. Enforce Engine Disk Cache Boundary
-    if let Err(err) = CacheManager::enforce_boundary(&app.paths.engine_data_dir, app.config.disk_cache_limit_mb) {
-        log::warn!("Cache boundary enforcement warning: {}", err);
-    }
-
     // 4. Resolve Theme
     let theme_mode = match app.config.theme {
         crate::app::config::ThemeMode::Light => ThemeMode::Light,
@@ -191,7 +189,10 @@ fn main() {
 
     // 5. Initialize Multi-Tab State Machine via Lazy Session Restoration / Crash Recovery Pipeline
     let tab_manager = Rc::new(RefCell::new(TabManager::new()));
-    let initial_url = if should_restore_crash {
+    let initial_url = if let Some(url) = crate::app::application::launch_url() {
+        tab_manager.borrow_mut().create_tab(&url, None);
+        url
+    } else if should_restore_crash {
         if let Ok(Some(checkpoint)) = recovery_mgr.load_checkpoint() {
             log::info!("Auto-recovering {} tabs from crash checkpoint...", checkpoint.tabs.len());
             let saved = crate::storage::SavedSession {
@@ -325,5 +326,10 @@ fn main() {
     let _ = session_mgr.save_session(tabs.tabs(), tabs.active_tab_id());
     drop(tabs);
 
-    log::info!("Nexora Browser exited cleanly.");
+    if db_path.exists() {
+        if let Err(e) = crate::storage::DatabaseBackupManager::create_backup(&db, &db_path, &backup_path) {
+            log::warn!("Backup skipped: {e}");
+        }
+    }
+    log::logger().flush();
 }

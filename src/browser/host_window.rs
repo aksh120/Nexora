@@ -1992,10 +1992,24 @@ impl HostWindow {
                 }
                 LRESULT(0)
             }
+            0x004a if !ptr.is_null() && lparam.0 != 0 => { // WM_COPYDATA
+                let msg = &*(lparam.0 as *const crate::app::application::LaunchData);
+                if msg.kind != 0x4e58 || msg.len > 8192 || msg.data.is_null() || (*ptr).webview.is_none() {
+                    return LRESULT(0);
+                }
+                if let Ok(url) = std::str::from_utf8(std::slice::from_raw_parts(msg.data, msg.len as usize)) {
+                    if crate::app::application::valid_launch_url(url) {
+                        (*ptr).pending_links.push_back((0, url.to_owned()));
+                        let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(hwnd, WM_NEXORA_OPEN_LINK, WPARAM(0), LPARAM(0));
+                        return LRESULT(1);
+                    }
+                }
+                LRESULT(0)
+            }
             WM_NEXORA_OPEN_LINK => {
                 if !ptr.is_null() && !(*ptr).is_closing.load(Ordering::SeqCst) {
                     if let Some((source_id, url)) = (*ptr).pending_links.pop_front() {
-                        let private = (*ptr).tab_manager.borrow().get_tab(source_id).map(|tab| tab.is_private);
+                        let private = if source_id == 0 { Some(false) } else { (*ptr).tab_manager.borrow().get_tab(source_id).map(|tab| tab.is_private) };
                         if let Some(private) = private {
                             Self::open_tab_at(hwnd, ptr, private, url);
                         }

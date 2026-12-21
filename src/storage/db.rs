@@ -208,10 +208,11 @@ impl SqliteConnection {
         };
 
         // Configure WAL mode, synchronous=NORMAL, foreign_keys=ON, busy_timeout=5000, cache_size=-8000 (8MB), temp_store=MEMORY
+        conn.execute("PRAGMA busy_timeout = 1500;")?;
         conn.execute("PRAGMA journal_mode = WAL;")?;
         conn.execute("PRAGMA synchronous = NORMAL;")?;
         conn.execute("PRAGMA foreign_keys = ON;")?;
-        conn.execute("PRAGMA busy_timeout = 5000;")?;
+
         conn.execute("PRAGMA cache_size = -8000;")?;
         conn.execute("PRAGMA temp_store = MEMORY;")?;
 

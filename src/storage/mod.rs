@@ -3,6 +3,7 @@
 
 pub mod bookmarks;
 pub mod bookmarks_ui;
+
 pub mod cache;
 pub mod db;
 pub mod history;
@@ -17,7 +18,7 @@ pub use backup::DatabaseBackupManager;
 pub use batch_writer::{BatchDatabaseWriter, DbWriteTask};
 pub use bookmarks::{BookmarkEntry, BookmarkManager};
 pub use bookmarks_ui::BookmarksUi;
-pub use cache::CacheManager;
+
 pub use db::{SqliteConnection, SqliteRow, SqliteValue};
 pub use history::{HistoryEntry, HistoryManager};
 pub use history_ui::HistoryUi;

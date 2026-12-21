@@ -1,11 +1,13 @@
-use std::fs::{File, OpenOptions};
+use std::fs::OpenOptions;
+use std::sync::mpsc::{sync_channel, SyncSender};
+enum Event { Line(String), Flush(SyncSender<()>) }
 use std::io::Write;
 use std::path::Path;
 use std::sync::Mutex;
 use log::{LevelFilter, Log, Metadata, Record};
 
 pub struct NexoraLogger {
-    file: Option<Mutex<File>>,
+    writer: SyncSender<Event>,
     max_level: LevelFilter,
 }
 
@@ -24,17 +26,20 @@ impl NexoraLogger {
             }
         }
 
-        let file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&log_path)
-            .ok()
-            .map(Mutex::new);
-
-        let logger = Box::leak(Box::new(NexoraLogger {
-            file,
-            max_level,
-        }));
+        let (writer, rx) = sync_channel(512);
+        std::thread::Builder::new().name("nexora-log".into()).spawn(move || {
+            let Ok(file) = OpenOptions::new().create(true).append(true).open(log_path) else { return };
+            let mut file = std::io::BufWriter::new(file);
+            loop {
+                match rx.recv_timeout(std::time::Duration::from_secs(1)) {
+                    Ok(Event::Line(line)) => { let _ = writeln!(file, "{line}"); }
+                    Ok(Event::Flush(ack)) => { let _ = file.flush(); let _ = ack.try_send(()); }
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => { let _ = file.flush(); }
+                    Err(_) => break,
+                }
+            }
+        })?;
+        let logger = Box::leak(Box::new(NexoraLogger { writer, max_level }));
 
         log::set_logger(logger)
             .map(|()| log::set_max_level(max_level))
@@ -63,43 +68,17 @@ impl Log for NexoraLogger {
             return;
         }
 
-        let now = std::time::SystemTime::now();
-        let formatted = format!(
-            "[{:?}] [{:5}] [{}] {}",
-            now,
-            record.level(),
-            record.target(),
-            record.args()
-        );
-
-        // 1. Output to console
-        eprintln!("{}", formatted);
-
-        // 2. Output to Windows debugger output (OutputDebugStringW)
-        #[cfg(windows)]
-        {
-            use windows::core::HSTRING;
-            use windows::Win32::System::Diagnostics::Debug::OutputDebugStringW;
-            let hstring = HSTRING::from(format!("{}\n", formatted));
-            unsafe {
-                OutputDebugStringW(&hstring);
-            }
-        }
-
-        // 3. Output to persistent log file
-        if let Some(file_mutex) = &self.file {
-            if let Ok(mut file) = file_mutex.lock() {
-                let _ = writeln!(file, "{}", formatted);
-                let _ = file.flush();
-            }
-        }
+        // Never persist interpolated page text, IPC payloads, URLs or paths.
+        let message = record.args().as_str().unwrap_or("dynamic details omitted");
+        let _ = self.writer.try_send(Event::Line(format!(
+            "[{:?}] [{}] [{}:{}] {}", std::time::SystemTime::now(), record.level(),
+            record.target(), record.line().unwrap_or(0), message)));
     }
 
     fn flush(&self) {
-        if let Some(file_mutex) = &self.file {
-            if let Ok(mut file) = file_mutex.lock() {
-                let _ = file.flush();
-            }
+        let (ack, rx) = sync_channel(1);
+        if self.writer.try_send(Event::Flush(ack)).is_ok() {
+            let _ = rx.recv_timeout(std::time::Duration::from_millis(250));
         }
     }
 }

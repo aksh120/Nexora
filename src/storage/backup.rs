@@ -15,7 +15,7 @@ impl DatabaseBackupManager {
     /// Validates database file integrity using SQLite's internal B-tree check
     pub fn check_integrity(conn: &SqliteConnection) -> Result<bool> {
         let rows = conn.query("PRAGMA integrity_check(1);", &[], |r| Ok(r.get_text(0)))?;
-        let status = rows.first().map(|s| s.as_str()).unwrap_or("error");
+        let status = rows.first().map(|s| s.as_str()).ok_or_else(|| NexoraError::Storage("No integrity result".into()))?;
         let is_ok = status.eq_ignore_ascii_case("ok");
 
         if is_ok {
@@ -40,17 +40,19 @@ impl DatabaseBackupManager {
             return Err(NexoraError::Storage("Source database file does not exist".into()));
         }
 
-        // 1. Quiesce and checkpoint WAL to ensure main database file has full state
-        let _ = Self::checkpoint_wal(conn);
-
-        // 2. Perform atomic copy to temporary file then rename
-        let temp_backup = backup_path.with_extension("tmp");
-        fs::copy(db_path, &temp_backup)?;
-        if backup_path.exists() {
-            let _ = fs::remove_file(backup_path);
+        // VACUUM INTO creates a consistent SQLite snapshot including WAL content.
+        let tmp = backup_path.with_extension(format!("snapshot.{}.tmp", std::process::id()));
+        let snapshot = tmp.to_string_lossy().replace("'","''");
+        conn.execute(&format!("VACUUM INTO '{snapshot}';"))?;
+        let check = SqliteConnection::open(&tmp)?;
+        if !Self::check_integrity(&check)? {
+            return Err(NexoraError::Storage("Backup verification failed".into()));
         }
-        fs::rename(&temp_backup, backup_path)?;
-
+        drop(check);
+        if backup_path.exists() {
+            fs::copy(backup_path, backup_path.with_extension("previous.bak"))?;
+        }
+        fs::rename(&tmp, backup_path)?;
         log::info!("Created verified database backup at {:?}", backup_path);
         Ok(())
     }
@@ -78,13 +80,12 @@ impl DatabaseBackupManager {
                 .as_secs();
             let quarantine = db_path.with_extension(format!("corrupt.{}.bak", timestamp));
             log::warn!("Quarantining corrupted database to {:?}", quarantine);
-            let _ = fs::rename(db_path, &quarantine);
+            fs::rename(db_path, &quarantine)?;
 
-            // Also remove dangling WAL and SHM files
-            let wal_path = db_path.with_extension("db-wal");
-            let shm_path = db_path.with_extension("db-shm");
-            let _ = fs::remove_file(wal_path);
-            let _ = fs::remove_file(shm_path);
+            for ext in ["db-wal", "db-shm"] {
+                let sidecar = db_path.with_extension(ext);
+                if sidecar.exists() { fs::rename(sidecar, quarantine.with_extension(ext))?; }
+            }
         }
 
         // Copy backup to db_path
@@ -96,26 +97,33 @@ impl DatabaseBackupManager {
     /// Verifies database integrity at startup and automatically repairs/restores if needed
     pub fn open_or_recover(db_path: &Path, backup_path: &Path) -> Result<Arc<SqliteConnection>> {
         if db_path.exists() {
-            // Attempt opening and verifying existing database
-            match SqliteConnection::open(db_path) {
-                Ok(conn) => {
-                    if let Ok(true) = Self::check_integrity(&conn) {
+            for attempt in 0..3 {
+                let probe = SqliteConnection::open(db_path).and_then(|conn| {
+                    Self::check_integrity(&conn).map(|ok| (conn, ok))
+                });
+                match probe {
+                    Ok((conn, true)) => { conn.migrate()?; return Ok(Arc::new(conn)); }
+                    Ok((conn, false)) => drop(conn),
+                    Err(e) => {
+                        let msg = e.to_string();
+                        if attempt < 2 && (msg.contains("code 5)") || msg.contains("code 6)")) {
+                            std::thread::sleep(std::time::Duration::from_millis(100 << attempt));
+                            continue;
+                        }
+                        // SQLITE_CORRUPT or SQLITE_NOTADB only. Never replace a busy file.
+                        if !msg.contains("code 11)") && !msg.contains("code 26)") { return Err(e); }
+                    }
+                }
+                for candidate in [backup_path.to_owned(), backup_path.with_extension("previous.bak")] {
+                    if Self::restore_from_backup(db_path, &candidate)? {
+                        let conn = SqliteConnection::open(db_path)?;
+                        conn.migrate()?;
                         return Ok(Arc::new(conn));
                     }
-                    log::warn!("Corrupt database detected at {:?}. Commencing auto-recovery...", db_path);
-                    drop(conn);
                 }
-                Err(err) => {
-                    log::warn!("Failed to open database at {:?} ({}). Commencing auto-recovery...", db_path, err);
-                }
+                return Err(NexoraError::Storage("No verified database backup available".into()));
             }
-
-            // Database is corrupt or unopenable, attempt recovery from backup
-            let restored = Self::restore_from_backup(db_path, backup_path)?;
-            if restored {
-                let conn = SqliteConnection::open(db_path)?;
-                return Ok(Arc::new(conn));
-            }
+            return Err(NexoraError::Storage("Database unavailable".into()));
         }
 
         // Fresh database initialization
@@ -133,6 +141,23 @@ impl DatabaseBackupManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn busy_profile_is_never_replaced() {
+        let root = std::env::temp_dir().join(format!("nexora-lock-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let db = root.join("profile.db");
+        let bak = root.join("profile.db.bak");
+        let c = DatabaseBackupManager::open_or_recover(&db, &bak).unwrap();
+        c.execute("INSERT INTO history (url,title,visit_time) VALUES ('local','sentinel',1)").unwrap();
+        c.execute("PRAGMA journal_mode=DELETE; PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE;").unwrap();
+        assert!(DatabaseBackupManager::open_or_recover(&db, &bak).is_err());
+        c.rollback().unwrap();
+        drop(c);
+        let c = DatabaseBackupManager::open_or_recover(&db, &bak).unwrap();
+        assert_eq!(c.query("SELECT title FROM history", &[], |r| Ok(r.get_text(0))).unwrap(), ["sentinel"]);
+        assert!(!fs::read_dir(&root).unwrap().flatten().any(|e| e.file_name().to_string_lossy().contains("corrupt")));
+    }
 
     #[test]
     fn test_database_integrity_check() {

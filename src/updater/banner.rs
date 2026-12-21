@@ -15,11 +15,7 @@ impl UpdateBanner {
         let _name_escaped = js_escape(&release.name);
         let notes_raw: String = release.body.lines().take(3).collect::<Vec<&str>>().join(" ");
         let notes_escaped = js_escape(&notes_raw);
-        let download_url = release.download_url.as_deref().unwrap_or("");
-        let download_url_escaped = js_escape(download_url);
-        let html_url_escaped = js_escape(&release.html_url);
-        let has_binary = release.download_url.as_deref().map(|u| !u.is_empty()).unwrap_or(false);
-        let action_label = if has_binary { "Update & Restart" } else { "View Release" };
+        let action_label = "View release";
 
         format!(
             r###"(function() {{
@@ -205,33 +201,7 @@ impl UpdateBanner {
     document.body.appendChild(banner);
 
     window.__nexora_start_update = function() {{
-        const downloadUrl = "{download_url}";
-        const releaseUrl = "{html_url}";
-        if (!downloadUrl) {{
-            if (window.chrome && window.chrome.webview && releaseUrl) {{
-                window.chrome.webview.postMessage(JSON.stringify({{
-                    action: "navigate",
-                    url: releaseUrl
-                }}));
-            }}
-            return;
-        }}
-        const btn = document.getElementById('nexora-update-action-btn');
-        if (btn) {{
-            btn.disabled = true;
-            btn.textContent = "Downloading";
-            btn.style.opacity = "0.7";
-        }}
-        const prog = document.getElementById('nexora-update-progress-container');
-        if (prog) prog.style.display = 'flex';
-
-        if (window.chrome && window.chrome.webview) {{
-            window.chrome.webview.postMessage(JSON.stringify({{
-                action: "trigger_update",
-                download_url: downloadUrl,
-                version: "{version}"
-            }}));
-        }}
+        window.location.assign("https://github.com/aksh120/Nexora/releases/latest");
     }};
 
     window.__nexora_dismiss_update = function() {{
@@ -258,8 +228,6 @@ impl UpdateBanner {
             version = version_escaped,
             notes = notes_escaped,
             action_label = action_label,
-            download_url = download_url_escaped,
-            html_url = html_url_escaped,
         )
     }
 
@@ -302,7 +270,7 @@ mod tests {
         let script = UpdateBanner::script_show(&rel);
         assert!(script.contains("nexora-update-banner"));
         assert!(script.contains("v0.2.0"));
-        assert!(script.contains("Update & Restart"));
-        assert!(script.contains("trigger_update"));
+        assert!(script.contains("View release"));
+        assert!(script.contains("github.com/aksh120/Nexora/releases/latest"));
     }
 }

@@ -948,18 +948,17 @@ impl SettingsUi {
 
         function clearCache() {{
             const btn = document.getElementById('btn-clear-cache');
-            btn.textContent = "Clearing";
             btn.disabled = true;
-            if (window.chrome && window.chrome.webview) {{
-                window.chrome.webview.postMessage(JSON.stringify({{
-                    action: "clear_cache"
-                }}));
-            }}
-            setTimeout(() => {{
-                btn.textContent = "Cleared";
+            btn.textContent = "Clearing";
+            const timeout = setTimeout(() => window.cacheResult(false), 8000);
+            window.cacheResult = ok => {{
+                clearTimeout(timeout);
                 btn.disabled = false;
-                showToast("Cache cleared");
-            }}, 350);
+                btn.textContent = "Clear cache";
+                showToast(ok ? "HTTP cache cleared" : "Cache clearing unavailable or failed");
+            }};
+            if (window.chrome?.webview) window.chrome.webview.postMessage(JSON.stringify({{action:"clear_cache"}}));
+            else window.cacheResult(false);
         }}
 
         function resetDefaults() {{

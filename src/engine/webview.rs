@@ -83,10 +83,8 @@ impl WebViewEngine {
             .map(String::from)
             .collect();
 
-        let disk_bytes = (cfg.disk_cache_limit_mb as u64).clamp(32, 4096) * 1024 * 1024;
-        let media_bytes = (cfg.media_cache_limit_mb as u64).clamp(16, 2048) * 1024 * 1024;
-        browser_args_vec.push(format!("--disk-cache-size={}", disk_bytes));
-        browser_args_vec.push(format!("--media-cache-size={}", media_bytes));
+        browser_args_vec.extend(crate::storage::cache::size_arguments(
+            cfg.disk_cache_limit_mb, cfg.media_cache_limit_mb));
 
         if let Some(angle_sw) = cfg.angle_backend.as_chromium_switch() {
             browser_args_vec.push(angle_sw.to_string());
@@ -1824,20 +1822,22 @@ impl WebViewEngine {
                     }
                 }
                 "clear_cache" => {
-                    log::info!("[IPC Action] Clearing browser HTTP & disk cache...");
                     if let Some(s) = sender {
-                        let method = windows::core::HSTRING::from("Network.clearBrowserCache");
-                        let params = windows::core::HSTRING::from("{}");
+                        let page = s.clone();
+                        let done = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |result, _| {
+                            unsafe {
+                                let status = if result.is_ok() { windows::core::w!("window.cacheResult?.(true)") }
+                                    else { windows::core::w!("window.cacheResult?.(false)") };
+                                let _ = page.ExecuteScript(status, None);
+                            }
+                            Ok(())
+                        }));
                         unsafe {
-                            let _ = s.CallDevToolsProtocolMethod(
-                                windows::core::PCWSTR(method.as_ptr()),
-                                windows::core::PCWSTR(params.as_ptr()),
-                                None,
-                            );
+                            if s.CallDevToolsProtocolMethod(windows::core::w!("Network.clearBrowserCache"),
+                                windows::core::w!("{}"), &done).is_err() {
+                                let _ = s.ExecuteScript(windows::core::w!("window.cacheResult?.(false)"), None);
+                            }
                         }
-                    }
-                    if let Ok(paths) = crate::app::application::ApplicationPaths::resolve() {
-                        let _ = crate::storage::CacheManager::clear_cache(&paths.engine_data_dir);
                     }
                 }
                 "reset_defaults" => {
@@ -1874,7 +1874,7 @@ impl WebViewEngine {
                 "restart_browser" => {
                     log::info!("[IPC Action] Restarting browser on user request...");
                     if let Ok(exe_path) = std::env::current_exe() {
-                        let _ = std::process::Command::new(exe_path).spawn();
+                        let _ = std::process::Command::new(exe_path).arg("--restart").spawn();
                     }
                     unsafe {
                         let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
@@ -2074,37 +2074,9 @@ impl WebViewEngine {
                     }
                 }
                 "trigger_update" => {
-                    log::info!("[IPC Action] User confirmed update installation. Initiating native in-place self-updater...");
-                    let ptr = unsafe {
-                        windows::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(
-                            hwnd,
-                            windows::Win32::UI::WindowsAndMessaging::GWLP_USERDATA,
-                        ) as *mut crate::browser::host_window::WindowContext
-                    };
-                    if !ptr.is_null() {
-                        let update_service = unsafe { (*ptr).update_service.clone() };
-                        let target_url = payload.download_url
-                            .or_else(|| update_service.cached_update().and_then(|r| r.download_url))
-                            .unwrap_or_default();
-
-                        if target_url.is_empty() {
-                            log::error!("[Update IPC] Cannot update: No asset download URL found");
-                            return;
-                        }
-
-                        let hwnd_raw = hwnd.0 as isize;
-                        update_service.apply_update_async(
-                            target_url,
-                            move |percent, status_msg| {
-                                let script = crate::updater::UpdateBanner::script_update_progress(percent, &status_msg);
-                                crate::browser::HostWindow::post_execute_script(hwnd_raw, script);
-                            },
-                            move |err_msg| {
-                                log::error!("[Update IPC] Update error: {}", err_msg);
-                                let script = crate::updater::UpdateBanner::script_update_progress(0.0, &format!("Update failed: {}", err_msg));
-                                crate::browser::HostWindow::post_execute_script(hwnd_raw, script);
-                            },
-                        );
+                    // Releases currently ship a full installer. Never swap it over the browser.
+                    if let Some(s) = sender {
+                        unsafe { let _ = s.Navigate(windows::core::w!("https://github.com/aksh120/Nexora/releases/latest")); }
                     }
                 }
                 "dismiss_update" => {
@@ -2370,12 +2342,6 @@ impl WebViewEngine {
                     }
                     "auto_trim_working_set" => {
                         (*ptr).memory_governor.config.auto_trim_working_set = config.memory_governor.auto_trim_working_set;
-                    }
-                    "disk_cache_limit_mb" => {
-                        let _ = crate::storage::CacheManager::enforce_boundary(
-                            &paths.engine_data_dir,
-                            config.disk_cache_limit_mb,
-                        );
                     }
                     "ad_block_enabled" | "tracker_protection_enabled" => {
                         let eng = crate::privacy::AdBlockEngine::new(
