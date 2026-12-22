@@ -708,8 +708,8 @@ impl SettingsUi {
                                 <a href="mailto:hello@akshatcodes.xyz" class="contact-chip">
                                     {mail_icon_svg} hello@akshatcodes.xyz
                                 </a>
-                                <a href="mailto:hello@akimbolabs.site" class="contact-chip">
-                                    {mail_icon_svg} hello@akimbolabs.site
+                                <a href="mailto:hello@akibolabs.com" class="contact-chip">
+                                    {mail_icon_svg} hello@akibolabs.com
                                 </a>
                                 <a href="mailto:main.akimbo@gmail.com" class="contact-chip">
                                     {mail_icon_svg} main.akimbo@gmail.com
@@ -1111,7 +1111,7 @@ mod tests {
         assert!(html.contains("https://github.com/aksh120/Nexora"));
         assert!(html.contains("Akshat Apoorv"));
         assert!(html.contains("hello@akshatcodes.xyz"));
-        assert!(html.contains("hello@akimbolabs.site"));
+        assert!(html.contains("hello@akibolabs.com"));
         assert!(html.contains("main.akimbo@gmail.com"));
         assert!(html.contains("search-bar-wrap"));
         assert!(html.contains("restart-modal"));
