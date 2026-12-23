@@ -1879,6 +1879,11 @@ impl HostWindow {
             WM_TIMER => {
                 if !ptr.is_null() && wparam.0 == IDT_SUSPENSION_TIMER {
                     let mut tabs = (*ptr).tab_manager.borrow_mut();
+                    if let Some(engine) = (*ptr).webview.as_ref() {
+                        for tab in tabs.tabs_mut() {
+                            tab.preserve_background_work = engine.protects_background_work(tab.id);
+                        }
+                    }
                     let reclaimed = (*ptr).memory_governor.check_and_reclaim(&mut tabs);
                     if reclaimed > 0 {
                         log::info!("MemoryGovernor: Reclaimed {} background tabs under memory pressure", reclaimed);

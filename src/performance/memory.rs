@@ -182,7 +182,25 @@ pub fn trim_child_processes() -> usize {
 
 /// Query memory usage for host process and sum of all child WebView2 processes
 pub fn get_tree_memory() -> (usize, usize, usize) {
+    let (host, children, count, _) = sample_tree_memory();
+    (host, children, count)
+}
+
+// Private commit includes paged-out allocations. It is distinct from the
+// working set, which can count shared DLL pages once per process.
+pub fn sample_tree_memory() -> (usize, usize, usize, Option<usize>) {
+    use windows::Win32::System::ProcessStatus::PROCESS_MEMORY_COUNTERS_EX;
+    use windows::Win32::Foundation::HANDLE;
+    fn sample(process: HANDLE) -> Option<(usize, usize)> {
+        let mut counters = PROCESS_MEMORY_COUNTERS_EX::default();
+        counters.cb = mem::size_of_val(&counters) as u32;
+        unsafe {
+            GetProcessMemoryInfo(process, std::ptr::addr_of_mut!(counters).cast(), counters.cb).ok()?;
+        }
+        Some((counters.WorkingSetSize, counters.PrivateUsage))
+    }
     let host_info = get_process_memory().unwrap_or_default();
+    let mut private = None;
     let parent_pid = unsafe { GetCurrentProcessId() };
     let mut children_ws = 0;
     let mut child_count = 0;
@@ -194,51 +212,51 @@ pub fn get_tree_memory() -> (usize, usize, usize) {
                 ..Default::default()
             };
 
-            let mut child_pids = Vec::new();
+            let mut parents = Vec::new();
             if Process32FirstW(snapshot, &mut entry).is_ok() {
+                private = sample(GetCurrentProcess()).map(|(_, bytes)| bytes);
                 loop {
-                    if entry.th32ParentProcessID == parent_pid {
-                        child_pids.push(entry.th32ProcessID);
-                    }
+                    parents.push((entry.th32ParentProcessID, entry.th32ProcessID));
                     if Process32NextW(snapshot, &mut entry).is_err() {
                         break;
                     }
                 }
             }
 
-            // Descendant processes
-            if !child_pids.is_empty() {
-                if Process32FirstW(snapshot, &mut entry).is_ok() {
-                    loop {
-                        if child_pids.contains(&entry.th32ParentProcessID) && !child_pids.contains(&entry.th32ProcessID) {
-                            child_pids.push(entry.th32ProcessID);
-                        }
-                        if Process32NextW(snapshot, &mut entry).is_err() {
-                            break;
-                        }
-                    }
-                }
-            }
-
             let _ = CloseHandle(snapshot);
-
+            let child_pids = descendants(parent_pid, &parents);
             child_count = child_pids.len();
             for pid in child_pids {
                 if let Ok(h_proc) = OpenProcess(PROCESS_QUERY_INFORMATION, false, pid) {
-                    let mut counters = PROCESS_MEMORY_COUNTERS {
-                        cb: mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32,
-                        ..Default::default()
-                    };
-                    if GetProcessMemoryInfo(h_proc, &mut counters, mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32).is_ok() {
-                        children_ws += counters.WorkingSetSize;
-                    }
+                    if let Some((ws, bytes)) = sample(h_proc) {
+                        children_ws += ws;
+                        private = private.and_then(|total| total.checked_add(bytes));
+                    } else { private = None; }
                     let _ = CloseHandle(h_proc);
-                }
+                } else { private = None; }
             }
         }
     }
 
-    (host_info.working_set_bytes, children_ws, child_count)
+    (host_info.working_set_bytes, children_ws, child_count, private)
+}
+
+fn descendants(root: u32, parents: &[(u32,u32)]) -> Vec<u32> {
+    let mut tree = vec![root];
+    let mut index = 0;
+    while index < tree.len() {
+        for &(parent, pid) in parents {
+            if parent == tree[index] && !tree.contains(&pid) { tree.push(pid); }
+        }
+        index += 1;
+    }
+    tree.remove(0);
+    tree
+}
+
+#[test]
+fn unordered_descendants_exclude_unrelated_processes() {
+    assert_eq!(descendants(1, &[(3,4),(2,3),(1,2),(5,6),(2,1)]), vec![2,3,4]);
 }
 
 #[cfg(test)]

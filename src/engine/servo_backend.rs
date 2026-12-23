@@ -75,7 +75,24 @@ impl Drop for JobHandle {
     }
 }
 
+const BACKGROUND_POLL_MS: u64 = 30_000;
+const ACTIVE_POLL_MS: u64 = 900;
+
+fn idle_sample_fresh(now: u64, hidden: u64, sample: u64) -> bool {
+    sample > hidden && sample <= now && now - sample <= 7
+}
+
+#[test]
+fn stale_idle_observations_never_authorize_eviction() {
+    assert!(!idle_sample_fresh(300, 290, 0));
+    assert!(!idle_sample_fresh(300, 299, 298));
+    assert!(!idle_sample_fresh(300, 200, 280));
+    assert!(!idle_sample_fresh(300, 200, 301));
+    assert!(idle_sample_fresh(300, 200, 296));
+}
+
 pub struct ServoTabShared {
+    safe_idle_secs: AtomicU64,
     pub pid: u32,
     pub wd_port: u16,
     pub child_hwnd: AtomicIsize,
@@ -464,6 +481,7 @@ impl ServoBackend {
                     zoom_bits: AtomicU64::new(ctx_zoom.to_bits()),
                     nav_depth: AtomicUsize::new(0),
                     forward_depth: AtomicUsize::new(0),
+                    safe_idle_secs: AtomicU64::new(0),
                     last_active_secs: AtomicU64::new(crate::storage::history::current_epoch_secs().max(0) as u64),
                     last_url: Mutex::new(initial_url.to_string()),
                     health: Mutex::new(ServoTabHealth::Failed {
@@ -473,7 +491,6 @@ impl ServoBackend {
                 });
                 // Store failed sentinel so reload_tab can recover cleanly
                 if make_active {
-                    self.active_tab_id.set(Some(tab_id));
                     self.sync_recovery_banner_from_shared(tab_id, &shared);
                 }
                 log::error!("[Servo] {}", reason);
@@ -502,6 +519,7 @@ impl ServoBackend {
             zoom_bits: AtomicU64::new(ctx_zoom.to_bits()),
             nav_depth: AtomicUsize::new(0),
             forward_depth: AtomicUsize::new(0),
+            safe_idle_secs: AtomicU64::new(0),
             last_active_secs: AtomicU64::new(crate::storage::history::current_epoch_secs().max(0) as u64),
             last_url: Mutex::new(initial_url.to_string()),
             health: Mutex::new(ServoTabHealth::Healthy),
@@ -516,9 +534,16 @@ impl ServoBackend {
         );
 
         if make_active {
-            self.active_tab_id.set(Some(tab_id));
-            for (&id, entry) in self.tabs.borrow().iter() {
-                entry.shared.is_active.store(id == tab_id, Ordering::Relaxed);
+            if let Some(previous) = self.select_child(tab_id) {
+                if let Some(old) = self.tabs.borrow().get(&previous) {
+                    let raw = old.shared.child_hwnd.load(Ordering::Acquire);
+                    if raw != 0 {
+                        unsafe {
+                            let _ = SetWindowPos(HWND(raw as *mut _), None, 0, 0, 0, 0,
+                                SWP_ASYNCWINDOWPOS | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_HIDEWINDOW);
+                        }
+                    }
+                }
             }
             self.sync_recovery_banner_from_shared(tab_id, &shared);
         }
@@ -639,6 +664,7 @@ impl ServoBackend {
         let mut last_mute_applied = false;
         let mut last_zoom_applied = 1.0_f64;
         let mut poll_tick: u32 = 0;
+        let mut was_active = false;
 
         while !shared_bg.closed.load(Ordering::SeqCst) {
             // Check process liveness frequently and cheaply without network/TCP traffic
@@ -662,16 +688,12 @@ impl ServoBackend {
                 break;
             }
 
-            // Active tabs poll at 900ms; inactive background tabs step back to 15,000ms
-            let is_active = shared_bg.is_active.load(Ordering::Relaxed);
-            let poll_interval = if is_active {
-                Duration::from_millis(900)
-            } else {
-                Duration::from_millis(15000)
-            };
-
-            if last_poll.elapsed() < poll_interval {
-                std::thread::sleep(Duration::from_millis(200));
+            let is_active = shared_bg.is_active.load(Ordering::Acquire);
+            let interval = Duration::from_millis(if is_active { ACTIVE_POLL_MS } else { BACKGROUND_POLL_MS });
+            let activated = is_active && !was_active;
+            was_active = is_active;
+            if !activated && last_poll.elapsed() < interval {
+                std::thread::sleep(interval.saturating_sub(last_poll.elapsed()).min(Duration::from_millis(800)));
                 continue;
             }
             last_poll = Instant::now();
@@ -730,6 +752,13 @@ impl ServoBackend {
                 continue;
             };
 
+            if !is_active {
+                let started = crate::storage::history::current_epoch_secs().max(0) as u64;
+                let safe = wd_exec(wd_port, sess_id, include_str!("servo_idle.js")).ok()
+                    .and_then(|body| serde_json::from_str::<serde_json::Value>(&body).ok())
+                    .is_some_and(|reply| reply["value"] == true);
+                shared_bg.safe_idle_secs.store(if safe { started } else { 0 }, Ordering::Release);
+            }
             match wd_get_string(wd_port, &format!("/session/{}/url", sess_id)) {
                 Some(raw_u) => {
                     consecutive_wd_failures = 0;
@@ -948,7 +977,7 @@ impl ServoBackend {
                         as *mut crate::browser::host_window::WindowContext;
                     if !ptr.is_null() {
                         if let Some(tab) = (*ptr).tab_manager.borrow().get_tab(id) {
-                            return tab.is_pinned || tab.is_playing_audio || tab.has_active_pip;
+                            return !tab.can_be_suspended();
                         }
                     }
                 }
@@ -959,6 +988,7 @@ impl ServoBackend {
                 .filter(|(&id, entry)| {
                     let ts = entry.shared.last_active_secs.load(Ordering::Relaxed);
                     now_secs.saturating_sub(ts) >= min_idle_secs && !protect(id)
+                        && idle_sample_fresh(now_secs, ts, entry.shared.safe_idle_secs.load(Ordering::Acquire))
                 })
                 .map(|(&id, entry)| (id, entry.shared.last_active_secs.load(Ordering::Relaxed)))
                 .collect();
@@ -1037,8 +1067,31 @@ impl ServoBackend {
         }
     }
 
+    fn select_child(&self, tab_id: usize) -> Option<usize> {
+        let previous = self.active_tab_id.replace(Some(tab_id)).filter(|id| *id != tab_id);
+        let tabs = self.tabs.borrow();
+        let now = crate::storage::history::current_epoch_secs().max(0) as u64;
+        for id in previous.into_iter().chain([tab_id]) {
+            if let Some(entry) = tabs.get(&id) {
+                entry.shared.last_active_secs.store(now, Ordering::Release);
+                entry.shared.safe_idle_secs.store(0, Ordering::Release);
+                entry.shared.is_active.store(id == tab_id, Ordering::Release);
+            }
+        }
+        previous
+    }
+
+    pub fn protects_work(&self, tab_id: usize) -> bool {
+        self.tabs.borrow().get(&tab_id).is_some_and(|entry| {
+            let s = &entry.shared;
+            s.is_active.load(Ordering::Acquire) || !idle_sample_fresh(
+                crate::storage::history::current_epoch_secs().max(0) as u64,
+                s.last_active_secs.load(Ordering::Acquire),
+                s.safe_idle_secs.load(Ordering::Acquire))
+        })
+    }
+
     pub fn switch_to_tab(&self, tab_id: usize, bounds: RECT) -> Result<()> {
-        self.active_tab_id.set(Some(tab_id));
         if !self.has_tab_view(tab_id) {
             let (target_url, tab_muted, tab_zoom, tab_private) = unsafe {
                 let ptr = GetWindowLongPtrW(self.parent_hwnd, GWLP_USERDATA)
@@ -1070,12 +1123,10 @@ impl ServoBackend {
         let w = (bounds.right - bounds.left).max(1);
         let h = (bounds.bottom - bounds.top).max(1);
         let mut active_shared: Option<Arc<ServoTabShared>> = None;
-        let now_secs = crate::storage::history::current_epoch_secs().max(0) as u64;
-        for (&id, entry) in self.tabs.borrow().iter() {
-            entry.shared.is_active.store(id == tab_id, Ordering::Relaxed);
-            if id == tab_id {
-                entry.shared.last_active_secs.store(now_secs, Ordering::Relaxed);
-            }
+        let previous = self.select_child(tab_id);
+        let tabs = self.tabs.borrow();
+        for id in [tab_id].into_iter().chain(previous) {
+            let Some(entry) = tabs.get(&id) else { continue };
             let hwnd_raw = entry.shared.child_hwnd.load(Ordering::SeqCst);
             if id == tab_id {
                 active_shared = Some(entry.shared.clone());
@@ -1113,6 +1164,7 @@ impl ServoBackend {
                 }
             }
         }
+        drop(tabs);
         if let Some(sh) = active_shared {
             self.sync_recovery_banner_from_shared(tab_id, &sh);
         }
@@ -1404,6 +1456,12 @@ impl ServoBackend {
         Ok(())
     }
 
+    pub(crate) fn script_ready(&self, tab_id: usize) -> bool {
+        self.tabs.borrow().get(&tab_id).is_some_and(|entry| {
+            entry.shared.wd_session.lock().is_ok_and(|session| session.is_some())
+        })
+    }
+
     pub fn execute_script_tab(&self, tab_id: usize, script: &str) -> Result<()> {
         if let Some(entry) = self.tabs.borrow().get(&tab_id) {
             let wd_port = entry.shared.wd_port;
@@ -1411,11 +1469,14 @@ impl ServoBackend {
             if let Some(sess_id) = sess_opt {
                 let script_owned = script.to_string();
                 std::thread::spawn(move || {
-                    let _ = wd_exec(wd_port, &sess_id, &script_owned);
+                    if wd_exec(wd_port, &sess_id, &script_owned).is_err() {
+                        log::warn!("Servo script request failed");
+                    }
                 });
+                return Ok(());
             }
         }
-        Ok(())
+        Err(NexoraError::Engine("Servo tab is not ready to execute scripts".into()))
     }
 
     pub fn is_tab_muted(&self, tab_id: usize) -> bool {
@@ -1509,7 +1570,7 @@ impl ServoBackend {
             .get(&tab_id)
             .map(|e| e.shared.is_active.load(Ordering::Relaxed))
             .unwrap_or(false);
-        if active { 900 } else { 15000 }
+        if active { ACTIVE_POLL_MS } else { BACKGROUND_POLL_MS }
     }
 
     pub fn recovery_button_visible(&self) -> bool {

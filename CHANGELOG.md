@@ -9,6 +9,15 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.1.8]
+
+- Start the Servo idle timer when leaving a tab. Check for playing media, embedded content and edited form fields before unloading eligible background tabs.
+- Reduce background polling and update only the previous and selected Servo windows on ordinary tab switches.
+- Record private commit, combined working set and tab switching delays separately. Add an optional delayed measurement that checks whether a background draft survives.
+- Improve the desktop test for Back navigation by waiting for the page, control connection and initial scroll position.
+
+The Windows installer continues to use servoshell. The standalone native Servo experiment is not included. Five active Servo tabs can still use substantial memory and CPU.
+
 ## [0.1.7]
 
 - Verify matching signed browser updates, retain the previous executable and roll back on an early launch failure. Setup-only releases stay manual.

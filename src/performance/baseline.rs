@@ -33,7 +33,7 @@ use crate::app::config::StreamingEngineMode;
 use crate::browser::HostWindow;
 use crate::core::error::Result;
 use crate::engine::BrowserEngine;
-use crate::performance::memory::get_tree_memory;
+use crate::performance::memory::sample_tree_memory;
 use crate::tabs::TabManager;
 use crate::ui::theme::ThemePalette;
 
@@ -98,6 +98,12 @@ pub struct EngineBaselineReport {
     pub memory_host_mb: f64,
     pub memory_children_mb: f64,
     pub memory_total_mb: f64,
+    pub private_commit_mib: Option<f64>,
+    pub settled_working_set_mib: Option<f64>,
+    pub settled_private_commit_mib: Option<f64>,
+    pub settled_child_count: Option<usize>,
+    pub switch_median_ms: Option<f64>,
+    pub switch_stalls_over_250ms: Option<usize>,
     pub child_process_count: usize,
     pub checks: BaselineWorkloadChecks,
 }
@@ -549,11 +555,44 @@ pub fn measure_engine_baseline(mode: StreamingEngineMode, server: &BenchmarkFixt
         let tid = tabs.borrow_mut().create_tab(&u, Some(path));
         engine.create_tab_view(tid,&u,bounds,true)?;
         tab_ids.push(tid);
-        let _ = server.wait(&format!("ready-{path}"), 12);
+        if server.wait(&format!("ready-{path}"), 15).is_none() {
+            return Err(crate::core::error::NexoraError::Engine(format!("Missing page readiness signal for {path}")));
+        }
+        if let BrowserEngine::Servo(servo) = engine.as_ref() {
+            // A pageshow event can precede WebDriver session creation.
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !servo.script_ready(tid) && Instant::now() < deadline {
+                pump_messages_for(Duration::from_millis(20));
+            }
+            if !servo.script_ready(tid) {
+                return Err(crate::core::error::NexoraError::Engine(format!("No script session for {path}")));
+            }
+        }
     }
     let issues_tab = *tab_ids.last().unwrap();
-    engine.execute_script_tab(issues_tab, "window.scrollTo(0,600);requestAnimationFrame(()=>window.reportProbe('before',scrollY))")?;
-    let before = server.wait("before",4).and_then(|v|v.first().copied());
+    // Servo can expose the document before the compositor has applied a scroll.
+    // Issue one scroll per document, and wait for its actual offset. Never
+    // repeat it on the Back leg, which must restore the position by itself.
+    let mut before = None;
+    for _ in 0..4 {
+        engine.execute_script_tab(issues_tab, r#"
+            if (location.pathname === '/issues' && window.reportProbe && !window.scrollProbeStarted) {
+                window.scrollProbeStarted = true;
+                const started = performance.now();
+                scrollTo(0,600);
+                function observe() {
+                    if (scrollY > 0 || performance.now() - started > 5000) {
+                        window.reportProbe('before',scrollY);
+                    } else requestAnimationFrame(observe);
+                }
+                requestAnimationFrame(observe);
+            }"#)?;
+        before = server.wait("before",2).and_then(|v|v.first().copied());
+        if before.is_some() { break; }
+    }
+    if !before.is_some_and(|offset| offset > 0.) {
+        return Err(crate::core::error::NexoraError::Engine(format!("Initial scroll not observed before navigation: {before:?}")));
+    }
     engine.navigate_tab(issues_tab, &format!("{base_url}/issues/42"))?;
     // The pageshow probe already carries the actual scroll position after two
     // animation frames. Avoid racing another command against the restored view.
@@ -580,7 +619,7 @@ pub fn measure_engine_baseline(mode: StreamingEngineMode, server: &BenchmarkFixt
     let tab_switch_p95_ms = sorted.get((sorted.len()*95).div_ceil(100).saturating_sub(1)).copied();
 
     // Total memory across Nexora + child processes
-    let (host_b, children_b, child_count) = get_tree_memory();
+    let (host_b, children_b, child_count, private_bytes) = sample_tree_memory();
     let memory_host_mb = host_b as f64 / (1024.0 * 1024.0);
     let memory_children_mb = children_b as f64 / (1024.0 * 1024.0);
     let memory_total_mb = memory_host_mb + memory_children_mb;
@@ -606,6 +645,29 @@ pub fn measure_engine_baseline(mode: StreamingEngineMode, server: &BenchmarkFixt
         0.0
     };
 
+    // Keep the original five-view sample comparable. Opt in to a second
+    // reading after two background probes, the idle threshold and child reaping.
+    let mut settled = None;
+    if let BrowserEngine::Servo(servo) = engine.as_ref() {
+        if std::env::var("NEXORA_MEASURE_SETTLED").as_deref() == Ok("1") {
+            let draft = tab_ids[2];
+            engine.execute_script_tab(draft, "const field = document.createElement('textarea');document.body.append(field);field.value='draft';window.reportProbe('draft',1)")?;
+            if server.wait("draft", 8).is_none() {
+                return Err(crate::core::error::NexoraError::Engine("Draft setup failed".into()));
+            }
+            pump_messages_for(Duration::from_secs(78));
+            if !servo.has_tab_view(draft) || !servo.has_tab_view(issues_tab) {
+                return Err(crate::core::error::NexoraError::Engine("Draft or foreground tab was discarded".into()));
+            }
+            engine.execute_script_tab(draft, "window.reportProbe('kept', Number(document.querySelector('textarea')?.value==='draft'))")?;
+            if server.wait("kept", 8).and_then(|v| v.first().copied()) != Some(1.) {
+                return Err(crate::core::error::NexoraError::Engine("Lost background draft".into()));
+            }
+            let sample = sample_tree_memory();
+            eprintln!("After idle: {} children, {:.1} MiB working set", sample.2, (sample.0 + sample.1) as f64 / 1048576.);
+            settled = Some(sample);
+        }
+    }
     for &tid in &tab_ids {
         engine.close_tab_view(tid);
     }
@@ -629,6 +691,12 @@ pub fn measure_engine_baseline(mode: StreamingEngineMode, server: &BenchmarkFixt
         memory_host_mb,
         memory_children_mb,
         memory_total_mb,
+        private_commit_mib: private_bytes.map(|bytes| bytes as f64 / 1048576.0),
+        settled_working_set_mib: settled.map(|(host, children, _, _)| (host + children) as f64 / 1048576.),
+        settled_private_commit_mib: settled.and_then(|(_, _, _, bytes)| bytes).map(|b| b as f64 / 1048576.),
+        settled_child_count: settled.map(|(_, _, count, _)| count),
+        switch_median_ms: sorted.get(sorted.len()/2).copied(),
+        switch_stalls_over_250ms: (!sorted.is_empty()).then(|| sorted.iter().filter(|&&ms| ms > 250.).count()),
         child_process_count: child_count,
         checks,
     })

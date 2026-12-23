@@ -983,7 +983,7 @@ impl UltralightBackend {
                         as *mut crate::browser::host_window::WindowContext;
                     if !ptr.is_null() {
                         if let Some(tab) = (*ptr).tab_manager.borrow().get_tab(id) {
-                            return tab.is_pinned || tab.is_playing_audio || tab.has_active_pip;
+                            return !tab.can_be_suspended();
                         }
                     }
                 }
