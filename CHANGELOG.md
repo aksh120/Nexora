@@ -9,6 +9,11 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.2.4] — Website permissions
+
+- In Standard, open Menu → Website permissions to review saved rules or change camera, microphone, location, notification, autoplay and clipboard access for the current site. Reset one rule or all rules for an origin.
+- This manages WebView2 permission requests. Optional engines use their runtime policies. Private requests bypass saved Nexora grants.
+
 ## [0.2.3] — Per-site engine selection
 
 - Use Menu → Website engine on a public HTTP(S) tab to remember a host and open it with the chosen engine. The main address bar applies saved choices to direct destinations. Clear a choice with Use browser default.

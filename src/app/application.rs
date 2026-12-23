@@ -137,9 +137,8 @@ impl Application {
         // strictly associate with Nexora and show the official Nexora icon without duplication.
         #[cfg(windows)]
         unsafe {
-            use windows::core::w;
             use windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
-            let app_id = w!("Nexora.Browser.App.1");
+            let app_id = windows::core::w!("Nexora.Browser.App.1");
             if let Err(e) = SetCurrentProcessExplicitAppUserModelID(app_id) {
                 log::warn!("Could not set explicit AppUserModelID: {}", e);
             } else {
@@ -174,7 +173,6 @@ impl Application {
     fn acquire_single_instance_lock() -> Result<windows::Win32::Foundation::HANDLE> {
         #[cfg(windows)]
         {
-            use windows::core::w;
             use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
             use windows::Win32::System::Threading::CreateMutexW;
 

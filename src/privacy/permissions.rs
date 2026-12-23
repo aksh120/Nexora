@@ -97,7 +97,7 @@ impl PermissionsManager {
         if let Some(scheme_idx) = trimmed.find("://") {
             let scheme = &trimmed[..scheme_idx];
             let rest = &trimmed[scheme_idx + 3..];
-            let host_and_port = match rest.find('/') {
+            let host_and_port = match rest.find(['/', '?', '#']) {
                 Some(slash_idx) => &rest[..slash_idx],
                 None => rest,
             };
@@ -235,6 +235,7 @@ mod tests {
 
     #[test]
     fn test_normalize_origin() {
+        assert_eq!(PermissionsManager::normalize_origin("https://Site.test?query"), "https://site.test");
         assert_eq!(
             PermissionsManager::normalize_origin("https://www.youtube.com/watch?v=123"),
             "https://www.youtube.com"

@@ -45,7 +45,7 @@ fn process_stats(pid: u32) -> String {
 
 impl HostWindow {
     // Return a one-based selection. No model borrow crosses the nested message loop.
-    unsafe fn choose(hwnd: HWND, heading: &str, items: &[String]) -> usize {
+    pub(super) unsafe fn choose(hwnd: HWND, heading: &str, items: &[String]) -> usize {
         use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, MF_GRAYED};
         let Ok(menu) = CreatePopupMenu() else {
             return 0;
@@ -470,6 +470,95 @@ impl HostWindow {
             if cfg.save(&paths.app_data_dir).is_ok() {
                 (*ptr).site_modes = cfg.site_modes;
                 Self::route_site(ptr, &url);
+            }
+        }
+    }
+}
+
+impl HostWindow {
+    pub(super) unsafe fn permission_center(hwnd: HWND, ptr: *mut WindowContext) {
+        use crate::privacy::{
+            PermissionKind as Kind, PermissionState as State, PermissionsManager as Manager,
+        };
+        if !matches!((*ptr).webview.as_deref(), Some(BrowserEngine::WebView2(_))) {
+            Self::choose(hwnd, "Site rules require Standard (WebView2)", &[]);
+            return;
+        }
+        let Ok(db) = crate::storage::db::shared_db() else {
+            return;
+        };
+        let mgr = Manager::new(db);
+        let current = (*ptr)
+            .tab_manager
+            .borrow()
+            .get_active_tab()
+            .filter(|t| !t.is_private && site_key(&t.url).is_some())
+            .map(|t| Manager::normalize_origin(&t.url));
+        let mut origins = mgr
+            .get_all_permissions()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|p| p.origin)
+            .filter(|s| site_key(s).is_some())
+            .collect::<Vec<_>>();
+        origins.sort();
+        origins.dedup();
+        if let Some(origin) = current {
+            origins.retain(|s| s != &origin);
+            origins.insert(0, origin);
+        }
+        let heading = if origins.is_empty() {
+            "No saved rules · Open a public website"
+        } else {
+            "Website permissions"
+        };
+        let index = Self::choose(hwnd, heading, &origins);
+        let Some(origin) = origins.get(index.wrapping_sub(1)) else {
+            return;
+        };
+        let kinds = [
+            Kind::Camera,
+            Kind::Microphone,
+            Kind::Geolocation,
+            Kind::Notifications,
+            Kind::Autoplay,
+            Kind::ClipboardRead,
+        ];
+        loop {
+            let mut rows = kinds
+                .iter()
+                .map(|&kind| {
+                    format!(
+                        "{}\t{}",
+                        kind.as_str(),
+                        mgr.get_permission(origin, kind)
+                            .map(|s| s.as_str())
+                            .unwrap_or("Unavailable")
+                    )
+                })
+                .collect::<Vec<_>>();
+            rows.push("Reset site permissions".into());
+            let n = Self::choose(hwnd, origin, &rows);
+            let outcome = if n == rows.len() {
+                mgr.clear_all_for_origin(origin)
+            } else if let Some(&kind) = kinds.get(n.wrapping_sub(1)) {
+                match Self::choose(
+                    hwnd,
+                    &format!("{} · {}", origin, kind.as_str()),
+                    &["Block", "Ask", "Allow", "Reset to default"].map(String::from),
+                ) {
+                    1 => mgr.set_permission(origin, kind, State::Block),
+                    2 => mgr.set_permission(origin, kind, State::Prompt),
+                    3 => mgr.set_permission(origin, kind, State::Allow),
+                    4 => mgr.clear_permission(origin, kind),
+                    _ => continue,
+                }
+            } else {
+                return;
+            };
+            if outcome.is_err() {
+                Self::choose(hwnd, "Unable to save permission", &[]);
+                return;
             }
         }
     }

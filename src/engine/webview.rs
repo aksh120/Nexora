@@ -1704,7 +1704,11 @@ impl WebViewEngine {
                                 _ => crate::privacy::PermissionState::Prompt,
                             };
 
-                            let state = if let Ok(conn) = crate::storage::db::shared_db() {
+                            let ctx = windows::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(hwnd_parent,
+                                windows::Win32::UI::WindowsAndMessaging::GWLP_USERDATA) as *mut crate::browser::host_window::WindowContext;
+                            let private = ctx.is_null() || (*ctx).tab_manager.try_borrow().ok()
+                                .is_none_or(|tabs| tabs.get_tab(tab_id).is_none_or(|tab|tab.is_private));
+                            let state = if private { default_state } else if let Ok(conn) = crate::storage::db::shared_db() {
                                 let mgr = crate::privacy::PermissionsManager::new(conn);
                                 mgr.get_permission(&origin, perm_type).unwrap_or(default_state)
                             } else {

@@ -1213,6 +1213,7 @@ impl HostWindow {
                                 let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, PCWSTR::null());
                                 let _ = AppendMenuW(hmenu, MF_STRING, IDM_SETTINGS, w!("Settings\tCtrl+,"));
                                 let _ = AppendMenuW(hmenu, MF_STRING, IDM_DIAGNOSTICS, w!("Diagnostics\tCtrl+Shift+D"));
+                                let _ = AppendMenuW(hmenu, MF_STRING, 5024, w!("Website permissions"));
                                 let _ = AppendMenuW(hmenu, MF_STRING, 5023, w!("Website engine"));
                                 let _ = AppendMenuW(hmenu, MF_STRING, 5022, w!("Media controls"));
                                 let _ = AppendMenuW(hmenu, MF_STRING, 5021, w!("Performance profile"));
@@ -1301,6 +1302,7 @@ impl HostWindow {
                                     5021 => Self::profiles(hwnd, ptr),
                                     5022 => Self::media_controls(hwnd, ptr),
                                     5023 => Self::engines(hwnd, ptr),
+                                    5024 => Self::permission_center(hwnd, ptr),
                                     IDM_DIAGNOSTICS => {
                                         if let Some(ref webview) = (*ptr).webview {
                                             let _ = webview.navigate("nexora://diagnostics");
@@ -2625,6 +2627,13 @@ impl HostWindow {
 
     unsafe fn show_permissions_menu(hwnd: HWND, ptr: *mut WindowContext) {
         if ptr.is_null() { return; }
+        if (*ptr).tab_manager.borrow().get_active_tab().is_some_and(|t| t.is_private) {
+            Self::choose(hwnd,"Private tabs do not save permission rules",&[]);
+            return;
+        }
+        if !matches!((*ptr).webview.as_deref(),Some(BrowserEngine::WebView2(_))) {
+            Self::permission_center(hwnd,ptr); return;
+        }
         let omni = (*ptr).layout.omnibox_rect();
         let mut pt = POINT { x: omni.0 + 8, y: omni.1 + omni.3 };
         let _ = ClientToScreen(hwnd, &mut pt);
