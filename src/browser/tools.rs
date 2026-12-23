@@ -1,0 +1,228 @@
+//! Native tools shared by the three browser modes.
+use super::*;
+
+fn menu_text(title: &str) -> String {
+    title
+        .chars()
+        .filter(|c| {
+            !c.is_control() && !matches!(*c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        })
+        .take(52)
+        .collect::<String>()
+        .replace('&', "&&")
+}
+
+#[test]
+fn menu_labels_cannot_insert_shortcuts() {
+    assert_eq!(menu_text("A&B\tCtrl+T\n"), "A&&BCtrl+T");
+}
+
+fn process_stats(pid: u32) -> String {
+    use windows::Win32::Foundation::{CloseHandle, FILETIME};
+    use windows::Win32::System::Threading::{
+        GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    let Some(mib) = crate::performance::memory::renderer_private_mib(pid) else {
+        return "Unavailable".into();
+    };
+    let mut stats = format!("PID {pid} · {mib} MiB private");
+    unsafe {
+        if let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
+            let [mut start, mut end, mut kernel, mut user] = [FILETIME::default(); 4];
+            if GetProcessTimes(handle, &mut start, &mut end, &mut kernel, &mut user).is_ok() {
+                let ticks =
+                    |v: FILETIME| ((v.dwHighDateTime as u64) << 32) | v.dwLowDateTime as u64;
+                stats.push_str(&format!(
+                    " · {:.1}s CPU",
+                    (ticks(kernel) + ticks(user)) as f64 / 1e7
+                ));
+            }
+            let _ = CloseHandle(handle);
+        }
+    }
+    stats
+}
+
+impl HostWindow {
+    // Return a one-based selection. No model borrow crosses the nested message loop.
+    unsafe fn choose(hwnd: HWND, heading: &str, items: &[String]) -> usize {
+        use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, MF_GRAYED};
+        let Ok(menu) = CreatePopupMenu() else {
+            return 0;
+        };
+        let _ = AppendMenuW(menu, MF_GRAYED, 0, &windows::core::HSTRING::from(heading));
+        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+        for (i, item) in items.iter().enumerate() {
+            let _ = AppendMenuW(
+                menu,
+                MF_STRING,
+                i + 1,
+                &windows::core::HSTRING::from(item.as_str()),
+            );
+        }
+        let mut pt = windows::Win32::Foundation::POINT::default();
+        let _ = GetCursorPos(&mut pt);
+        let cmd = TrackPopupMenuEx(
+            menu,
+            TPM_RETURNCMD.0 | TPM_NONOTIFY.0,
+            pt.x,
+            pt.y,
+            hwnd,
+            None,
+        );
+        let _ = DestroyMenu(menu);
+        cmd.0 as usize
+    }
+
+    pub(super) unsafe fn tasks(hwnd: HWND, ptr: *mut WindowContext) {
+        loop {
+            let mut rows = vec!["Refresh snapshot".to_string()];
+            let mut ids = Vec::new();
+            for tab in (*ptr)
+                .tab_manager
+                .borrow()
+                .tabs()
+                .iter()
+                .filter(|t| !t.is_private)
+            {
+                let id = tab.id;
+                let renderer = match (*ptr).webview.as_deref() {
+                    Some(BrowserEngine::Servo(s)) => s.tab_pid(id),
+                    Some(BrowserEngine::Ultralight(u)) => u.media.get().and_then(|s| s.tab_pid(id)),
+                    _ => None,
+                };
+                let usage = if tab.is_suspended() {
+                    "Suspended".into()
+                } else if let Some(pid) = renderer {
+                    format!("Servo · {}", process_stats(pid))
+                } else {
+                    "Shared or unavailable".into()
+                };
+                let audio = if tab.is_muted {
+                    " · Muted"
+                } else if tab.media_active || tab.is_playing_audio {
+                    " · Playing"
+                } else {
+                    ""
+                };
+                rows.push(format!(
+                    "#{} {}{}\t{}",
+                    id,
+                    menu_text(&tab.title),
+                    audio,
+                    usage
+                ));
+                ids.push(id);
+            }
+            let cmd = Self::choose(
+                hwnd,
+                &format!("Task manager · Host {}", process_stats(std::process::id())),
+                &rows,
+            );
+            if cmd == 1 {
+                continue;
+            }
+            let Some(&id) = ids.get(cmd.wrapping_sub(2)) else {
+                return;
+            };
+            match Self::choose(
+                hwnd,
+                &format!("Tab #{id}"),
+                &[
+                    "Switch to tab".into(),
+                    "Mute / unmute".into(),
+                    "Suspend idle tab".into(),
+                ],
+            ) {
+                1 => Self::select_tab(hwnd, ptr, id),
+                2 => Self::mute_id(hwnd, ptr, id),
+                3 => {
+                    if let Some(engine) = (*ptr).webview.as_ref() {
+                        if !engine.protects_background_work(id)
+                            && (*ptr).tab_manager.borrow_mut().suspend_tab(id)
+                        {
+                            engine.suspend_tab_view(id);
+                            let _ = InvalidateRect(hwnd, None, false);
+                        }
+                    }
+                }
+                _ => continue,
+            }
+            return;
+        }
+    }
+
+    unsafe fn mute_id(hwnd: HWND, ptr: *mut WindowContext, id: usize) {
+        let muted = (*ptr).tab_manager.borrow_mut().toggle_tab_mute(id);
+        if let (Some(engine), Some(on)) = (&(*ptr).webview, muted) {
+            engine.set_tab_muted(id, on);
+            let _ = InvalidateRect(hwnd, None, false);
+        }
+    }
+}
+
+impl HostWindow {
+    pub(super) unsafe fn select_tab(hwnd: HWND, ptr: *mut WindowContext, id: usize) {
+        let mut tabs = (*ptr).tab_manager.borrow_mut();
+        let was_suspended = tabs.get_tab(id).map(|t| t.is_suspended()).unwrap_or(false);
+        if tabs.switch_tab(id) {
+            if let Some(active) = tabs.get_active_tab() {
+                let url = active.url.clone();
+                let title = active.title.clone();
+                let tab_zoom = active.zoom_factor;
+                let tab_muted = active.is_muted;
+                drop(tabs);
+                if was_suspended {
+                    log::info!(
+                        "Waking suspended/lazy tab #{} and navigating to {}",
+                        id,
+                        url
+                    );
+                }
+
+                // Update bookmark star state for switched tab
+                Self::refresh_bookmark(hwnd, &url);
+
+                if let Some(ref mut chrome) = (*ptr).chrome {
+                    chrome.set_omnibox_text(&url);
+                    chrome.set_is_bookmarked(false);
+                }
+                (*ptr).sync_tab_loader(hwnd, id);
+
+                // Update window title immediately to this tab's own title
+                let full_title = format!("{} - Nexora", title);
+                let wide_title: Vec<u16> = full_title
+                    .encode_utf16()
+                    .chain(std::iter::once(0))
+                    .collect();
+                let _ = windows::Win32::UI::WindowsAndMessaging::SetWindowTextW(
+                    hwnd,
+                    windows::core::PCWSTR(wide_title.as_ptr()),
+                );
+
+                // Instant multi-controller visibility switch (< 15ms)
+                let (x, y, w, h) = (*ptr).current_webview_rect();
+                let bounds = RECT {
+                    left: x,
+                    top: y,
+                    right: x + w,
+                    bottom: y + h,
+                };
+                let t0 = std::time::Instant::now();
+                if let Some(ref webview) = (*ptr).webview {
+                    Self::activate_tab(hwnd, webview, id, bounds);
+                    let _ = webview.set_tab_zoom(id, tab_zoom);
+                    webview.set_tab_muted(id, tab_muted);
+                }
+                let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
+                log::info!(
+                    "[Tab Switch] Switched to tab #{} in {:.2} ms (instant persistent view)",
+                    id,
+                    elapsed_ms
+                );
+
+                let _ = InvalidateRect(hwnd, None, false);
+            }
+        }
+    }
+}

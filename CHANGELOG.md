@@ -9,6 +9,11 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.2.0] — Browser task manager
+
+- Open Menu → Task manager to inspect non-private tabs, playback and suspension state. Select a tab to switch, toggle mute or suspend eligible background work.
+- Refresh the snapshot for host and individual Servo process private commit and cumulative CPU time. Shared resources are not divided among tabs.
+
 ## [0.1.13] — Site diagnostics and renderer recovery
 
 - Explain WebView2 DNS, timeout, connection and expired certificate errors in tab activity. Exclude canceled navigations and private tabs from failure reporting.

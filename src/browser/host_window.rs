@@ -252,6 +252,9 @@ pub struct HostWindow {
 const WM_BOOKMARK_READY: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 107;
 static BOOKMARK_REV: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
+#[path = "tools.rs"]
+mod tools;
+
 impl HostWindow {
     pub(crate) fn refresh_bookmark(hwnd: HWND, url: &str) {
         use std::sync::{OnceLock, mpsc, atomic::Ordering::SeqCst};
@@ -1202,6 +1205,7 @@ impl HostWindow {
                                 let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, PCWSTR::null());
                                 let _ = AppendMenuW(hmenu, MF_STRING, IDM_SETTINGS, w!("Settings\tCtrl+,"));
                                 let _ = AppendMenuW(hmenu, MF_STRING, IDM_DIAGNOSTICS, w!("Diagnostics\tCtrl+Shift+D"));
+                                let _ = AppendMenuW(hmenu, MF_STRING, 5020, w!("Task manager"));
                                 let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, PCWSTR::null());
                                 let _ = AppendMenuW(hmenu, MF_STRING, IDM_EXIT, w!("Exit\tAlt+F4"));
 
@@ -1282,6 +1286,7 @@ impl HostWindow {
                                         );
                                         let _ = InvalidateRect(hwnd, None, false);
                                     }
+                                    5020 => Self::tasks(hwnd, ptr),
                                     IDM_DIAGNOSTICS => {
                                         if let Some(ref webview) = (*ptr).webview {
                                             let _ = webview.navigate("nexora://diagnostics");
@@ -1334,50 +1339,8 @@ impl HostWindow {
                                 }
                                 return LRESULT(0);
                             }
-                            let was_suspended = tabs.get_tab(id).map(|t| t.is_suspended()).unwrap_or(false);
-                            if tabs.switch_tab(id) {
-                                if let Some(active) = tabs.get_active_tab() {
-                                    let url = active.url.clone();
-                                    let title = active.title.clone();
-                                    let tab_zoom = active.zoom_factor;
-                                    let tab_muted = active.is_muted;
-                                    drop(tabs);
-                                    if was_suspended {
-                                        log::info!("Waking suspended/lazy tab #{} and navigating to {}", id, url);
-                                    }
-
-                                    // Update bookmark star state for switched tab
-                                    Self::refresh_bookmark(hwnd, &url);
-
-                                    if let Some(ref mut chrome) = (*ptr).chrome {
-                                        chrome.set_omnibox_text(&url);
-                                        chrome.set_is_bookmarked(false);
-                                    }
-                                    (*ptr).sync_tab_loader(hwnd, id);
-
-                                    // Update window title immediately to this tab's own title
-                                    let full_title = format!("{} - Nexora", title);
-                                    let wide_title: Vec<u16> = full_title.encode_utf16().chain(std::iter::once(0)).collect();
-                                    let _ = windows::Win32::UI::WindowsAndMessaging::SetWindowTextW(
-                                        hwnd,
-                                        windows::core::PCWSTR(wide_title.as_ptr()),
-                                    );
-
-                                    // Instant multi-controller visibility switch (< 15ms)
-                                    let (x, y, w, h) = (*ptr).current_webview_rect();
-                                    let bounds = RECT { left: x, top: y, right: x + w, bottom: y + h };
-                                    let t0 = std::time::Instant::now();
-                                    if let Some(ref webview) = (*ptr).webview {
-                                        Self::activate_tab(hwnd, webview, id, bounds);
-                                        let _ = webview.set_tab_zoom(id, tab_zoom);
-                                        webview.set_tab_muted(id, tab_muted);
-                                    }
-                                    let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
-                                    log::info!("[Tab Switch] Switched to tab #{} in {:.2} ms (instant persistent view)", id, elapsed_ms);
-
-                                    let _ = InvalidateRect(hwnd, None, false);
-                                }
-                            }
+                            drop(tabs);
+                            Self::select_tab(hwnd, ptr, id);
                         }
                         ChromeHitResult::TabAudio(id) => {
                             let mut tabs = (*ptr).tab_manager.borrow_mut();
