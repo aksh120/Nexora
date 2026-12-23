@@ -9,6 +9,12 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.1.11] — Navigation and tab switching
+
+- Move automatic bookmark checks off the UI thread and discard superseded results.
+- Wake the Servo monitor on tab activation and avoid rewriting the address bar for title-only changes.
+- Hide the previous WebView2 origin while a new controller starts. Show a loading message or reload instructions in the exposed page area.
+
 ## [0.1.10] — Playback and media handoff
 
 - Keep responsive Servo child windows visible when the control connection stalls. Avoid replacing site playback methods and scanning the entire page on every mutation.

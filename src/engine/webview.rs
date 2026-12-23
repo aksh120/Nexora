@@ -207,10 +207,15 @@ impl WebViewEngine {
         Ok(())
     }
 
+    pub fn is_pending(&self, id: usize) -> bool { self.pending.borrow().contains_key(&id) }
+
     /// UI opens and restores must not nest a message loop inside a click handler.
     pub fn activate(&self, owner: &std::rc::Rc<crate::engine::BrowserEngine>, tab_id: usize, bounds: RECT) -> Result<()> {
         self.bounds.set(bounds);
         if self.has_tab_view(tab_id) { return self.switch_to_tab(tab_id, bounds); }
+        // Never leave the previous origin interactive under the new address.
+        self.hide_previous(tab_id);
+        unsafe { let _ = windows::Win32::Graphics::Gdi::InvalidateRect(self.hwnd, None, false); }
         if self.pending.borrow().contains_key(&tab_id) { return Ok(()); }
         let hwnd = self.hwnd;
         let ptr = unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(
@@ -1415,15 +1420,10 @@ impl WebViewEngine {
                                 }
 
                                 if is_active {
-                                    let is_bm = if !url_str.starts_with("nexora://") {
-                                        if let Ok(conn) = crate::storage::db::shared_db() {
-                                            let bm_mgr = crate::storage::BookmarkManager::new(conn);
-                                            bm_mgr.is_bookmarked(&url_str).unwrap_or(false)
-                                        } else { false }
-                                    } else { false };
+                                    crate::browser::HostWindow::refresh_bookmark(hwnd_parent, &url_str);
 
                                     if let Some(ref mut chrome) = (*ptr).chrome {
-                                        chrome.set_is_bookmarked(is_bm);
+                                        chrome.set_is_bookmarked(false);
                                     }
                                 }
 

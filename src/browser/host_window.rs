@@ -249,7 +249,34 @@ pub struct HostWindow {
     is_closing: Arc<AtomicBool>,
 }
 
+const WM_BOOKMARK_READY: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 107;
+static BOOKMARK_REV: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 impl HostWindow {
+    pub(crate) fn refresh_bookmark(hwnd: HWND, url: &str) {
+        use std::sync::{OnceLock, mpsc, atomic::Ordering::SeqCst};
+        static TX: OnceLock<mpsc::Sender<(usize, usize, String)>> = OnceLock::new();
+        let rev = BOOKMARK_REV.fetch_add(1, SeqCst).wrapping_add(1);
+        if url.is_empty() || url.starts_with("nexora://") || url == "about:blank" { return; }
+        let tx = TX.get_or_init(|| {
+            let (tx, rx) = mpsc::channel::<(usize, usize, String)>();
+            std::thread::spawn(move || {
+                for (window, revision, url) in rx {
+                    if BOOKMARK_REV.load(SeqCst) != revision { continue; }
+                    if let Ok(conn) = crate::storage::db::shared_db() {
+                        let marked = crate::storage::BookmarkManager::new(conn).is_bookmarked(&url).unwrap_or(false);
+                        unsafe {
+                            let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                                HWND(window as *mut _), WM_BOOKMARK_READY, WPARAM(revision), LPARAM(marked as isize));
+                        }
+                    }
+                }
+            });
+            tx
+        });
+        let _ = tx.send((hwnd.0 as usize, rev, url.to_owned()));
+    }
+
     pub fn new(
         title: &str,
         width: i32,
@@ -790,6 +817,20 @@ impl HostWindow {
                     if page.right > page.left && page.bottom > page.top {
                         let brush = CreateSolidBrush(ctx.theme.window_bg);
                         windows::Win32::Graphics::Gdi::FillRect(hdc, &page, brush);
+                        if let Some(BrowserEngine::WebView2(view)) = ctx.webview.as_deref() {
+                            if let Ok(tabs) = ctx.tab_manager.try_borrow() {
+                                if let Some(id) = tabs.active_tab_id().filter(|id| !view.has_tab_view(*id)) {
+                                    use windows::Win32::Graphics::Gdi::*;
+                                    let message = if view.is_pending(id) { "Loading page..." } else { "Page unavailable. Press Ctrl+R to retry." };
+                                    let mut text: Vec<u16> = message.encode_utf16().collect();
+                                    let (_, _, w, h) = ctx.current_webview_rect();
+                                    let mut area = RECT { left, top, right: left+w, bottom: top+h };
+                                    SetBkMode(hdc, TRANSPARENT);
+                                    SetTextColor(hdc, windows::Win32::Foundation::COLORREF(0x888888));
+                                    DrawTextW(hdc, &mut text, &mut area, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                                }
+                            }
+                        }
                         let _ = DeleteObject(brush);
                     }
                     if ps.rcPaint.top < top || ps.rcPaint.left < left {
@@ -1125,6 +1166,7 @@ impl HostWindow {
                             if !current_url.is_empty() && !current_url.starts_with("nexora://") && current_url != "about:blank" {
                                 if let Ok(conn) = crate::storage::db::shared_db() {
                                     let bm_mgr = crate::storage::BookmarkManager::new(conn);
+                                    BOOKMARK_REV.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                                     let is_bm = bm_mgr.is_bookmarked(&current_url).unwrap_or(false);
                                     if is_bm {
                                         let _ = bm_mgr.delete_bookmark_by_url(&current_url);
@@ -1305,16 +1347,11 @@ impl HostWindow {
                                     }
 
                                     // Update bookmark star state for switched tab
-                                    let is_bm = if !url.starts_with("nexora://") && url != "about:blank" && !url.is_empty() {
-                                        if let Ok(conn) = crate::storage::db::shared_db() {
-                                            let bm_mgr = crate::storage::BookmarkManager::new(conn);
-                                            bm_mgr.is_bookmarked(&url).unwrap_or(false)
-                                        } else { false }
-                                    } else { false };
+                                    Self::refresh_bookmark(hwnd, &url);
 
                                     if let Some(ref mut chrome) = (*ptr).chrome {
                                         chrome.set_omnibox_text(&url);
-                                        chrome.set_is_bookmarked(is_bm);
+                                        chrome.set_is_bookmarked(false);
                                     }
                                     (*ptr).sync_tab_loader(hwnd, id);
 
@@ -1369,16 +1406,11 @@ impl HostWindow {
                             }
 
                             if let Some((active_id, url, title)) = maybe_tab_info {
-                                let is_bm = if !url.starts_with("nexora://") && url != "about:blank" && !url.is_empty() {
-                                    if let Ok(conn) = crate::storage::db::shared_db() {
-                                        let bm_mgr = crate::storage::BookmarkManager::new(conn);
-                                        bm_mgr.is_bookmarked(&url).unwrap_or(false)
-                                    } else { false }
-                                } else { false };
+                                Self::refresh_bookmark(hwnd, &url);
 
                                 if let Some(ref mut chrome) = (*ptr).chrome {
                                     chrome.set_omnibox_text(&url);
-                                    chrome.set_is_bookmarked(is_bm);
+                                    chrome.set_is_bookmarked(false);
                                 }
 
                                 let full_title = format!("{} - Nexora", title);
@@ -1719,7 +1751,8 @@ impl HostWindow {
                                 if !current_url.is_empty() && !current_url.starts_with("nexora://") && current_url != "about:blank" {
                                     if let Ok(conn) = crate::storage::db::shared_db() {
                                         let bm_mgr = crate::storage::BookmarkManager::new(conn);
-                                        let is_bm = bm_mgr.is_bookmarked(&current_url).unwrap_or(false);
+                                        BOOKMARK_REV.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                                    let is_bm = bm_mgr.is_bookmarked(&current_url).unwrap_or(false);
                                         if is_bm {
                                             let _ = bm_mgr.delete_bookmark_by_url(&current_url);
                                             if let Some(ref mut chrome) = (*ptr).chrome {
@@ -2044,6 +2077,15 @@ impl HostWindow {
                 }
                 LRESULT(0)
             }
+            WM_BOOKMARK_READY => {
+                if !ptr.is_null() && wparam.0 == BOOKMARK_REV.load(std::sync::atomic::Ordering::SeqCst) {
+                    if let Some(ref mut chrome) = (*ptr).chrome {
+                        chrome.set_is_bookmarked(lparam.0 != 0);
+                        let _ = InvalidateRect(hwnd, None, false);
+                    }
+                }
+                LRESULT(0)
+            }
             WM_NEXORA_SYNC_TAB_META => {
                 if wparam.0 != 0 {
                     let meta = Box::from_raw(wparam.0 as *mut (String, String));
@@ -2075,8 +2117,9 @@ impl HostWindow {
                             }
                         }
                         if is_active {
-                            if !url.is_empty() {
-                                if let Some(ref chrome) = (*ptr).chrome {
+                            if url_changed {
+                                Self::refresh_bookmark(hwnd, &url);
+                                if let Some(ref mut chrome) = (*ptr).chrome {
                                     chrome.set_omnibox_text(&url);
                                 }
                             }

@@ -101,6 +101,7 @@ pub struct ServoTabShared {
     pub pending_url: Mutex<Option<String>>,
     pub closed: AtomicBool,
     pub is_active: AtomicBool,
+    monitor: std::sync::OnceLock<std::thread::Thread>,
     pub is_private: AtomicBool,
     pub muted: AtomicBool,
     pub zoom_bits: AtomicU64,
@@ -477,6 +478,7 @@ impl ServoBackend {
                     pending_url: Mutex::new(None),
                     closed: AtomicBool::new(true),
                     is_active: AtomicBool::new(make_active),
+            monitor: Default::default(),
                     is_private: AtomicBool::new(is_private),
                     muted: AtomicBool::new(ctx_muted),
                     zoom_bits: AtomicU64::new(ctx_zoom.to_bits()),
@@ -516,6 +518,7 @@ impl ServoBackend {
             pending_url: Mutex::new(None),
             closed: AtomicBool::new(false),
             is_active: AtomicBool::new(make_active),
+            monitor: Default::default(),
             is_private: AtomicBool::new(is_private),
             muted: AtomicBool::new(ctx_muted),
             zoom_bits: AtomicU64::new(ctx_zoom.to_bits()),
@@ -667,6 +670,7 @@ impl ServoBackend {
         let mut last_mute_applied = false;
         let mut last_zoom_applied = 1.0_f64;
         let mut poll_tick: u32 = 0;
+        let _ = shared_bg.monitor.set(std::thread::current());
         let mut was_active = false;
 
         while !shared_bg.closed.load(Ordering::SeqCst) {
@@ -696,7 +700,7 @@ impl ServoBackend {
             let activated = is_active && !was_active;
             was_active = is_active;
             if !activated && last_poll.elapsed() < interval {
-                std::thread::sleep(interval.saturating_sub(last_poll.elapsed()).min(Duration::from_millis(800)));
+                std::thread::park_timeout(interval.saturating_sub(last_poll.elapsed()).min(Duration::from_millis(800)));
                 continue;
             }
             last_poll = Instant::now();
@@ -782,7 +786,7 @@ impl ServoBackend {
 
                     let cur_url = Self::unmap_url(bridge_port, &raw_u);
                     let url_changed = !cur_url.is_empty() && cur_url != last_url;
-                    let should_fetch_title = url_changed || last_title.is_empty() || (is_active && poll_tick % 3 == 0);
+                    let should_fetch_title = activated || url_changed || last_title.is_empty() || (is_active && poll_tick % 3 == 0);
                     let cur_title = if should_fetch_title {
                         wd_get_string(wd_port, &format!("/session/{}/title", sess_id)).unwrap_or_default()
                     } else {
@@ -1078,6 +1082,7 @@ impl ServoBackend {
                 entry.shared.last_active_secs.store(now, Ordering::Release);
                 entry.shared.safe_idle_secs.store(0, Ordering::Release);
                 entry.shared.is_active.store(id == tab_id, Ordering::Release);
+                if let Some(worker) = entry.shared.monitor.get() { worker.unpark(); }
             }
         }
         previous
