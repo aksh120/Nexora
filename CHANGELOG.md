@@ -9,6 +9,11 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.2.1] — Performance profiles
+
+- Choose Menu → Performance profile to change the idle timeout and warm-tab budget immediately. Balanced follows your configured timeout. Performance keeps tabs ready for 30 minutes, Battery Saver uses two minutes and Streaming uses 15 minutes with extra protection for playback tabs.
+- Memory pressure can shorten these limits. Switching profiles preserves your custom timeout.
+
 ## [0.2.0] — Browser task manager
 
 - Open Menu → Task manager to inspect non-private tabs, playback and suspension state. Select a tab to switch, toggle mute or suspend eligible background work.

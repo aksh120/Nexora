@@ -138,6 +138,8 @@ pub struct NexoraConfig {
     pub theme: ThemeMode,
     pub hardware_acceleration: bool,
     pub smart_suspension: bool,
+    #[serde(default)]
+    pub profile: crate::browser::host_window::tools::Profile,
     pub suspension_timeout_minutes: u32,
     pub disk_cache_limit_mb: u32,
     pub media_cache_limit_mb: u32,
@@ -165,6 +167,7 @@ impl Default for NexoraConfig {
             theme: ThemeMode::System,
             hardware_acceleration: true,
             smart_suspension: true,
+            profile: Default::default(),
             suspension_timeout_minutes: 10,
             disk_cache_limit_mb: 256,
             media_cache_limit_mb: 128,

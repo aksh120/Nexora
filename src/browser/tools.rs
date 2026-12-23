@@ -226,3 +226,65 @@ impl HostWindow {
         }
     }
 }
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum Profile {
+    #[default]
+    Balanced,
+    Performance,
+    BatterySaver,
+    Streaming,
+}
+
+impl Profile {
+    pub(super) fn policy(self, base: u32) -> (u32, usize, u64) {
+        match self {
+            Self::Balanced => (base, 4, 90),
+            Self::Performance => (30, 8, 180),
+            Self::BatterySaver => (2, 1, 30),
+            Self::Streaming => (15, 5, 120),
+        }
+    }
+}
+
+#[test]
+fn profile_limits_preserve_custom_balanced_timeout() {
+    assert_eq!(Profile::Balanced.policy(7), (7, 4, 90));
+    assert!(Profile::Performance.policy(7).1 > Profile::BatterySaver.policy(7).1);
+    assert_eq!(Profile::Streaming.policy(7).2, 120);
+}
+
+impl HostWindow {
+    pub(super) unsafe fn profiles(hwnd: HWND, ptr: *mut WindowContext) {
+        let choices = [
+            Profile::Balanced,
+            Profile::Performance,
+            Profile::BatterySaver,
+            Profile::Streaming,
+        ];
+        let items = ["Balanced", "Performance", "Battery Saver", "Streaming"]
+            .iter()
+            .zip(choices)
+            .map(|(name, mode)| {
+                if mode == (*ptr).profile {
+                    format!("✓ {name}")
+                } else {
+                    name.to_string()
+                }
+            })
+            .collect::<Vec<_>>();
+        let index = Self::choose(hwnd, "Performance profile", &items);
+        let Some(&mode) = choices.get(index.wrapping_sub(1)) else {
+            return;
+        };
+        if let Ok(paths) = crate::app::application::ApplicationPaths::resolve() {
+            let mut cfg = crate::app::config::NexoraConfig::load_or_default(&paths.app_data_dir);
+            cfg.profile = mode;
+            if cfg.save(&paths.app_data_dir).is_ok() {
+                (*ptr).profile = mode;
+                (*ptr).suspension_engine.base_timeout_minutes =
+                    mode.policy(cfg.suspension_timeout_minutes).0;
+            }
+        }
+    }
+}

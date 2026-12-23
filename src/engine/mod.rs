@@ -120,11 +120,11 @@ impl BrowserEngine {
             Self::Ultralight(e) => {
                 let mut total = e.hibernate_idle_views(max_warm, min_idle_secs);
                 if let Some(media) = e.media.get() {
-                    total += media.hibernate_idle_tabs(1, min_idle_secs.min(45));
+                    total += media.hibernate_idle_tabs(if max_warm > 4 { 2 } else { 1 }, if max_warm > 4 { min_idle_secs } else { min_idle_secs.min(45) });
                 }
                 total
             }
-            Self::Servo(e) => e.hibernate_idle_tabs(max_warm.min(2), min_idle_secs.min(45)),
+            Self::Servo(e) => e.hibernate_idle_tabs((max_warm / 2).max(1), if max_warm > 4 { min_idle_secs } else { min_idle_secs.min(45) }),
         }
     }
 

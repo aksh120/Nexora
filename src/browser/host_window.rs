@@ -109,6 +109,7 @@ pub struct WindowContext {
     pub homepage: String,
     pub default_search_engine: String,
     pub is_closing: Arc<AtomicBool>,
+    profile: tools::Profile,
     pub suspension_engine: SmartSuspensionEngine,
     pub recovery_manager: Option<Arc<crate::storage::CrashRecoveryManager>>,
     pub pending_links: std::collections::VecDeque<(usize, String)>,
@@ -253,7 +254,7 @@ const WM_BOOKMARK_READY: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP +
 static BOOKMARK_REV: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 #[path = "tools.rs"]
-mod tools;
+pub mod tools;
 
 impl HostWindow {
     pub(crate) fn refresh_bookmark(hwnd: HWND, url: &str) {
@@ -436,7 +437,7 @@ impl HostWindow {
                 }
             }
             let memory_governor = crate::performance::pressure::MemoryGovernor::new(app_cfg.memory_governor);
-            let suspension_engine = SmartSuspensionEngine::new(suspension_timeout_minutes, smart_suspension);
+            let suspension_engine = SmartSuspensionEngine::new(app_cfg.profile.policy(suspension_timeout_minutes).0, smart_suspension);
             let omnibox_brush = CreateSolidBrush(theme.omnibox_bg);
 
             let context = Box::new(WindowContext {
@@ -448,6 +449,7 @@ impl HostWindow {
                 homepage: homepage.to_string(),
                 default_search_engine: default_search.to_string(),
                 is_closing: is_closing.clone(),
+                profile: app_cfg.profile,
                 suspension_engine,
                 recovery_manager: None,
                 session_manager: None,
@@ -1205,6 +1207,7 @@ impl HostWindow {
                                 let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, PCWSTR::null());
                                 let _ = AppendMenuW(hmenu, MF_STRING, IDM_SETTINGS, w!("Settings\tCtrl+,"));
                                 let _ = AppendMenuW(hmenu, MF_STRING, IDM_DIAGNOSTICS, w!("Diagnostics\tCtrl+Shift+D"));
+                                let _ = AppendMenuW(hmenu, MF_STRING, 5021, w!("Performance profile"));
                                 let _ = AppendMenuW(hmenu, MF_STRING, 5020, w!("Task manager"));
                                 let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, PCWSTR::null());
                                 let _ = AppendMenuW(hmenu, MF_STRING, IDM_EXIT, w!("Exit\tAlt+F4"));
@@ -1287,6 +1290,7 @@ impl HostWindow {
                                         let _ = InvalidateRect(hwnd, None, false);
                                     }
                                     5020 => Self::tasks(hwnd, ptr),
+                                    5021 => Self::profiles(hwnd, ptr),
                                     IDM_DIAGNOSTICS => {
                                         if let Some(ref webview) = (*ptr).webview {
                                             let _ = webview.navigate("nexora://diagnostics");
@@ -1330,7 +1334,7 @@ impl HostWindow {
                                 }
                             }
 
-                            let mut tabs = (*ptr).tab_manager.borrow_mut();
+                            let tabs = (*ptr).tab_manager.borrow();
                             let current_active = tabs.active_tab_id();
                             if current_active == Some(id) {
                                 drop(tabs);
@@ -1877,7 +1881,8 @@ impl HostWindow {
                     let mut tabs = (*ptr).tab_manager.borrow_mut();
                     if let Some(engine) = (*ptr).webview.as_ref() {
                         for tab in tabs.tabs_mut() {
-                            tab.preserve_background_work = engine.protects_background_work(tab.id);
+                            tab.preserve_background_work = engine.protects_background_work(tab.id)
+                                || ((*ptr).profile == tools::Profile::Streaming && tab.playback.is_some());
                         }
                     }
                     let reclaimed = (*ptr).memory_governor.check_and_reclaim(&mut tabs);
@@ -1952,7 +1957,10 @@ impl HostWindow {
                                 }
                             }
                         }
-                        let (max_warm, min_idle_secs) = if critical { (2, 30) } else { (4, 90) };
+                        let (max_warm, min_idle_secs) = if critical { (2, 30) } else {
+                            let (_, budget, idle) = (*ptr).profile.policy(0);
+                            (budget, idle)
+                        };
                         let _ = webview.hibernate_idle_tabs(max_warm, min_idle_secs);
                     }
 
