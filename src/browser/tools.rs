@@ -355,3 +355,122 @@ impl HostWindow {
         }
     }
 }
+
+use crate::app::config::StreamingEngineMode as Mode;
+
+fn site_key(url: &str) -> Option<String> {
+    let rest = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))?;
+    let host = rest.split(['/', '?', '#']).next()?;
+    if host.is_empty()
+        || !host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b".-:".contains(&b))
+    {
+        return None;
+    }
+    Some(host.to_ascii_lowercase())
+}
+
+#[test]
+fn routing_uses_exact_authority_only() {
+    assert_eq!(
+        site_key("https://News.test:443/path?q").unwrap(),
+        "news.test:443"
+    );
+    assert_eq!(site_key("http://a.test?next=b.test").unwrap(), "a.test");
+    for bad in [
+        "https://a.test@other.test",
+        "https:///bad",
+        "nexora://settings",
+        "https://bad\\host",
+    ] {
+        assert!(site_key(bad).is_none());
+    }
+}
+
+impl HostWindow {
+    pub(super) unsafe fn route_site(ptr: *mut WindowContext, url: &str) -> bool {
+        if crate::app::application::site_mode().is_some()
+            || !crate::app::application::valid_launch_url(url)
+            || (*ptr)
+                .tab_manager
+                .borrow()
+                .get_active_tab()
+                .is_none_or(|t| t.is_private)
+        {
+            return false;
+        }
+        let Some(key) = site_key(url) else {
+            return false;
+        };
+        let Some(&mode) = (*ptr).site_modes.get(&key) else {
+            return false;
+        };
+        if mode == (*ptr).streaming_engine_mode
+            || (mode == Mode::Standard && (*ptr).streaming_engine_mode == Mode::Ultralight)
+        {
+            return false;
+        }
+        let arg = match mode {
+            Mode::Standard => "--site-standard",
+            Mode::Ultralight => "--site-ultralight",
+            Mode::Servo => "--site-servo",
+        };
+        std::env::current_exe()
+            .and_then(|exe| std::process::Command::new(exe).arg(arg).arg(url).spawn())
+            .is_ok()
+    }
+
+    pub(super) unsafe fn engines(hwnd: HWND, ptr: *mut WindowContext) {
+        let Some(url) = (*ptr)
+            .tab_manager
+            .borrow()
+            .get_active_tab()
+            .filter(|t| !t.is_private)
+            .map(|t| t.url.clone())
+        else {
+            return;
+        };
+        let Some(key) = site_key(&url) else {
+            Self::choose(hwnd, "Open a website to set its engine", &[]);
+            return;
+        };
+        if crate::app::application::site_mode().is_some() {
+            Self::choose(hwnd, "Manage engine choices in the main window", &[]);
+            return;
+        }
+        let mut modes = vec![None, Some(Mode::Ultralight), Some(Mode::Servo)];
+        if (*ptr).streaming_engine_mode != Mode::Ultralight {
+            modes.insert(1, Some(Mode::Standard));
+        }
+        let current = (*ptr).site_modes.get(&key).copied();
+        let items = modes
+            .iter()
+            .map(|m| {
+                format!(
+                    "{}{}",
+                    if *m == current { "✓ " } else { "" },
+                    m.map(|v| v.display_name()).unwrap_or("Use browser default")
+                )
+            })
+            .collect::<Vec<_>>();
+        let n = Self::choose(hwnd, &format!("Website engine · {key}"), &items);
+        let Some(choice) = modes.get(n.wrapping_sub(1)) else {
+            return;
+        };
+        if let Ok(paths) = crate::app::application::ApplicationPaths::resolve() {
+            let mut cfg = crate::app::config::NexoraConfig::load_or_default(&paths.app_data_dir);
+            if let Some(mode) = choice {
+                cfg.site_modes.insert(key, *mode);
+            } else {
+                cfg.site_modes.remove(&key);
+            }
+            if cfg.save(&paths.app_data_dir).is_ok() {
+                (*ptr).site_modes = cfg.site_modes;
+                Self::route_site(ptr, &url);
+            }
+        }
+    }
+}

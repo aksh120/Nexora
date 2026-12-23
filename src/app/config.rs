@@ -146,6 +146,8 @@ pub struct NexoraConfig {
     pub ad_block_enabled: bool,
     pub tracker_protection_enabled: bool,
     #[serde(default)]
+    pub site_modes: std::collections::BTreeMap<String,StreamingEngineMode>,
+    #[serde(default)]
     pub streaming_engine_mode: StreamingEngineMode,
     #[serde(default)]
     pub vertical_tabs: bool,
@@ -173,6 +175,7 @@ impl Default for NexoraConfig {
             media_cache_limit_mb: 128,
             ad_block_enabled: true,
             tracker_protection_enabled: true,
+            site_modes: Default::default(),
             streaming_engine_mode: StreamingEngineMode::Standard,
             vertical_tabs: false,
             vertical_tabs_collapsed: false,

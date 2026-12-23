@@ -125,6 +125,7 @@ pub struct WindowContext {
     pub drag_tab_idx: Option<usize>,
     pub hovered_tab_id: Option<usize>,
     pub hover_timer_active: bool,
+    site_modes: std::collections::BTreeMap<String,crate::app::config::StreamingEngineMode>,
     pub streaming_engine_mode: crate::app::config::StreamingEngineMode,
     pub is_interactive_resizing: bool,
     pub last_resize_time: Option<std::time::Instant>,
@@ -300,7 +301,7 @@ impl HostWindow {
                 .map_err(|e| NexoraError::Win32(format!("Failed to get module handle: {}", e)))?
                 .into();
 
-            let class_name = w!("NexoraBrowserHostWindowClass");
+            let class_name = crate::app::application::window_class();
 
             // Window background brush
             let bg_brush: HBRUSH = CreateSolidBrush(theme.window_bg);
@@ -465,6 +466,7 @@ impl HostWindow {
                 drag_tab_idx: None,
                 hovered_tab_id: None,
                 hover_timer_active: false,
+                site_modes: app_cfg.site_modes,
                 streaming_engine_mode,
                 is_interactive_resizing: false,
                 last_resize_time: None,
@@ -621,6 +623,10 @@ impl HostWindow {
 
                         let Some(active_id) = (*ptr).tab_manager.borrow().active_tab_id() else { return };
                         let Some(webview) = (*ptr).webview.clone() else { return };
+                        if Self::route_site(ptr, &dest_url) {
+                            if let (Some(chrome),Some(tab)) = (&(*ptr).chrome,(*ptr).tab_manager.borrow().get_active_tab()) { chrome.set_omnibox_text(&tab.url); }
+                            return;
+                        }
                         if let Err(err) = webview.navigate_tab(active_id, &dest_url) {
                             log::error!("Navigation rejected for tab #{active_id}: {err}");
                             (*ptr).reset_loader(hwnd_parent);
@@ -1207,6 +1213,7 @@ impl HostWindow {
                                 let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, PCWSTR::null());
                                 let _ = AppendMenuW(hmenu, MF_STRING, IDM_SETTINGS, w!("Settings\tCtrl+,"));
                                 let _ = AppendMenuW(hmenu, MF_STRING, IDM_DIAGNOSTICS, w!("Diagnostics\tCtrl+Shift+D"));
+                                let _ = AppendMenuW(hmenu, MF_STRING, 5023, w!("Website engine"));
                                 let _ = AppendMenuW(hmenu, MF_STRING, 5022, w!("Media controls"));
                                 let _ = AppendMenuW(hmenu, MF_STRING, 5021, w!("Performance profile"));
                                 let _ = AppendMenuW(hmenu, MF_STRING, 5020, w!("Task manager"));
@@ -1293,6 +1300,7 @@ impl HostWindow {
                                     5020 => Self::tasks(hwnd, ptr),
                                     5021 => Self::profiles(hwnd, ptr),
                                     5022 => Self::media_controls(hwnd, ptr),
+                                    5023 => Self::engines(hwnd, ptr),
                                     IDM_DIAGNOSTICS => {
                                         if let Some(ref webview) = (*ptr).webview {
                                             let _ = webview.navigate("nexora://diagnostics");

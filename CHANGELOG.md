@@ -9,6 +9,11 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.2.3] — Per-site engine selection
+
+- Use Menu → Website engine on a public HTTP(S) tab to remember a host and open it with the chosen engine. The main address bar applies saved choices to direct destinations. Clear a choice with Use browser default.
+- A different engine opens a dedicated window with its own profile, cookies and session. Page links and redirects stay in their current engine. Private tabs bypass routing. Option 1 never routes to WebView2.
+
 ## [0.2.2] — Global media controls
 
 - Open Menu → Media controls to switch to a player, mute a tab, play, pause or seek ten seconds in either direction. Pause all targets non-private tabs.

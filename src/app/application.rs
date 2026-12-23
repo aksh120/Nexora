@@ -4,6 +4,26 @@ use directories::ProjectDirs;
 use crate::app::config::NexoraConfig;
 use crate::core::error::{NexoraError, Result};
 
+use crate::app::config::StreamingEngineMode as Mode;
+pub fn site_mode() -> Option<Mode> {
+    match std::env::args().nth(1).as_deref() {
+        Some("--site-standard") => Some(Mode::Standard),
+        Some("--site-ultralight") => Some(Mode::Ultralight),
+        Some("--site-servo") => Some(Mode::Servo),
+        _ => None
+    }
+}
+
+pub fn window_class() -> windows::core::PCWSTR {
+    use windows::core::w;
+    match site_mode() {
+        None => w!("NexoraBrowserHostWindowClass"),
+        Some(Mode::Standard) => w!("NexoraStandardSiteWindow"),
+        Some(Mode::Ultralight) => w!("NexoraUltralightSiteWindow"),
+        Some(Mode::Servo) => w!("NexoraServoSiteWindow"),
+    }
+}
+
 pub struct ApplicationPaths {
     pub app_data_dir: PathBuf,
     pub data_dir: PathBuf,
@@ -30,6 +50,10 @@ impl ApplicationPaths {
             let root = std::env::temp_dir().join(format!("nexora-tests-{}", std::process::id()));
             (root.join("config"), root.join("EngineData"))
         };
+        let (app_data_dir,engine_data_dir) = if let Some(mode) = site_mode() {
+            let profile = format!("Site-{mode:?}");
+            (app_data_dir.join(&profile),engine_data_dir.join(profile))
+        } else { (app_data_dir,engine_data_dir) };
         let data_dir = app_data_dir.join("Data");
         let logs_dir = app_data_dir.join("Logs");
 
@@ -78,7 +102,7 @@ fn forward_launch() {
     use windows::Win32::Foundation::{WPARAM, LPARAM};
     for _ in 0..50 {
         unsafe {
-            if let Ok(hwnd) = FindWindowW(windows::core::w!("NexoraBrowserHostWindowClass"), None) {
+            if let Ok(hwnd) = FindWindowW(window_class(), None) {
                 if IsIconic(hwnd).as_bool() { let _ = ShowWindowAsync(hwnd, SW_RESTORE); }
                 let _ = SetForegroundWindow(hwnd);
                 if let Some(url) = launch_url() {
@@ -137,7 +161,8 @@ impl Application {
 
 
         // Load configuration
-        let config = NexoraConfig::load_or_default(&paths.app_data_dir);
+        let mut config = NexoraConfig::load_or_default(&paths.app_data_dir);
+        if let Some(mode) = site_mode() {config.streaming_engine_mode = mode;}
 
         Ok(Self {
             paths,
@@ -154,7 +179,8 @@ impl Application {
             use windows::Win32::System::Threading::CreateMutexW;
 
             unsafe {
-                let mutex_name = w!("Local\\NexoraBrowserSingleInstanceMutex");
+                let name = windows::core::HSTRING::from(format!("Local\\NexoraBrowserSingleInstanceMutex{}",site_mode().map(|m|format!("{m:?}")).unwrap_or_default()));
+                let mutex_name = windows::core::PCWSTR(name.as_ptr());
                 let handle = CreateMutexW(None, true, mutex_name)
                     .map_err(|e| NexoraError::Win32(format!("Failed to create single-instance mutex: {}", e)))?;
 
