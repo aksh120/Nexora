@@ -2,6 +2,7 @@
 pub mod crash_handler;
 pub mod servo_backend;
 pub mod servo_embed;
+pub mod servo_policy;
 pub mod ultralight_backend;
 pub mod web_polyfills;
 pub mod webview;

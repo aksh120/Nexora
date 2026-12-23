@@ -601,6 +601,14 @@ impl DiagnosticsUi {
                     <span class="diag-value"><span class="badge">{streaming_engine_mode}</span></span>
                 </div>
                 <div class="diag-row">
+                    <span class="diag-label">Servo backend in this build</span>
+                    <span class="diag-value">servoshell · Separate process</span>
+                </div>
+                <div class="diag-row">
+                    <span class="diag-label">Native Servo migration</span>
+                    <span class="diag-value">{native_review}</span>
+                </div>
+                <div class="diag-row">
                     <span class="diag-label">GPU Adapter</span>
                     <span class="diag-value">{gpu_adapter}</span>
                 </div>
@@ -784,6 +792,7 @@ impl DiagnosticsUi {
             db_schema_version = snapshot.db_schema_version,
             wal_status = if snapshot.db_wal_active { "WAL enabled" } else { "WAL unavailable" },
             cache_limit_mb = snapshot.cache_limit_mb,
+            native_review = crate::engine::servo_policy::REVIEW.summary(),
             streaming_engine_mode = snapshot.streaming_engine_mode.as_str(),
             process_model_str = process_model_str,
             hw_accel_str = hw_accel_str,
@@ -853,6 +862,8 @@ mod tests {
         assert!(html.contains("Tab and Process State"));
         assert!(html.contains("Media and Hardware Acceleration"));
         assert!(html.contains("Browser Engine"));
+        assert!(html.contains("Native Servo migration"));
+        assert!(html.contains("Playback requirements unmet"));
         assert!(html.contains("Privacy and Local Storage"));
         assert!(html.contains("Copy JSON"));
         assert!(html.contains("Export Report"));

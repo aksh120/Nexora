@@ -9,6 +9,14 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.3.0] — Servo architecture review and diagnostics
+
+- Retain servoshell for Option 2 and Option 1 media. The native candidate lacks production isolation and playback support. Native compatibility and performance remain unverified.
+- Show the four migration requirements in Diagnostics and the actual process model in Settings. Use Task manager for memory measurements.
+- Separate the screenshot prototype from native qualification. Replace the fixed startup number with measured controller creation time and leave missing first-frame results empty.
+- Keep private launches on temporary storage and stop public renderer startup if its profile directory is unavailable.
+- Add a Windows GNU build helper for the standalone development probe. The installer excludes the probe and its build dependencies.
+
 ## [0.2.7] — Keyboard access and interface refinements
 
 - Use Ctrl+L or F6 to focus the address bar, Shift+Esc for Task manager and Ctrl+Shift+M for Media controls in browser chrome and Standard pages. Native menu commands remain available when a site or optional engine owns keyboard focus.

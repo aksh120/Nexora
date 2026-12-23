@@ -308,6 +308,7 @@ pub fn run_acceptance_suite(out_path: &Path) -> Result<AcceptanceReport> {
         StreamingEngineMode::Servo,
     )?;
     win2.init_chrome()?;
+    let controller_start = Instant::now();
     let eng2 = Rc::new(BrowserEngine::new_for_mode(
         StreamingEngineMode::Servo,
         win2.hwnd(),
@@ -315,6 +316,7 @@ pub fn run_acceptance_suite(out_path: &Path) -> Result<AcceptanceReport> {
         &format!("{}/shorts/1", base),
         bounds,
     )?);
+    let cropped_controller_creation_ms = controller_start.elapsed().as_secs_f64() * 1000.0;
     win2.set_webview(eng2.clone());
     win2.show();
     pump_messages_for(Duration::from_millis(2200));
@@ -409,8 +411,8 @@ pub fn run_acceptance_suite(out_path: &Path) -> Result<AcceptanceReport> {
         };
 
     // Measure cropped Servo baseline for comparison before closing
-    let (_, cropped_mem_b, _) = get_tree_memory();
-    let cropped_servo_memory_mb = cropped_mem_b as f64 / (1024.0 * 1024.0);
+    let (host_mem_b, cropped_mem_b, _) = get_tree_memory();
+    let cropped_servo_memory_mb = (host_mem_b + cropped_mem_b) as f64 / (1024.0 * 1024.0);
 
     for tid in [s1, s2_slow, s3_storage, s4_priv] {
         eng2.close_tab_view(tid);
@@ -422,7 +424,7 @@ pub fn run_acceptance_suite(out_path: &Path) -> Result<AcceptanceReport> {
     pump_messages_for(Duration::from_millis(200));
 
     // =========================================================================
-    // Phase 6: Direct Servo Embedding Prototype Comparison
+    // Phase 6: Compare two servoshell presentation paths
     // =========================================================================
     let toolchain = detect_native_build_toolchain();
     let tabs_p6 = Rc::new(RefCell::new(TabManager::new()));
@@ -449,9 +451,8 @@ pub fn run_acceptance_suite(out_path: &Path) -> Result<AcceptanceReport> {
         false,
     )?;
     let embed_startup_ms = embed_t0.elapsed().as_secs_f64() * 1000.0;
-    let first_t0 = Instant::now();
-    let _ready = proto.wait_until_ready(Duration::from_secs(16));
-    let embed_first_frame_ms = first_t0.elapsed().as_secs_f64() * 1000.0;
+    let ready = proto.wait_until_ready(Duration::from_secs(16));
+    let embed_first_frame_ms = ready.then(|| embed_t0.elapsed().as_secs_f64() * 1000.0);
 
     // Exercise scroll + DPI resize + crash recovery
     let scr_t0 = Instant::now();
@@ -498,20 +499,11 @@ pub fn run_acceptance_suite(out_path: &Path) -> Result<AcceptanceReport> {
         embed_crash_recovery_ms,
         embed_dpi_scale: dpi_scale,
         embed_memory_mb,
-        embed_separate_os_window_count: 0,
-        cropped_servo_startup_ms: 387.22,
+        prototype_backend: "servoshell WebDriver screenshot capture".into(),
+        native_review: crate::engine::servo_policy::REVIEW,
+        cropped_controller_creation_ms,
         cropped_servo_memory_mb,
-        recommendation: if toolchain.in_process_crate_buildable {
-            "In-process servo 0.8.0 WebViewDelegate available; promote native feature build.".into()
-        } else {
-            format!(
-                "Host lacks native C/C++/CMake/GStreamer SDK ({}); Phase 6 delivered live embedded offscreen surface (0 floating OS windows, {}x{} BGRA frames in {:.1}ms) plus 1:1 WebViewDelegate contract ready for MSVC+GStreamer build.",
-                toolchain.missing_requirements.join("; "),
-                frame.width,
-                frame.height,
-                frame.last_capture_ms
-            )
-        },
+        recommendation: crate::engine::servo_policy::REVIEW.recommendation(),
     };
 
     let all_passed = phase2_option1_mute_zoom_suspend_restore

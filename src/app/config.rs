@@ -31,10 +31,8 @@ pub enum StreamingEngineMode {
     /// Web Compatibility: ~65% (Basic HTML5/CSS, zero DRM, breaks heavy Google/Discord SPAs).
     #[serde(rename = "ultralight")]
     Ultralight,
-    /// Option 2: Servo (Pure Rust Web Engine):
+    /// Option 2: Servo via a standalone servoshell process per live tab.
     /// Highly parallel browser engine written in pure Rust with WebRender.
-    /// Base footprint: ~25 – 45 MB RAM (+40 – 60 MB binary footprint).
-    /// Web Compatibility: ~45% (Experimental CSS/DOM, pure memory-safe Rust core).
     #[serde(rename = "servo")]
     Servo,
 }
@@ -50,7 +48,7 @@ impl StreamingEngineMode {
         match self {
             Self::Standard => "Standard Multi-Controller Engine (Default)",
             Self::Ultralight => "Option 1: Ultralight (Lightweight WebKit)",
-            Self::Servo => "Option 2: Servo (Pure Rust Web Engine)",
+            Self::Servo => "Option 2: Servo (servoshell)",
         }
     }
 
@@ -58,7 +56,7 @@ impl StreamingEngineMode {
         match self {
             Self::Standard => "~120 – 220 MB RAM",
             Self::Ultralight => "~15 – 35 MB RAM",
-            Self::Servo => "~25 – 45 MB RAM",
+            Self::Servo => "Varies per process · See Task manager",
         }
     }
 
@@ -66,7 +64,7 @@ impl StreamingEngineMode {
         match self {
             Self::Standard => "100% (Full Web, V8, Widevine DRM, Direct3D 11 NVDEC)",
             Self::Ultralight => "~65% (Basic HTML5/CSS, No DRM, lightweight reading)",
-            Self::Servo => "~45% (Experimental CSS/DOM, WebRender, pure Rust core)",
+            Self::Servo => "Experimental · Site and codec support varies",
         }
     }
 }

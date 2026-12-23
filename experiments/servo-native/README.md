@@ -1,29 +1,38 @@
 # Native Servo experiment
 
-Build status for Nexora 0.1.8 — the Windows GNU check stopped in glslopt 0.1.14 at a pointer-to-long conversion in ir_print_glsl_visitor.cpp. The probe has not been verified or included in the browser.
+## v0.3.0 decision
 
-For v0.1.12 the x64 GNU compiler passed the following ABI check. A pointer cannot safely round-trip through a Windows long. Keep servoshell until the dependency uses a pointer-sized representation or an alternative supported toolchain passes the five-view probe. Do not suppress the narrowing error.
+Retain servoshell. The browser and Windows installer exclude this experiment. Option 1 uses Servo for media and Option 2 uses Servo for browsing. Neither initializes WebView2.
 
-    'static_assert(sizeof(void*) == 8 && sizeof(long) == 4, "LLP64");' | g++.exe -x c++ -fsyntax-only -
+The standalone Rust probe attempts to create one Servo instance, five views and one software drawing surface. It checks generated page titles before requesting paint. It has no production sandbox. Keep the probe restricted to generated local documents.
 
-This standalone Rust project is a local feasibility test for a single Servo instance with five views and one software drawing surface. It uses generated documents only. Its event loop wakes via a thread notification. It checks each title before painting the selected view. The browser and installer do not build this project.
+### Windows GNU build
 
-Use a Windows Rust toolchain with Python 3 and native C/C++ build tools available. The GNU Rust toolchain's bundled linker alone cannot compile the C sources. From the repository root, run
+The original glslopt 0.1.14 build narrowed a pointer to a 32-bit long. The helper uses uintptr_t in a temporary copy of the GLSL variable ID code and selects GCC's built-in bit scan functions for MinGW. This got the Windows GNU check past the original compile error and the missing ffs link symbol in WebRender.
+
+The next blocker was mozjs_sys 153.6.0-1. A compatible prebuilt SpiderMonkey library could not be linked, and the fallback source build could not find MozTools or MozillaBuild. The probe did not run. No native performance figures are available.
+
+Use the x86_64-pc-windows-gnu Rust toolchain, Python 3 and a MinGW distribution with GCC, G++ and libclang under `target/native-toolchain/mingw64/bin`. The source fallback also needs a compatible Mozilla toolchain. The dependency checks `MOZTOOLS_PATH`, its versioned target directory, `MOZILLABUILD` and `MOZILLA_BUILD`. Run from the repository root in a separate PowerShell process.
 
 ```powershell
-# Optional local overrides when the compiler and Python aren't on PATH.
-if (Test-Path ./target/native-toolchain/mingw64/bin/gcc.exe) {
-    $env:PATH = "$PWD\target\native-toolchain\mingw64\bin;$env:PATH"
-    $env:LIBCLANG_PATH = "$PWD\target\native-toolchain\mingw64\bin"
-}
-if (Test-Path "$env:LOCALAPPDATA\Programs\Python\Python312\python.exe") {
-    $env:PYTHON3 = "$env:LOCALAPPDATA\Programs\Python\Python312\python.exe"
-}
-cargo check --locked --manifest-path experiments/servo-native/Cargo.toml
-cargo run --locked --manifest-path experiments/servo-native/Cargo.toml
+cargo fetch --locked --manifest-path experiments/servo-native/Cargo.toml
+powershell -NoProfile -File experiments/servo-native/check-windows-gnu.ps1
 ```
 
-This is not a replacement for the production browser yet. The probe has no GStreamer media feature, profile integration, native input routing, or production sandbox. Do not use it to open external pages. Before adoption, validate native rendering and input, separate private storage, renderer crash containment, media codecs, fullscreen and cross-origin playback. Compare against the same five-page workload in the current backend. Measure both modes with an active player, then repeat after the player closes.
+The helper prints a temporary manifest path under the ignored target directory. Pass `-PrepareOnly` to inspect the patches without compiling. Cargo metadata and dependency build scripts may need network access. The helper does not modify the original Cargo registry sources, probe lockfile or shipping dependencies. After a successful check, use the printed manifest with `cargo run --locked --manifest-path` under the same compiler environment.
+
+### Requirements for a new review
+
+Record the same candidate revision, runtime dependencies and machine configuration for each check. Change the reviewed verdicts in [servo_policy.rs](../../src/engine/servo_policy.rs) only after reviewing native results. The decision is advisory and cannot enable an unlinked backend.
+
+| Check | Evidence required | Current state |
+| --- | --- | --- |
+| Compatibility | Native painting, input, layout, history, resizing, focus, scrolling and fixture navigation across all five views | Unverified |
+| Isolation | Separate private cookies and site storage, cleanup on exit, renderer crash containment and recovery without affecting other tabs | Unmet in probe |
+| Performance | Paired five-tab runs with and without playback, including memory, CPU, switch latency and stalls against the shipping backend | Unverified |
+| Playback | Native GStreamer support, audio, mute, seeking, fullscreen, sustained cross-origin iframe controls and tab switches | Unmet in probe |
+
+The acceptance suite's screenshot experiment also launches servoshell. Its controller creation and capture timings cannot qualify native embedding. Its results remain separate from the four native checks.
 
 ## Existing backend measurements
 

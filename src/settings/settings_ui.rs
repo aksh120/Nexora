@@ -544,20 +544,20 @@ impl SettingsUi {
                         </p>
                     </div>
 
-                    <!-- Option 2: Servo (Pure Rust Web Engine) -->
+                    <!-- Option 2: Servo (servoshell) -->
                     <div id="card-engine-servo" class="engine-card {servo_card_cls}" role="button" tabindex="0" onkeydown="if (event.key === 'Enter' || event.key === ' ') {{ event.preventDefault(); this.click(); }}" onclick="selectEngine('servo')">
                         <div class="engine-header">
                             <div class="engine-title-wrap">
                                 <div class="radio-circle {servo_radio_cls}"></div>
                                 <div>
-                                    <div class="engine-name">Option 2: Servo (Pure Rust Web Engine) {servo_ready_badge}</div>
-                                    <div class="engine-sub">Isolated Rust child engine with WebRender compositor</div>
+                                    <div class="engine-name">Option 2: Servo (servoshell) {servo_ready_badge}</div>
+                                    <div class="engine-sub">WebRender · Native embedding is experimental</div>
                                 </div>
                             </div>
-                            <div class="engine-stat">~25–45 MB RAM</div>
+                            <div class="engine-stat">One process per live tab</div>
                         </div>
                         <p class="engine-desc">
-                            Written completely in Rust with parallel layout, WebRender compositing, and memory-safe DOM execution. Experimental engine under active development for standards testing and low-footprint browsing.
+                            Uses separate servoshell processes. Open Task manager to check individual memory use. Diagnostics shows which checks still block native embedding.
                         </p>
                     </div>
                 </div>
@@ -913,7 +913,7 @@ impl SettingsUi {
             }}
             let label = "Standard Multi-Controller (Default)";
             if (mode === 'ultralight' || mode === 'ultra') label = "Option 1: Ultralight - Lightweight WebKit (~15 – 35 MB)";
-            if (mode === 'servo') label = "Option 2: Servo - Pure Rust Web Engine (~25 – 45 MB)";
+            if (mode === 'servo') label = "Option 2: Servo (servoshell)";
             showToast("Browser Engine switched to: " + label);
             openRestartModal(label);
         }}
@@ -1112,7 +1112,7 @@ mod tests {
         assert!(html.contains("Browser Engine"));
         assert!(html.contains("About Nexora"));
         assert!(html.contains("Ultralight (Lightweight WebKit)"));
-        assert!(html.contains("Servo (Pure Rust Web Engine)"));
+        assert!(html.contains("Servo (servoshell)"));
         assert!(html.contains("https://github.com/aksh120/Nexora"));
         assert!(html.contains("Akshat Apoorv"));
         assert!(html.contains("hello@akshatcodes.xyz"));

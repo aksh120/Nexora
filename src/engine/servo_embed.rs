@@ -1,11 +1,6 @@
-//! Phase 6 Prototype: Direct Servo Engine Embedding & WebViewDelegate Architecture
-//!
-//! Replaces the cropped `servoshell.exe` child OS window with a direct embedded
-//! viewport inside Nexora (`ServoEmbedPrototype`), aligned 1:1 with the `servo 0.8.0`
-//! `WebViewDelegate` contract (`ServoEmbedDelegate`).
-//!
-//! Also inspects whether the host has the native C/C++/CMake/GStreamer toolchain
-//! required to compile the full `servo = "0.8.0"` crate in-process (`NativeToolchainStatus`).
+//! Offscreen servoshell capture experiment. The delegate types model a possible
+//! embedding API. This module starts a child process and captures screenshots.
+//! Native Servo lives only in experiments/servo-native.
 
 use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
@@ -152,7 +147,7 @@ pub struct NativeToolchainStatus {
     pub has_cmake: bool,
     pub has_ninja: bool,
     pub has_gstreamer_sdk: bool,
-    pub in_process_crate_buildable: bool,
+    pub toolchain_prerequisites_detected: bool,
     pub missing_requirements: Vec<String>,
 }
 
@@ -183,7 +178,7 @@ pub fn detect_native_build_toolchain() -> NativeToolchainStatus {
         missing.push("GStreamer 1.0 Development SDK (GSTREAMER_1_0_ROOT_MSVC_X86_64)".into());
     }
 
-    let in_process_crate_buildable = ((has_msvc_cl && has_msvc_link) || has_gcc)
+    let toolchain_prerequisites_detected = ((has_msvc_cl && has_msvc_link) || has_gcc)
         && has_cmake
         && has_gstreamer_sdk;
 
@@ -194,7 +189,7 @@ pub fn detect_native_build_toolchain() -> NativeToolchainStatus {
         has_cmake,
         has_ninja,
         has_gstreamer_sdk,
-        in_process_crate_buildable,
+        toolchain_prerequisites_detected,
         missing_requirements: missing,
     }
 }
@@ -1084,7 +1079,7 @@ pub fn decode_png_to_bgra(png_bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
 pub struct EmbedProtoComparison {
     pub toolchain: NativeToolchainStatus,
     pub embed_startup_ms: f64,
-    pub embed_first_frame_ms: f64,
+    pub embed_first_frame_ms: Option<f64>,
     pub embed_frame_w: u32,
     pub embed_frame_h: u32,
     pub embed_capture_ms: f64,
@@ -1092,8 +1087,9 @@ pub struct EmbedProtoComparison {
     pub embed_crash_recovery_ms: f64,
     pub embed_dpi_scale: f64,
     pub embed_memory_mb: f64,
-    pub embed_separate_os_window_count: usize,
-    pub cropped_servo_startup_ms: f64,
+    pub prototype_backend: String,
+    pub native_review: crate::engine::servo_policy::NativeReview,
+    pub cropped_controller_creation_ms: f64,
     pub cropped_servo_memory_mb: f64,
     pub recommendation: String,
 }
@@ -1106,7 +1102,7 @@ mod tests {
     fn test_native_toolchain_detection_runs() {
         let st = detect_native_build_toolchain();
         assert_eq!(
-            st.in_process_crate_buildable,
+            st.toolchain_prerequisites_detected,
             st.missing_requirements.is_empty()
         );
     }

@@ -75,6 +75,26 @@ impl Drop for JobHandle {
     }
 }
 
+fn servo_storage_arg(profile: &std::path::Path, private: bool) -> Result<String> {
+    if private {
+        return Ok("--temporary-storage".into());
+    }
+    std::fs::create_dir_all(profile)
+        .map_err(|_| NexoraError::Engine("Cannot create the Servo profile directory".into()))?;
+    let path = profile.to_str().ok_or_else(|| NexoraError::Engine("Invalid Servo profile path".into()))?;
+    Ok(format!("--config-dir={path}"))
+}
+
+#[test]
+fn private_renderer_never_opens_the_public_profile() {
+    // A file cannot be used as a profile directory.
+    let invalid = std::env::current_exe().unwrap();
+    assert_eq!(servo_storage_arg(&invalid, true).unwrap(), "--temporary-storage");
+    assert!(servo_storage_arg(&invalid, false).is_err());
+    let dir = std::env::temp_dir();
+    assert_eq!(servo_storage_arg(&dir, false).unwrap(), format!("--config-dir={}",dir.display()));
+}
+
 const BACKGROUND_POLL_MS: u64 = 30_000;
 const ACTIVE_POLL_MS: u64 = 900;
 
@@ -180,7 +200,6 @@ impl ServoBackend {
 
         let cert_path = Self::resolve_cert_bundle(&servo_exe);
         let profile_dir = data_dir.join("ServoProfile");
-        let _ = std::fs::create_dir_all(&profile_dir);
 
         let scripts_dir = data_dir.join("ServoSiteScripts");
         let site_scripts = match std::fs::create_dir_all(&scripts_dir).and_then(|_| {
@@ -463,12 +482,7 @@ impl ServoBackend {
 
         // Phase 4: Shared persistent profile for normal tabs & Option 1 video tabs;
         // strict ephemeral isolation for private sessions.
-        if is_private {
-            args.push("--temporary-storage".to_string());
-        } else {
-            let _ = std::fs::create_dir_all(&self.profile_dir);
-            args.push(format!("--config-dir={}", self.profile_dir.display()));
-        }
+        args.push(servo_storage_arg(&self.profile_dir, is_private)?);
 
         if let Some(ref cert) = self.cert_path {
             args.push(format!("--certificate-path={}", cert.to_string_lossy()));

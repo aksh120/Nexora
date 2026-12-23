@@ -1,4 +1,4 @@
-//! Servo Pure Rust Web Engine Architecture
+//! Servo runtime capabilities
 //!
 //! Provides specifications, memory profiles, capabilities, and runtime bridge
 //! for the Servo parallel browser engine written in pure Rust with WebRender.
@@ -11,7 +11,7 @@ pub struct ServoCapabilities {
     pub core_version: &'static str,
     pub ram_footprint_mb: &'static str,
     pub binary_overhead_mb: &'static str,
-    pub compatibility_percent: u32,
+    pub compatibility_percent: Option<u32>,
     pub webrender_active: bool,
     pub supports_widevine_drm: bool,
     pub memory_safe_rust_core: bool,
@@ -21,11 +21,11 @@ pub struct ServoCapabilities {
 impl Default for ServoCapabilities {
     fn default() -> Self {
         Self {
-            engine_family: "Servo (Pure Rust Web Engine)",
-            core_version: "2026.1",
-            ram_footprint_mb: "~25 – 45 MB",
-            binary_overhead_mb: "+40 – 60 MB",
-            compatibility_percent: 45,
+            engine_family: "Servo (servoshell)",
+            core_version: "Runtime dependent",
+            ram_footprint_mb: "See Task manager",
+            binary_overhead_mb: "Runtime dependent",
+            compatibility_percent: None,
             webrender_active: true,
             supports_widevine_drm: false,
             memory_safe_rust_core: true,
@@ -101,8 +101,8 @@ mod tests {
     #[test]
     fn test_servo_capabilities() {
         let caps = ServoEngine::capabilities();
-        assert_eq!(caps.engine_family, "Servo (Pure Rust Web Engine)");
-        assert_eq!(caps.compatibility_percent, 45);
+        assert_eq!(caps.engine_family, "Servo (servoshell)");
+        assert_eq!(caps.compatibility_percent, None);
         assert!(!caps.supports_widevine_drm);
         assert!(caps.memory_safe_rust_core);
         assert!(caps.webrender_active);
