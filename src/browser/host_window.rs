@@ -251,6 +251,7 @@ pub struct HostWindow {
     is_closing: Arc<AtomicBool>,
 }
 
+pub(crate) const WM_REOPEN: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 108;
 const WM_BOOKMARK_READY: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 107;
 static BOOKMARK_REV: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
@@ -730,6 +731,10 @@ impl HostWindow {
             let mut msg = MSG::default();
             log::info!("Starting native Win32 message pump...");
             while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                if msg.message == WM_KEYDOWN && Self::reopen_shortcut(msg.wParam.0 as u32) {
+                    if msg.lParam.0 & (1<<30)==0 {let _ = SendMessageW(self.hwnd,WM_REOPEN,WPARAM(0),LPARAM(0));}
+                    continue;
+                }
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
@@ -1213,6 +1218,7 @@ impl HostWindow {
                                 let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, PCWSTR::null());
                                 let _ = AppendMenuW(hmenu, MF_STRING, IDM_SETTINGS, w!("Settings\tCtrl+,"));
                                 let _ = AppendMenuW(hmenu, MF_STRING, IDM_DIAGNOSTICS, w!("Diagnostics\tCtrl+Shift+D"));
+                                let _ = AppendMenuW(hmenu, MF_STRING, 5025, w!("Recently closed"));
                                 let _ = AppendMenuW(hmenu, MF_STRING, 5024, w!("Website permissions"));
                                 let _ = AppendMenuW(hmenu, MF_STRING, 5023, w!("Website engine"));
                                 let _ = AppendMenuW(hmenu, MF_STRING, 5022, w!("Media controls"));
@@ -1303,6 +1309,7 @@ impl HostWindow {
                                     5022 => Self::media_controls(hwnd, ptr),
                                     5023 => Self::engines(hwnd, ptr),
                                     5024 => Self::permission_center(hwnd, ptr),
+                                    5025 => Self::recent(hwnd, ptr),
                                     IDM_DIAGNOSTICS => {
                                         if let Some(ref webview) = (*ptr).webview {
                                             let _ = webview.navigate("nexora://diagnostics");
@@ -2060,6 +2067,10 @@ impl HostWindow {
                 }
                 LRESULT(0)
             }
+            WM_REOPEN => {
+                if !ptr.is_null() {Self::reopen(hwnd,ptr,true);}
+                LRESULT(0)
+            }
             WM_BOOKMARK_READY => {
                 if !ptr.is_null() && wparam.0 == BOOKMARK_REV.load(std::sync::atomic::Ordering::SeqCst) {
                     if let Some(ref mut chrome) = (*ptr).chrome {
@@ -2133,6 +2144,7 @@ impl HostWindow {
                     }
                     let tabs = (*ptr).tab_manager.borrow();
                     if let (Some(recovery), Some(session)) = (&(*ptr).recovery_manager, &(*ptr).session_manager) {
+                        tools::remember_window(tabs.tabs());
                         let checkpoint = recovery.save_checkpoint(tabs.tabs(), tabs.active_tab_id());
                         let saved = session.save_session(tabs.tabs(), tabs.active_tab_id());
                         if checkpoint.and(saved).and_then(|_| recovery.mark_clean_exit()).is_err() {

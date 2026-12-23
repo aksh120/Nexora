@@ -288,6 +288,23 @@ impl WebViewEngine {
         };
 
         unsafe {
+            let host = self.hwnd;
+            let keys = AcceleratorKeyPressedEventHandler::create(Box::new(move |_,args| {
+                if let Some(args) = args {
+                    let mut key = 0;
+                    let mut kind = COREWEBVIEW2_KEY_EVENT_KIND::default();
+                    args.VirtualKey(&mut key)?;
+                    args.KeyEventKind(&mut kind)?;
+                    if kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN && crate::browser::HostWindow::reopen_shortcut(key) {
+                        args.SetHandled(BOOL(1))?;
+                        let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(host,
+                            crate::browser::host_window::WM_REOPEN,windows::Win32::Foundation::WPARAM(0),windows::Win32::Foundation::LPARAM(0));
+                    }
+                }
+                Ok(())
+            }));
+            let mut key_token = EventRegistrationToken::default();
+            let _ = controller.add_AcceleratorKeyPressed(&keys,&mut key_token);
             let _ = controller.SetBounds(bounds);
             let _ = controller.SetIsVisible(make_active);
             if make_active {
@@ -2019,6 +2036,7 @@ impl WebViewEngine {
                     }
                 }
                 "clear_history" => {
+                    unsafe { crate::browser::host_window::tools::clear_recent(hwnd); }
                     log::info!("[IPC Action] Clearing all browsing history...");
                     if let Ok(conn) = crate::storage::db::shared_db() {
                         let hist_mgr = crate::storage::HistoryManager::new(conn);

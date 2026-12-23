@@ -4,6 +4,7 @@ use crate::tabs::tab::{Tab, TabState};
 pub struct TabManager {
     tabs: Vec<Tab>,
     active_tab_id: Option<usize>,
+    pub(crate) recent: Vec<String>,
     next_tab_id: usize,
 }
 
@@ -17,11 +18,47 @@ fn launch_url_preserves_dormant_session() {
     assert!(tabs.get_tab_mut(saved).unwrap().state == TabState::Suspended);
 }
 
+#[test]
+fn recent_respects_privacy_bounds_and_lazy_restore() {
+    let mut m = TabManager::new();
+    for i in 0..30 {
+        let id = m.create_tab(&format!("https://example.org/{i}"),None);
+        m.close_tab(id);
+    }
+    let hidden = m.create_private_tab("https://secret.test",None);
+    m.close_tab(hidden);
+    assert_eq!(m.recent.len(),25);
+    assert_eq!(m.recent[0],"https://example.org/29");
+    let id = m.append_dormant(&["javascript:no".into(),m.recent[0].clone()]).unwrap();
+    assert!(m.get_tab(id).unwrap().is_suspended());
+    assert_eq!(m.tab_count(),1);
+}
+
 impl TabManager {
+    fn record_close(list:&mut Vec<String>,tab:&Tab) {
+        if !tab.is_private && crate::app::application::valid_launch_url(&tab.url) {
+            list.insert(0,tab.url.clone());
+            list.truncate(25);
+        }
+    }
+
+    pub fn append_dormant(&mut self, urls:&[String]) -> Option<usize> {
+        let mut first = None;
+        for url in urls.iter().filter(|s|crate::app::application::valid_launch_url(s)) {
+            let id = self.next_tab_id;
+            self.next_tab_id += 1;
+            let mut tab = Tab::new(id,url,Some(url));
+            tab.state = TabState::Suspended;
+            self.tabs.push(tab);
+            first.get_or_insert(id);
+        }
+        first
+    }
     pub fn new() -> Self {
         Self {
             tabs: Vec::new(),
             active_tab_id: None,
+            recent: Vec::new(),
             next_tab_id: 1,
         }
     }
@@ -72,6 +109,7 @@ impl TabManager {
         let index = self.tabs.iter().position(|t| t.id == id)?;
         let was_active = self.active_tab_id == Some(id);
 
+        Self::record_close(&mut self.recent,&self.tabs[index]);
         self.tabs.remove(index);
         log::info!("Closed tab #{}", id);
 
@@ -345,6 +383,7 @@ impl TabManager {
             if tab.id == keep_id {
                 remaining.push(tab);
             } else {
+                Self::record_close(&mut self.recent,&tab);
                 closed_ids.push(tab.id);
             }
         }
@@ -368,6 +407,7 @@ impl TabManager {
             if i <= pivot_idx {
                 kept.push(tab);
             } else {
+                Self::record_close(&mut self.recent,&tab);
                 closed_ids.push(tab.id);
             }
         }

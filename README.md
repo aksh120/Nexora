@@ -6,11 +6,11 @@
 
 **A Windows x64 browser built in Rust and Win32 with three rendering modes.**
 
-[![Release](https://img.shields.io/badge/release-v0.2.4-crimson.svg)](https://github.com/aksh120/Nexora/releases/tag/v0.2.4)
+[![Release](https://img.shields.io/badge/release-v0.2.5-crimson.svg)](https://github.com/aksh120/Nexora/releases/tag/v0.2.5)
 [![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078d4.svg)](#install-or-update)
 [![License](https://img.shields.io/badge/license-MIT-gray.svg)](LICENSE)
 
-[**Download v0.2.4 for Windows**](https://github.com/aksh120/Nexora/releases/download/v0.2.4/Nexora-Setup-v0.2.4.exe) · [Changelog](CHANGELOG.md) · [Benchmarks](#benchmarks) · [Build](#build-from-source) · [Roadmap](#roadmap)
+[**Download v0.2.5 for Windows**](https://github.com/aksh120/Nexora/releases/download/v0.2.5/Nexora-Setup-v0.2.5.exe) · [Changelog](CHANGELOG.md) · [Benchmarks](#benchmarks) · [Build](#build-from-source) · [Roadmap](#roadmap)
 
 </div>
 
@@ -18,20 +18,20 @@ Nexora combines a native tab bar, address bar and window controls with a choice 
 
 ## Install or update
 
-1. Download [Nexora-Setup-v0.2.4.exe](https://github.com/aksh120/Nexora/releases/download/v0.2.4/Nexora-Setup-v0.2.4.exe) from [GitHub Releases](https://github.com/aksh120/Nexora/releases). Setup includes both optional runtimes. Standard requires the Microsoft Edge WebView2 Runtime.
+1. Download [Nexora-Setup-v0.2.5.exe](https://github.com/aksh120/Nexora/releases/download/v0.2.5/Nexora-Setup-v0.2.5.exe) from [GitHub Releases](https://github.com/aksh120/Nexora/releases). Setup includes both optional runtimes. Standard requires the Microsoft Edge WebView2 Runtime.
 2. Close Nexora and run the installer. The default installation folder is `%LOCALAPPDATA%\Programs\Nexora`. If upgrading from v0.1.4 or earlier, use the downloaded installer directly and skip the old in-app updater.
 3. To switch engines, open `nexora://settings`, find **Browser Engine Architecture**, choose a mode and restart Nexora. The choice applies to the whole browser.
 
 <details>
-<summary>Verify the v0.2.4 installer with PowerShell</summary>
+<summary>Verify the v0.2.5 installer with PowerShell</summary>
 
 Run this in the folder containing the download.
 
 ```powershell
-(Get-FileHash .\Nexora-Setup-v0.2.4.exe -Algorithm SHA256).Hash
+(Get-FileHash .\Nexora-Setup-v0.2.5.exe -Algorithm SHA256).Hash
 ```
 
-Compare the output with the SHA-256 in the [release notes](https://github.com/aksh120/Nexora/releases/tag/v0.2.4).
+Compare the output with the SHA-256 in the [release notes](https://github.com/aksh120/Nexora/releases/tag/v0.2.5).
 
 </details>
 
@@ -45,9 +45,9 @@ Compare the output with the SHA-256 in the [release notes](https://github.com/ak
 
 The Rust host manages the Win32 interface, tab state, bookmarks, history and session recovery. SQLite stores browsing records. Nexora can release inactive views and recreate them when selected. A reloaded page may lose unsaved state.
 
-## What changed in v0.2.4
+## What changed in v0.2.5
 
-Website permissions. Find instructions under [Browser tools](#browser-tools).
+Recently closed tabs and windows. Find instructions under [Browser tools](#browser-tools).
 
 See the [full changelog](CHANGELOG.md) for earlier releases.
 
@@ -83,6 +83,12 @@ In a separate Option 2 run, Nexora left the foreground tab selected for 78 secon
 The draft survived and working set fell by about **37%** within that run. Two views had been unloaded. This result measures idle cleanup and cannot establish a speedup over an earlier release.
 
 ## Browser tools
+
+### Recently closed tabs and windows
+
+- Press Ctrl+Shift+T in browser chrome or WebView2 to reopen the latest public website tab. Menu → Recently closed lists up to 25 tabs for this session and five previous window snapshots for this profile.
+- Restore a window as a set of tabs in the current window. Only HTTP(S) addresses are retained. Private pages, forms and page history are excluded. Clear the lists from the same menu.
+
 
 ### Website permissions
 
@@ -158,10 +164,10 @@ Use Windows x64, PowerShell, Git and a current stable Rust toolchain with Cargo.
 ```powershell
 git clone https://github.com/aksh120/Nexora.git
 Set-Location Nexora
-git switch --detach v0.2.4
+git switch --detach v0.2.5
 ```
 
-The repository excludes the runtime binaries. Before building, supply the WebView2 loader and the runtime folders for the modes you plan to use. A matching v0.2.4 installation contains these files. Keep the DLLs and resource subfolders together.
+The repository excludes the runtime binaries. Before building, supply the WebView2 loader and the runtime folders for the modes you plan to use. A matching v0.2.5 installation contains these files. Keep the DLLs and resource subfolders together.
 
 | Project path | Required for |
 | --- | --- |
@@ -174,7 +180,7 @@ The repository excludes the runtime binaries. Before building, supply the WebVie
 .\target\release\Nexora.exe
 ```
 
-To package both optional engines, close the browser and run `.\build_installer.ps1 -SkipAppBuild` after the release build. The script stamps the icon and version resources and writes `dist/Nexora-Setup-v0.2.4.exe`.
+To package both optional engines, close the browser and run `.\build_installer.ps1 -SkipAppBuild` after the release build. The script stamps the icon and version resources and writes `dist/Nexora-Setup-v0.2.5.exe`.
 
 ## Tests and reproduction
 
@@ -220,10 +226,10 @@ These are **proposed milestones**. Release scope depends on testing.
 
 | Version | Focus |
 | --- | --- |
-| **Next Phase 2 features** | Reopening tabs, Workspaces, Accessibility |
+| **Next Phase 2 features** | Workspaces, Accessibility |
 | **v0.3.0 candidate** | Native Servo embedding, conditional on compatibility, isolation, playback and performance checks |
 
-The [native Servo experiment](experiments/servo-native/README.md) is separate from the browser. Its Windows GNU build currently stops in `glslopt`. The v0.2.4 installer uses `servoshell`.
+The [native Servo experiment](experiments/servo-native/README.md) is separate from the browser. Its Windows GNU build currently stops in `glslopt`. The v0.2.5 installer uses `servoshell`.
 
 ## License
 

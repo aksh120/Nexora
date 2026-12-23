@@ -9,6 +9,11 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.2.5] — Recently closed tabs and windows
+
+- Press Ctrl+Shift+T in browser chrome or WebView2 to reopen the latest public website tab. Menu → Recently closed lists up to 25 tabs for this session and five previous window snapshots for this profile.
+- Restore a window as a set of tabs in the current window. Only HTTP(S) addresses are retained. Private pages, forms and page history are excluded. Clear the lists from the same menu.
+
 ## [0.2.4] — Website permissions
 
 - In Standard, open Menu → Website permissions to review saved rules or change camera, microphone, location, notification, autoplay and clipboard access for the current site. Reset one rule or all rules for an origin.

@@ -563,3 +563,111 @@ impl HostWindow {
         }
     }
 }
+
+fn collection_path(name: &str) -> Option<std::path::PathBuf> {
+    crate::app::application::ApplicationPaths::resolve()
+        .ok()
+        .map(|p| p.data_dir.join(name))
+}
+
+fn read_collection(name: &str) -> Vec<Vec<String>> {
+    let mut sets: Vec<Vec<String>> = collection_path(name)
+        .and_then(|p| std::fs::read(p).ok())
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
+    for set in &mut sets {
+        set.retain(|s| crate::app::application::valid_launch_url(s));
+    }
+    sets
+}
+
+fn save_collection(name: &str, sets: &[Vec<String>]) -> bool {
+    let Some(path) = collection_path(name) else {
+        return false;
+    };
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, serde_json::to_vec(sets).unwrap())
+        .and_then(|_| std::fs::rename(tmp, path))
+        .is_ok()
+}
+
+const WINDOWS: &str = "recent-windows.json";
+pub(super) fn remember_window(tabs: &[crate::tabs::Tab]) {
+    let urls: Vec<_> = tabs
+        .iter()
+        .filter(|t| !t.is_private && crate::app::application::valid_launch_url(&t.url))
+        .map(|t| t.url.clone())
+        .collect();
+    if urls.is_empty() {
+        return;
+    }
+    let mut sets = read_collection(WINDOWS);
+    sets.retain(|v| v != &urls);
+    sets.insert(0, urls);
+    sets.truncate(5);
+    save_collection(WINDOWS, &sets);
+}
+
+impl HostWindow {
+    pub(crate) unsafe fn reopen_shortcut(key: u32) -> bool {
+        key == b'T' as u32
+            && GetKeyState(VK_CONTROL.0 as i32) < 0
+            && GetKeyState(VK_SHIFT.0 as i32) < 0
+            && GetKeyState(VK_MENU.0 as i32) >= 0
+    }
+
+    unsafe fn restore_set(hwnd: HWND, ptr: *mut WindowContext, urls: &[String]) {
+        let first = (*ptr).tab_manager.borrow_mut().append_dormant(urls);
+        if let Some(id) = first {
+            Self::select_tab(hwnd, ptr, id);
+        }
+    }
+
+    pub(super) unsafe fn recent(hwnd: HWND, ptr: *mut WindowContext) {
+        Self::reopen(hwnd, ptr, false)
+    }
+
+    pub(super) unsafe fn reopen(hwnd: HWND, ptr: *mut WindowContext, shortcut: bool) {
+        let mut windows = read_collection(WINDOWS);
+        let closed = (*ptr).tab_manager.borrow().recent.clone();
+        let mut rows = closed.iter().map(|s| menu_text(s)).collect::<Vec<_>>();
+        for set in &windows {
+            rows.push(format!(
+                "Window · {} tabs · {}",
+                set.len(),
+                set.first().map(|s| menu_text(s)).unwrap_or_default()
+            ));
+        }
+        let index = if shortcut {
+            0
+        } else {
+            rows.push("Clear recently closed".into());
+            let cmd = Self::choose(hwnd, "Recently closed", &rows);
+            if cmd == 0 {
+                return;
+            }
+            if cmd == rows.len() {
+                (*ptr).tab_manager.borrow_mut().recent.clear();
+                save_collection(WINDOWS, &[]);
+                return;
+            }
+            cmd - 1
+        };
+        if let Some(url) = closed.get(index) {
+            (*ptr).tab_manager.borrow_mut().recent.remove(index);
+            Self::restore_set(hwnd, ptr, std::slice::from_ref(url));
+        } else if let Some(set) = windows.get(index - closed.len()) {
+            Self::restore_set(hwnd, ptr, set);
+            windows.remove(index - closed.len());
+            save_collection(WINDOWS, &windows);
+        }
+    }
+}
+
+pub(crate) unsafe fn clear_recent(hwnd: HWND) {
+    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut WindowContext;
+    if !ptr.is_null() {
+        (*ptr).tab_manager.borrow_mut().recent.clear();
+    }
+    save_collection(WINDOWS, &[]);
+}
