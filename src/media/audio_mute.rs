@@ -145,18 +145,16 @@ pub fn mute_js_snippet(muted: bool) -> String {
         }}
       }}, true);
       if (typeof MutationObserver !== 'undefined') {{
-        var obs = new MutationObserver(function(){{
-          if (window.__nexoraTabMuted) scan();
+        var obs = new MutationObserver(function(records){{
+          if (!window.__nexoraTabMuted) return;
+          for (var record of records) for (var node of record.addedNodes) {{
+            if (!node.matches) continue;
+            if (node.matches('video,audio')) applyMedia(node);
+            for (var child of node.querySelectorAll('video,audio')) applyMedia(child);
+          }}
         }});
         var root = document.documentElement || document;
         if (root) obs.observe(root, {{ subtree: true, childList: true }});
-      }}
-      if (typeof HTMLMediaElement !== 'undefined' && HTMLMediaElement.prototype && HTMLMediaElement.prototype.play) {{
-        var origPlay = HTMLMediaElement.prototype.play;
-        HTMLMediaElement.prototype.play = function() {{
-          if (window.__nexoraTabMuted) {{ applyMedia(this); }}
-          return origPlay.apply(this, arguments);
-        }};
       }}
     }} catch(_) {{}}
   }}

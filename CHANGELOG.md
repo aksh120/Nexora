@@ -9,6 +9,12 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.1.10] — Playback and media handoff
+
+- Keep responsive Servo child windows visible when the control connection stalls. Avoid replacing site playback methods and scanning the entire page on every mutation.
+- Track buffering by player and source. Protect ongoing audio and muted video from automatic suspension and serialize explicit Servo mute changes.
+- Preserve the original Ultralight page if the Servo player fails to start. Clear stale media counters on return.
+
 ## [0.1.9] — Private sessions and crash recovery
 
 - Stop Option 1 from opening a private view when private storage initialization fails.

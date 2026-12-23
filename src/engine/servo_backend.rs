@@ -92,6 +92,7 @@ fn stale_idle_observations_never_authorize_eviction() {
 }
 
 pub struct ServoTabShared {
+    mute_writer: Mutex<()>,
     safe_idle_secs: AtomicU64,
     pub pid: u32,
     pub wd_port: u16,
@@ -481,6 +482,7 @@ impl ServoBackend {
                     zoom_bits: AtomicU64::new(ctx_zoom.to_bits()),
                     nav_depth: AtomicUsize::new(0),
                     forward_depth: AtomicUsize::new(0),
+                    mute_writer: Mutex::new(()),
                     safe_idle_secs: AtomicU64::new(0),
                     last_active_secs: AtomicU64::new(crate::storage::history::current_epoch_secs().max(0) as u64),
                     last_url: Mutex::new(initial_url.to_string()),
@@ -519,6 +521,7 @@ impl ServoBackend {
             zoom_bits: AtomicU64::new(ctx_zoom.to_bits()),
             nav_depth: AtomicUsize::new(0),
             forward_depth: AtomicUsize::new(0),
+            mute_writer: Mutex::new(()),
             safe_idle_secs: AtomicU64::new(0),
             last_active_secs: AtomicU64::new(crate::storage::history::current_epoch_secs().max(0) as u64),
             last_url: Mutex::new(initial_url.to_string()),
@@ -1035,15 +1038,14 @@ impl ServoBackend {
             let st = &*self.container_state_ptr;
             st.active_tab_id.store(tab_id, Ordering::SeqCst);
             match health {
-                ServoTabHealth::Healthy => {
+                ServoTabHealth::Healthy | ServoTabHealth::Stalled { .. } => {
                     st.show_recovery.store(false, Ordering::SeqCst);
                     if !st.reload_btn.0.is_null() {
                         let _ = ShowWindow(st.reload_btn, SW_HIDE);
                     }
                 }
                 ServoTabHealth::Failed { url, reason }
-                | ServoTabHealth::Crashed { url, reason }
-                | ServoTabHealth::Stalled { url, reason } => {
+                | ServoTabHealth::Crashed { url, reason } => {
                     if let Ok(mut g) = st.banner_title.lock() {
                         *g = "Tab stopped responding".into();
                     }
@@ -1138,7 +1140,7 @@ impl ServoBackend {
                         .shared
                         .health
                         .lock()
-                        .map(|g| matches!(*g, ServoTabHealth::Healthy))
+                        .map(|g| matches!(*g, ServoTabHealth::Healthy | ServoTabHealth::Stalled { .. }))
                         .unwrap_or(true);
                     if id == tab_id && healthy {
                         let _ = SetWindowPos(
@@ -1489,10 +1491,13 @@ impl ServoBackend {
     pub fn set_tab_muted(&self, tab_id: usize, muted: bool) {
         if let Some(entry) = self.tabs.borrow().get(&tab_id) {
             entry.shared.muted.store(muted, Ordering::SeqCst);
+            let shared = entry.shared.clone();
             let pid = entry.shared.pid;
             let wd_port = entry.shared.wd_port;
             let sess_opt = entry.shared.wd_session.lock().ok().and_then(|g| g.clone());
             std::thread::spawn(move || {
+                let Ok(_guard) = shared.mute_writer.lock() else { return };
+                if shared.closed.load(Ordering::Acquire) || shared.muted.load(Ordering::Acquire) != muted { return; }
                 crate::media::audio_mute::set_process_audio_muted(pid, muted);
                 if let Some(sess_id) = sess_opt {
                     let _ = wd_exec(
@@ -1735,7 +1740,7 @@ impl ServoBackend {
                         let body = req.split("\r\n\r\n").nth(1).unwrap_or("").trim().to_string();
                         if !body.is_empty() {
                             let action = serde_json::from_str::<serde_json::Value>(&body).unwrap_or_default();
-                            if !internal_pages && !matches!(action["action"].as_str(),Some("playback"|"pip_state")) { continue; }
+                            if !internal_pages && !matches!(action["action"].as_str(),Some("media_active"|"playback"|"pip_state")) { continue; }
                             if let Ok(val) = serde_json::from_str::<serde_json::Value>(&body) {
                                 if val.get("type").and_then(|v| v.as_str()) == Some("servo_meta") {
                                     let url = val.get("url").and_then(|v| v.as_str()).unwrap_or("").to_string();

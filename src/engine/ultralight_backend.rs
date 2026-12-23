@@ -792,12 +792,13 @@ impl UltralightBackend {
         if let Err(err) = self.open_media(id, &url) {
             log::warn!("[Ultralight] Video renderer failed: {}", err);
             if let Some(tab) = self.tab_views.borrow().get(&id) {
-                let page = "<title>Video playback unavailable</title><h1>Video playback unavailable</h1><p>Nexora needs the Servo runtime and its GStreamer libraries in runtimes/servo/servo to play this video. Restore the runtime, then reopen the video.</p>";
-                unsafe {
-                    let html = self.api.make_ul_string(page);
-                    (self.api.ul_view_load_html)(tab.view, html);
-                    (self.api.ul_destroy_string)(html);
-                }
+                // Keep the article and unsaved fields intact when the player fails.
+                tab.state.retained_for_media.set(false);
+            }
+            unsafe {
+                    windows::Win32::UI::WindowsAndMessaging::MessageBoxW(self.parent_hwnd,
+                        windows::core::w!("The video player could not start. Check the Servo runtime and try again."),
+                        windows::core::w!("Nexora"), windows::Win32::UI::WindowsAndMessaging::MB_ICONWARNING);
             }
         }
     }
@@ -816,22 +817,6 @@ impl UltralightBackend {
                     && !ul_url.is_empty()
                     && ul_url != "about:blank"
                     && !is_media_url(&ul_url);
-                if retain {
-                    let (sx, sy) = self.query_view_scroll(tv.view);
-                    unsafe {
-                        let ptr = GetWindowLongPtrW(self.parent_hwnd, GWLP_USERDATA)
-                            as *mut crate::browser::host_window::WindowContext;
-                        if !ptr.is_null() {
-                            let mut tabs = (*ptr).tab_manager.borrow_mut();
-                            if let Some(tab) = tabs.get_tab_mut(id) {
-                                tab.update_scroll(sx, sy);
-                                tab.push_history_for(url, crate::tabs::tab::EngineKind::Servo);
-                                tab.url = url.to_string();
-                            }
-                        }
-                    }
-                    tv.state.retained_for_media.set(true);
-                }
                 (tv.state.is_muted.get(), tv.state.zoom.get(), tv.state.is_private.get(), retain)
             } else {
                 (false, 1.0, false, false)
@@ -846,7 +831,24 @@ impl UltralightBackend {
         let media = self.media.get().expect("media renderer initialized");
         let active = self.active_tab_id.get() == Some(id);
         media.create_tab_view_with_privacy(id, url, bounds, active, tab_private)?;
-        if !has_retained_article {
+        if has_retained_article {
+            if let Some(tv) = self.tab_views.borrow().get(&id) {
+                    let (sx, sy) = self.query_view_scroll(tv.view);
+                    unsafe {
+                        let ptr = GetWindowLongPtrW(self.parent_hwnd, GWLP_USERDATA)
+                            as *mut crate::browser::host_window::WindowContext;
+                        if !ptr.is_null() {
+                            let mut tabs = (*ptr).tab_manager.borrow_mut();
+                            if let Some(tab) = tabs.get_tab_mut(id) {
+                                tab.update_scroll(sx, sy);
+                                tab.push_history_for(url, crate::tabs::tab::EngineKind::Servo);
+                                tab.url = url.to_string();
+                            }
+                        }
+                    }
+                    tv.state.retained_for_media.set(true);
+            }
+        } else {
             self.destroy_native_view(id);
         }
         media.set_tab_muted(id, tab_muted);
@@ -907,6 +909,9 @@ impl UltralightBackend {
                         if !title.is_empty() {
                             tab.title = title.clone();
                         }
+                        tab.media_active = false;
+                        tab.playback = None;
+                        tab.set_active_pip(false);
                     }
                     drop(tabs);
                     if is_active {

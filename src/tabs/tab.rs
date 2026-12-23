@@ -35,6 +35,7 @@ pub struct Tab {
     pub is_loading: bool,
     pub zoom_factor: f64,
     pub has_active_pip: bool,
+    pub media_active: bool,
     pub preserve_background_work: bool,
     pub playback: Option<(u64,u64,u64)>,
     pub suspension_reason: Option<&'static str>,
@@ -84,6 +85,7 @@ impl Tab {
             is_loading: false,
             zoom_factor: 1.0,
             has_active_pip: false,
+            media_active: false,
             preserve_background_work: false,
             playback: None,
             suspension_reason: None,
@@ -240,7 +242,7 @@ impl Tab {
 
     pub fn can_be_suspended(&self) -> bool {
         !self.is_active() && !self.is_playing_audio && !self.is_loading && !self.is_pinned
-            && !self.has_active_pip && !self.preserve_background_work
+            && !self.has_active_pip && !self.media_active && !self.preserve_background_work
     }
 
     pub fn toggle_mute(&mut self) -> bool {

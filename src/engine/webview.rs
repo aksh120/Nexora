@@ -1214,6 +1214,7 @@ impl WebViewEngine {
                     if !ptr.is_null() {
                         if let Some(t) = (*ptr).tab_manager.borrow_mut().get_tab_mut(tab_id) {
                             t.playback = None;
+                            t.media_active = false;
                             t.set_active_pip(false);
                         }
                     }
@@ -1808,7 +1809,7 @@ impl WebViewEngine {
                         let source = take_pwstr(source);
                         if source != "about:blank" && !source.starts_with("data:text/html") {
                             let data = serde_json::from_str::<serde_json::Value>(&msg_str).unwrap_or_default();
-                            if !matches!(data["action"].as_str(),Some("playback"|"pip_state"|"dismiss_update")) {
+                            if !matches!(data["action"].as_str(),Some("media_active"|"playback"|"pip_state"|"dismiss_update")) {
                                 return Ok(());
                             }
                         }
@@ -1876,6 +1877,15 @@ impl WebViewEngine {
                     let script = format!("window.updateTransfers?.({})",serde_json::to_string(&rows).unwrap());
                     let js = windows::core::HSTRING::from(script.as_str());
                     let _ = s.ExecuteScript(PCWSTR(js.as_ptr()),None);
+                },
+                "media_active" => unsafe {
+                    let ptr = windows::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(hwnd,
+                        windows::Win32::UI::WindowsAndMessaging::GWLP_USERDATA) as *mut crate::browser::host_window::WindowContext;
+                    if !ptr.is_null() {
+                        if let Some(tab) = (*ptr).tab_manager.borrow_mut().get_tab_mut(tab_id) {
+                            tab.media_active = payload.value.and_then(|v| v.as_bool()).unwrap_or(false);
+                        }
+                    }
                 },
                 "playback" => unsafe {
                     let ptr = windows::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(hwnd,
