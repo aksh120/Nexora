@@ -251,7 +251,7 @@ pub struct HostWindow {
     is_closing: Arc<AtomicBool>,
 }
 
-pub(crate) const WM_REOPEN: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 108;
+pub(crate) const WM_TOOL_SHORTCUT: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 108;
 const WM_BOOKMARK_READY: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 107;
 static BOOKMARK_REV: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
@@ -731,9 +731,11 @@ impl HostWindow {
             let mut msg = MSG::default();
             log::info!("Starting native Win32 message pump...");
             while GetMessageW(&mut msg, None, 0, 0).as_bool() {
-                if msg.message == WM_KEYDOWN && Self::reopen_shortcut(msg.wParam.0 as u32) {
-                    if msg.lParam.0 & (1<<30)==0 {let _ = SendMessageW(self.hwnd,WM_REOPEN,WPARAM(0),LPARAM(0));}
-                    continue;
+                if msg.message == WM_KEYDOWN {
+                    if let Some(action) = Self::tool_shortcut(msg.wParam.0 as u32) {
+                        if msg.lParam.0 & (1<<30)==0 {let _ = SendMessageW(self.hwnd,WM_TOOL_SHORTCUT,WPARAM(action),LPARAM(0));}
+                        continue;
+                    }
                 }
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
@@ -1218,13 +1220,14 @@ impl HostWindow {
                                 let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, PCWSTR::null());
                                 let _ = AppendMenuW(hmenu, MF_STRING, IDM_SETTINGS, w!("Settings\tCtrl+,"));
                                 let _ = AppendMenuW(hmenu, MF_STRING, IDM_DIAGNOSTICS, w!("Diagnostics\tCtrl+Shift+D"));
+                                let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, PCWSTR::null());
                                 let _ = AppendMenuW(hmenu, MF_STRING, 5026, w!("Groups and workspaces"));
-                                let _ = AppendMenuW(hmenu, MF_STRING, 5025, w!("Recently closed"));
+                                let _ = AppendMenuW(hmenu, MF_STRING, 5025, w!("Recently closed…"));
                                 let _ = AppendMenuW(hmenu, MF_STRING, 5024, w!("Website permissions"));
                                 let _ = AppendMenuW(hmenu, MF_STRING, 5023, w!("Website engine"));
-                                let _ = AppendMenuW(hmenu, MF_STRING, 5022, w!("Media controls"));
+                                let _ = AppendMenuW(hmenu, MF_STRING, 5022, w!("Media controls\tCtrl+Shift+M"));
                                 let _ = AppendMenuW(hmenu, MF_STRING, 5021, w!("Performance profile"));
-                                let _ = AppendMenuW(hmenu, MF_STRING, 5020, w!("Task manager"));
+                                let _ = AppendMenuW(hmenu, MF_STRING, 5020, w!("Task manager\tShift+Esc"));
                                 let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, PCWSTR::null());
                                 let _ = AppendMenuW(hmenu, MF_STRING, IDM_EXIT, w!("Exit\tAlt+F4"));
 
@@ -2069,8 +2072,20 @@ impl HostWindow {
                 }
                 LRESULT(0)
             }
-            WM_REOPEN => {
-                if !ptr.is_null() {Self::reopen(hwnd,ptr,true);}
+            WM_TOOL_SHORTCUT => {
+                if !ptr.is_null() {
+                    match wparam.0 {
+                        1 => Self::reopen(hwnd,ptr,true),
+                        2 => if let Some(chrome) = &(*ptr).chrome {
+                            let _ = SetFocus(chrome.hwnd_omnibox);
+                            let _ = SendMessageW(chrome.hwnd_omnibox,0x00b1,WPARAM(0),LPARAM(-1));
+                            let _ = InvalidateRect(hwnd,None,false);
+                        },
+                        3 => Self::tasks(hwnd,ptr),
+                        4 => Self::media_controls(hwnd,ptr),
+                        _ => {}
+                    }
+                }
                 LRESULT(0)
             }
             WM_BOOKMARK_READY => {

@@ -385,7 +385,17 @@ impl HomeUi {
         }}
 
         document.addEventListener('keydown', e => {{
-            if (e.key === 'Escape' && document.getElementById('shortcut-modal').style.display === 'flex') hideAddShortcutModal();
+            const modal = document.getElementById('shortcut-modal');
+            if (modal.style.display !== 'flex') return;
+            if (e.key === 'Escape') hideAddShortcutModal();
+            if (e.key === 'Tab') {{
+                const fields = modal.querySelectorAll('button:not(:disabled),input:not(:disabled)');
+                const first = fields[0], last = fields[fields.length - 1];
+                if (document.activeElement === (e.shiftKey ? first : last)) {{
+                    e.preventDefault();
+                    (e.shiftKey ? last : first).focus();
+                }}
+            }}
         }});
         renderShortcuts();
     </script>

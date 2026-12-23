@@ -991,6 +991,11 @@ impl SettingsUi {
             title.id = 'setting-label-' + index;
             row.querySelectorAll('select, textarea, .toggle input').forEach(input => {{
                 input.setAttribute('aria-labelledby', title.id);
+                const description = row.querySelector('.setting-desc');
+                if (description) {{
+                    description.id = 'setting-description-' + index;
+                    input.setAttribute('aria-describedby', description.id);
+                }}
             }});
         }});
 

@@ -9,6 +9,11 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.2.7] — Keyboard access and interface refinements
+
+- Use Ctrl+L or F6 to focus the address bar, Shift+Esc for Task manager and Ctrl+Shift+M for Media controls in browser chrome and Standard pages. Native menu commands remain available when a site or optional engine owns keyboard focus.
+- Internal pages support reduced motion, stronger focus outlines and Windows contrast colors. The shortcut dialog keeps keyboard focus inside. Settings controls expose descriptions to assistive technology.
+
 ## [0.2.6] — Tab groups and workspaces
 
 - Menu → Groups and workspaces assigns the active tab to a group, shows its label on the tab strip and lets you jump between members. Choose Ungrouped to remove the label.

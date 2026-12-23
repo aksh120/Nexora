@@ -921,7 +921,7 @@ impl BrowserChrome {
                             bottom: ty + th,
                         };
                         let tlen = wide_title.len() - 1;
-                        DrawTextW(mem_dc, &mut wide_title[..tlen], &mut text_rect, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                        DrawTextW(mem_dc, &mut wide_title[..tlen], &mut text_rect, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | windows::Win32::Graphics::Gdi::DT_NOPREFIX);
 
                         if has_audio {
                             let is_audio_hover = self.hovered_item == ChromeHitResult::TabAudio(tab.id);
@@ -1083,7 +1083,7 @@ impl BrowserChrome {
                             mem_dc,
                             &mut wide_title[..title_slice_len],
                             &mut text_rect,
-                            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+                            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | windows::Win32::Graphics::Gdi::DT_NOPREFIX,
                         );
 
                         if has_audio {
@@ -1250,7 +1250,8 @@ impl BrowserChrome {
             };
             FillRect(mem_dc, &omni_rect, gdi.brush_omnibox_bg);
 
-            let _ = SelectObject(mem_dc, gdi.pen_omnibox_border);
+            let focused = windows::Win32::UI::Input::KeyboardAndMouse::GetFocus() == self.hwnd_omnibox;
+            let _ = SelectObject(mem_dc, if focused { gdi.pen_accent } else { gdi.pen_omnibox_border });
             let _ = MoveToEx(mem_dc, omnibox.0, omnibox.1, None);
             let _ = LineTo(mem_dc, omnibox.0 + omnibox.2, omnibox.1);
             let _ = LineTo(mem_dc, omnibox.0 + omnibox.2, omnibox.1 + omnibox.3);
@@ -1416,6 +1417,11 @@ impl BrowserChrome {
             return LRESULT(0);
         }
 
+        if msg == WM_SETFOCUS || msg == WM_KILLFOCUS {
+            use windows::Win32::UI::WindowsAndMessaging::{GetAncestor,GA_ROOT};
+            let root = GetAncestor(hwnd,GA_ROOT);
+            if !root.0.is_null() {let _ = windows::Win32::Graphics::Gdi::InvalidateRect(root, None, false);}
+        }
         match msg {
             WM_SETFOCUS => {
                 (*ptr).just_got_focus = true;

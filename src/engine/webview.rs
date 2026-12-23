@@ -295,10 +295,11 @@ impl WebViewEngine {
                     let mut kind = COREWEBVIEW2_KEY_EVENT_KIND::default();
                     args.VirtualKey(&mut key)?;
                     args.KeyEventKind(&mut kind)?;
-                    if kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN && crate::browser::HostWindow::reopen_shortcut(key) {
+                    if kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN {
+                        let Some(action) = crate::browser::HostWindow::tool_shortcut(key) else { return Ok(()) };
                         args.SetHandled(BOOL(1))?;
                         let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(host,
-                            crate::browser::host_window::WM_REOPEN,windows::Win32::Foundation::WPARAM(0),windows::Win32::Foundation::LPARAM(0));
+                            crate::browser::host_window::WM_TOOL_SHORTCUT,windows::Win32::Foundation::WPARAM(action),windows::Win32::Foundation::LPARAM(0));
                     }
                 }
                 Ok(())
@@ -2791,6 +2792,19 @@ mod tests {
         assert_eq!(view.transfers.manager.get_all().len(),count);
         assert!(!std::fs::read_to_string(paths.data_dir.join("downloads.json")).unwrap().contains("private.txt"));
         engine.close_tab_view(private);
+        tabs.borrow_mut().close_tab(private);
+        let reopen = tabs.borrow_mut().create_tab(&root,None);
+        tabs.borrow_mut().close_tab(reopen);
+        let tool = crate::browser::host_window::WM_TOOL_SHORTCUT;
+        unsafe { let _ = SendMessageW(hwnd,tool,WPARAM(1),LPARAM(0)); }
+        let restored = tabs.borrow().active_tab_id().unwrap();
+        assert_ne!(restored, next);
+        wait("reopen closed tab",&||view.active_tab_id()==Some(restored) && view.get_title().unwrap()=="Fixture Root");
+        unsafe {
+            let _ = SendMessageW(hwnd,tool,WPARAM(2),LPARAM(0));
+            assert_eq!(windows::Win32::UI::Input::KeyboardAndMouse::GetFocus(), (*ctx).chrome.as_ref().unwrap().hwnd_omnibox);
+        }
+        engine.close_tab_view(restored);
         engine.close_tab_view(next);
         engine.close_tab_view(id);
         unsafe { DestroyWindow(hwnd).unwrap(); }

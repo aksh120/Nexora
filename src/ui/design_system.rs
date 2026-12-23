@@ -172,6 +172,24 @@ impl DesignTokens {
             outline-offset: 2px;
         }}
 
+        :is(button, a, select, input, textarea, [tabindex]):focus-visible {{
+            outline: 3px solid var(--accent) !important;
+            outline-offset: 3px;
+        }}
+        @media (prefers-reduced-motion: reduce) {{
+            *, *::before, *::after {{
+                animation-duration: .01ms !important;
+                animation-iteration-count: 1 !important;
+                transition-duration: .01ms !important;
+                scroll-behavior: auto !important;
+            }}
+        }}
+        @media (forced-colors: active) {{
+            :focus-visible {{ outline-color: Highlight !important; }}
+            button, input, select, .toggle-slider {{ border: 1px solid ButtonText !important; }}
+            .toggle input:checked + .toggle-slider {{ border: 3px solid Highlight !important; }}
+        }}
+
         /* Buttons */
         .btn {{
             display: inline-flex;

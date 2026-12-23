@@ -609,11 +609,13 @@ pub(super) fn remember_window(tabs: &[crate::tabs::Tab]) {
 }
 
 impl HostWindow {
-    pub(crate) unsafe fn reopen_shortcut(key: u32) -> bool {
-        key == b'T' as u32
-            && GetKeyState(VK_CONTROL.0 as i32) < 0
-            && GetKeyState(VK_SHIFT.0 as i32) < 0
-            && GetKeyState(VK_MENU.0 as i32) >= 0
+    pub(crate) unsafe fn tool_shortcut(key: u32) -> Option<usize> {
+        shortcut(
+            key,
+            GetKeyState(VK_CONTROL.0 as i32) < 0,
+            GetKeyState(VK_SHIFT.0 as i32) < 0,
+            GetKeyState(VK_MENU.0 as i32) < 0,
+        )
     }
 
     unsafe fn restore_set(hwnd: HWND, ptr: *mut WindowContext, urls: &[String]) {
@@ -816,5 +818,28 @@ impl HostWindow {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn browser_shortcuts_respect_modifiers() {
+    assert_eq!(shortcut(b'T' as u32, true, true, false), Some(1));
+    assert_eq!(shortcut(b'T' as u32, true, false, false), None);
+    assert_eq!(shortcut(b'L' as u32, true, false, false), Some(2));
+    assert_eq!(shortcut(0x1b, false, true, false), Some(3));
+    assert_eq!(shortcut(b'M' as u32, true, true, false), Some(4));
+    assert_eq!(shortcut(b'M' as u32, true, true, true), None);
+}
+
+fn shortcut(key: u32, ctrl: bool, shift: bool, alt: bool) -> Option<usize> {
+    if alt {
+        return None;
+    }
+    match (key, ctrl, shift) {
+        (0x54, true, true) => Some(1),
+        (0x4c, true, false) | (0x75, false, false) => Some(2),
+        (0x1b, false, true) => Some(3),
+        (0x4d, true, true) => Some(4),
+        _ => None,
     }
 }
