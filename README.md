@@ -1,247 +1,212 @@
 <div align="center">
 
-<img src="assets/branding/app_icon.png" width="128" height="128" alt="Nexora Logo"/>
+<img src="assets/branding/app_icon.png" width="96" height="96" alt="Nexora logo"/>
 
 # Nexora
 
-**A lightweight, streaming-focused desktop browser for Windows.**  
-Built with native Rust, Win32, and Direct3D 11 hardware decoding.
+**A Windows x64 browser built in Rust and Win32 with three rendering modes.**
 
-[![Release](https://img.shields.io/badge/release-v0.1.0-crimson.svg)](https://github.com/Nexora/Nexora/releases)
-[![Rust](https://img.shields.io/badge/rust-1.80%2B-orange.svg)](https://www.rust-lang.org/)
-[![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011%20x64-blue.svg)](https://www.microsoft.com/windows)
-[![Binary Size](https://img.shields.io/badge/binary%20size-1.46%20MB-emerald.svg)](https://github.com/Nexora/Nexora/releases)
-[![Tests](https://img.shields.io/badge/tests-72%2F72%20passing-brightgreen.svg)](tests/)
+[![Release](https://img.shields.io/badge/release-v0.1.8-crimson.svg)](https://github.com/aksh120/Nexora/releases/tag/v0.1.8)
+[![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078d4.svg)](#install-or-update)
 [![License](https://img.shields.io/badge/license-MIT-gray.svg)](LICENSE)
 
-[**Download Installer (.exe)**](https://github.com/Nexora/Nexora/releases) • [**Download Portable (.zip)**](https://github.com/Nexora/Nexora/releases) • [**Performance Benchmarks**](BENCHMARKS.md) • [**Architecture**](#architecture--process-model) • [**Building from Source**](#building-from-source)
+[**Download v0.1.8 for Windows**](https://github.com/aksh120/Nexora/releases/download/v0.1.8/Nexora-Setup-v0.1.8.exe) · [Changelog](CHANGELOG.md) · [Benchmarks](#benchmarks) · [Build](#build-from-source) · [Roadmap](#roadmap)
 
 </div>
 
----
+Nexora combines a native tab bar, address bar and window controls with a choice of WebView2, Ultralight or Servo. Start with **Standard** for everyday browsing. If you want to browse without WebView2, choose **Option 1** for Ultralight pages with Servo video playback, or **Option 2** to use Servo for every page.
 
-## Overview
+## Install or update
 
-Nexora is a lightweight Windows desktop browser designed for video streaming, low background resource utilization, and privacy.
+1. Download [Nexora-Setup-v0.1.8.exe](https://github.com/aksh120/Nexora/releases/download/v0.1.8/Nexora-Setup-v0.1.8.exe) (**131.63 MiB**) from [GitHub Releases](https://github.com/aksh120/Nexora/releases). Setup includes both optional runtimes. Standard requires the Microsoft Edge WebView2 Runtime.
+2. Close Nexora and run the installer. The default installation folder is `%LOCALAPPDATA%\Programs\Nexora`. If upgrading from v0.1.4 or earlier, use the downloaded installer directly and skip the old in-app updater.
+3. To switch engines, open `nexora://settings`, find **Browser Engine Architecture**, choose a mode and restart Nexora. The choice applies to the whole browser.
 
-Mainstream browsers routinely consume 1.5 GB to 3.0 GB of RAM with a standard workload of tabs, bundle telemetry collectors, and execute background tasks for news feeds and shopping assistants. Nexora separates the application frame and browser management from web content rendering:
-- A compiled **1.46 MB native Rust executable** handles the Win32 window message loop, custom chrome rendering, tab lifecycles, memory suspension, SQLite persistence, and network request filtering.
-- The Windows-native **WebView2 Evergreen runtime** handles HTML5 layout, CSS styling, JavaScript execution (V8), and Direct3D 11 GPU-accelerated video decoding.
+<details>
+<summary>Verify the v0.1.8 installer with PowerShell</summary>
 
-The result is a browser that launches in under 700 ms, maintains an idle host working set between 4.8 MB and 18 MB RAM, and plays 1080p60/4K video with certified Widevine DRM without running extraneous background services.
-
----
-
-## Architecture & Process Model
-
-Nexora uses a two-tier process architecture that isolates native application management from web page rendering:
-
-```
-┌────────────────────────────────────────────────────────────────────────┐
-│                        NEXORA HOST (Nexora.exe)                        │
-│                                                                        │
-│  • Pure Rust executable (1.46 MB), native Win32 & double-buffered GDI │
-│  • Memory usage: 4.8 MB – 18 MB RAM (0.0% CPU at idle)                 │
-│  • Window management: DWM borderless frame, snap, and resize borders   │
-│  • High-DPI icon atlas (48x48px supersampled Lucide icons)             │
-│  • Tab Manager: drag-and-drop reordering, pinning, hover previews      │
-│  • Audio control: per-tab mute toggling via COM IsMuted API            │
-│  • Embedded SQLite (WAL mode): history, bookmarks, per-site zoom       │
-│  • SmartSuspensionEngine & Working Set memory trimmer                  │
-│  • Bloom filter AdBlock & Zero-Telemetry network request interceptor   │
-└──────────────────┬─────────────────────────────────┬───────────────────┘
-                   │ COM Interface                   │ COM Interface
-                   ▼                                 ▼
-┌──────────────────────────────────┐ ┌───────────────────────────────────┐
-│      ACTIVE TAB CONTROLLER       │ │     SUSPENDED TAB CONTROLLER      │
-│       (msedgewebview2.exe)       │ │     (Memory Completely Freed)     │
-│                                  │ │                                   │
-│ • State: SetIsVisible(true)      │ │ • Controller: Closed / Destroyed  │
-│ • HTML5, CSS layout, V8 engine   │ │ • Tab state preserved in Rust     │
-│ • Direct3D 11 / NVDEC GPU decode │ │ • Memory held: ~1.5 KB per tab    │
-│ • Synchronized bounds to Win32   │ │ • Restored on tab click           │
-└──────────────────────────────────┘ └───────────────────────────────────┘
-```
-
-### Why WebView2?
-
-Building a production-ready desktop browser involves practical engineering trade-offs:
-
-1. **Web Standards Compatibility**: Modern web specifications (HTML5, CSS Flexbox/Grid/Subgrid, WebGL 2, WebGPU, WebAssembly, WebRTC, and modern ECMAScript) exceed 35 million lines of specifications and code. A scratch engine cannot reliably display complex single-page applications like Google Docs, Figma, Discord, or YouTube.
-2. **Commercial DRM (Widevine / PlayReady)**: Protected streaming services (Netflix, Spotify, Disney+, YouTube Premium) require Google-certified Widevine CDM or Microsoft PlayReady hardware decryption. Independent custom engines fail DRM negotiation and cannot stream high-definition content.
-3. **Zero-Copy Video Pipelines**: WebView2 interfaces directly with Windows Direct3D 11 and DXVA2 hardware decoders. Video bitstreams decode directly on the GPU without intermediate memory copies across host RAM.
-4. **Security Updates**: Web security patches and zero-day vulnerability fixes (CVEs) are delivered directly by the Windows OS component, removing the burden of downloading 200 MB browser updates every fortnight.
-5. **Executable Footprint**: By utilizing the runtime already present on Windows 10 and 11, Nexora ships as a **1.46 MB binary** rather than bundling an entire 200 MB Chromium distribution.
-
----
-
-## System Usage & Benchmarks Summary
-
-The following measurements reflect committed working set (`WorkingSet64`) recorded on a test system running Windows 11 (x64) with an Intel Core i7-3770, 16 GB DDR3, and an NVIDIA GeForce GT 730:
-
-| Workload | Host Process (`Nexora.exe`) | WebView2 Runtime (`msedgewebview2.exe`) | Total Nexora Footprint | Chrome 124 (Full Tree) | Difference |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| **Start Page (`nexora://home`)** | **~6.5 MB** | **~48.0 MB** | **~54.5 MB** | ~185.0 MB | **-70.5%** |
-| **1 Static Tab (Wikipedia)** | **~9.2 MB** | **~70.7 MB** | **~79.9 MB** | ~230.0 MB | **-65.2%** |
-| **YouTube 1080p60 (Active Playback)** | **~14.1 MB** | **~249.1 MB** | **~263.2 MB** | ~420.0 MB | **-37.3%** |
-| **YouTube 4K30 VP9 (Active Playback)** | **~16.8 MB** | **~406.2 MB** | **~423.0 MB** | ~680.0 MB | **-37.8%** |
-| **5 Open Tabs (News, Docs, Wiki)** | **~13.5 MB** | **~287.3 MB** | **~300.8 MB** | ~780.0 MB | **-61.4%** |
-| **10 Open Tabs (Active / Mixed)** | **~18.2 MB** | **~527.0 MB** | **~545.2 MB** | ~1,450.0 MB | **-62.4%** |
-| **10 Open Tabs (Suspended)** | **~14.6 MB** | **~72.0 MB** | **~86.6 MB** | ~1,100.0 MB | **-92.1%** |
-| **Idle CPU (Background Tab)** | **0.0%** | **0.0% – 0.1%** | **0.0% – 0.1%** | 0.8% – 2.5% | **Zero idle drain** |
-| **Video CPU (1080p60 AVC)** | **0.1%** | **3.2%** (GPU Decode) | **3.3%** | 7.2% | **-54.2%** |
-| **On-Disk Executable Size** | **1.46 MB** | **0 MB** (System component) | **1.46 MB** | ~180 MB | **-99.2%** |
-
-*For complete benchmark data, process trees, and reproducibility scripts, see [BENCHMARKS.md](BENCHMARKS.md).*
-
----
-
-## Features
-
-### Tab Management & Navigation
-- **Drag-and-Drop Tab Rearrangement**: Reorder tabs smoothly by dragging left or right. A 5-pixel drag threshold prevents accidental activation, and a vertical insertion indicator shows the drop target. Underlying WebView2 controllers are preserved during reordering to avoid page reloads.
-- **Pinned Tabs**: Pin frequently used tabs to the left of the tab bar. Pinned tabs collapse to a compact 36px favicon strip, are protected from tab suspension, and persist across browser restarts.
-- **Tab Audio Controls**: Each tab displays its live audio state (`Volume2` playing, `VolumeX` muted, `Volume1` paused). Clicking the audio icon mutes or unmutes the tab directly without switching focus. Context menu provides "Mute Tab", "Unmute Tab", "Mute Other Tabs", and "Unmute All Tabs".
-- **Tab Hover Previews**: Hovering over any tab for 450 ms opens a floating preview card showing the page title, URL, rendered thumbnail, and audio/pin/suspension state.
-- **Duplicate Tab**: Quickly clone any tab through the tab context menu, creating an independent tab instance inheriting the original URL and navigation context.
-- **Smart Tab Suspension**: Background tabs inactive past the configured timeout (default: 10 minutes) automatically release their WebView2 controllers, reducing memory consumption by up to 75%. Tabs with active audio/video playback, downloads, pinned status, or Picture-in-Picture are automatically exempted.
-
-### In-Page Tools & Controls
-- **Find in Page (<kbd>Ctrl</kbd> + <kbd>F</kbd>)**: A floating search bar positioned at the upper right of the web content area. Features non-destructive text matching, live match counter (`current / total`), Enter / Shift+Enter navigation, and Escape to dismiss.
-- **Per-Site Persistent Zoom**: Adjust zoom levels (50% to 200%) using <kbd>Ctrl</kbd> + <kbd>+</kbd>, <kbd>Ctrl</kbd> + <kbd>-</kbd>, <kbd>Ctrl</kbd> + <kbd>0</kbd>, or <kbd>Ctrl</kbd> + mouse wheel. Zoom levels are saved per website origin in SQLite and automatically restored on return visits.
-- **Website Permissions Panel**: Shield icon dropdown in the omnibox displaying per-site permissions (Camera, Microphone, Geolocation, Notifications, Autoplay) with instant toggles saved to SQLite.
-
-### Media & Video Streaming
-- **Direct3D 11 & NVDEC Offloading**: Hardware-accelerated video decoding for H.264, VP9, and AV1 video streams via native GPU pipelines.
-- **Widevine DRM Support**: Hardware-backed decryption pipeline supporting Netflix, Spotify, YouTube Premium, Disney+, and Amazon Prime Video.
-- **Advanced Picture-in-Picture (<kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>P</kbd>)**: Detachable always-on-top floating player window with hover controls, volume toggle, and fullscreen return. Playback continues uninterrupted when switching tabs or minimizing the main browser.
-- **Borderless Fullscreen (<kbd>F11</kbd>)**: True full-display presentation without window borders or taskbar intrusion.
-
-### Privacy, Performance & Persistence
-- **Built-in Ad & Tracker Blocker**: Intercepts outgoing HTTP requests before dispatch using an in-memory Bloom filter and rules engine. Blocks advertising domains, tracking pixels, and cryptominers with zero extension overhead.
-- **Zero Telemetry**: All analytical, tracking, and diagnostic telemetry endpoints (Microsoft, Google, and third-party) are permanently blocked.
-- **Embedded SQLite (WAL Mode)**: High-speed local database storing history, bookmarks, per-site permissions, and zoom factors with atomic write operations.
-- **Session Checkpointing**: Atomic session state serialization to disk after every navigation, enabling crash recovery upon restart.
-
----
-
-## Internal Browser Pages
-
-Nexora provides built-in internal utility pages rendered directly by the host:
-
-| Page | URL | Description |
-| :--- | :--- | :--- |
-| **Home** | `nexora://home` | Minimal start page with web search, customizable quick-launch shortcuts, and bookmarks. |
-| **Settings** | `nexora://settings` | Configuration interface for theme, search provider, suspension timeouts, ad blocking, and hardware switches. |
-| **Diagnostics** | `nexora://diagnostics` | Real-time system monitor showing host RAM, WebView2 memory, GPU decoding vendor, and active tab states. |
-| **Bookmarks** | `nexora://bookmarks` | Searchable bookmark manager with folder organization and editing tools. |
-| **History** | `nexora://history` | Chronological browsing timeline with date filters, search, and deletion tools. |
-
----
-
-## Keyboard Shortcuts
-
-| Shortcut | Action |
-| :--- | :--- |
-| <kbd>Ctrl</kbd> + <kbd>T</kbd> | Open a new tab |
-| <kbd>Ctrl</kbd> + <kbd>W</kbd> | Close active tab |
-| <kbd>Ctrl</kbd> + <kbd>Tab</kbd> | Switch to next tab |
-| <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Tab</kbd> | Switch to previous tab |
-| <kbd>Ctrl</kbd> + <kbd>F</kbd> | Open Find in Page toolbar |
-| <kbd>Enter</kbd> / <kbd>Shift</kbd> + <kbd>Enter</kbd> | Next / Previous match in Find in Page |
-| <kbd>Ctrl</kbd> + <kbd>+</kbd> or <kbd>=</kbd> | Zoom in (+10%) |
-| <kbd>Ctrl</kbd> + <kbd>-</kbd> | Zoom out (-10%) |
-| <kbd>Ctrl</kbd> + <kbd>0</kbd> | Reset zoom to 100% |
-| <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>P</kbd> | Toggle Picture-in-Picture window |
-| <kbd>Ctrl</kbd> + <kbd>L</kbd> / <kbd>Alt</kbd> + <kbd>D</kbd> | Focus address bar |
-| <kbd>Ctrl</kbd> + <kbd>R</kbd> / <kbd>F5</kbd> | Reload current page |
-| <kbd>Alt</kbd> + <kbd>Left</kbd> | Navigate back |
-| <kbd>Alt</kbd> + <kbd>Right</kbd> | Navigate forward |
-| <kbd>F11</kbd> | Toggle borderless fullscreen |
-| <kbd>Ctrl</kbd> + <kbd>D</kbd> | Bookmark current page |
-| <kbd>Ctrl</kbd> + <kbd>B</kbd> | Open bookmarks manager (`nexora://bookmarks`) |
-| <kbd>Ctrl</kbd> + <kbd>H</kbd> | Open history manager (`nexora://history`) |
-| <kbd>Ctrl</kbd> + <kbd>,</kbd> | Open settings (`nexora://settings`) |
-| <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>D</kbd> | Open diagnostics (`nexora://diagnostics`) |
-
----
-
-## Installation & Distribution
-
-### Option 1: Standalone Windows Installer (.exe)
-1. Download `Nexora-Setup-v0.1.0.exe` from [Releases](https://github.com/Nexora/Nexora/releases).
-2. Run the executable. The installer provides:
-   - Installation to `%LOCALAPPDATA%\Programs\Nexora`.
-   - Windows Desktop and Start Menu shortcuts.
-   - Clean uninstaller (`uninstall.exe`) registered in Windows "Installed apps".
-   - Silent installation support via `/S` flag: `Nexora-Setup-v0.1.0.exe /S`.
-
-### Option 2: Portable Archive (.zip)
-1. Download `Nexora-v0.1.0-windows-x64-portable.zip`.
-2. Extract the archive into any folder.
-3. Run `Nexora.exe`. No elevated permissions or registry modifications are required.
-
-### Option 3: Building from Source
-
-#### Prerequisites
-- Windows 10 (Build 1809+) or Windows 11 (64-bit)
-- [Rust toolchain](https://www.rust-lang.org/tools/install) (stable channel, 1.80+)
-- Microsoft Edge WebView2 Runtime (installed by default on Windows 10/11)
+Run this in the folder containing the download.
 
 ```powershell
-# 1. Clone the repository
-git clone https://github.com/Nexora/Nexora.git
-cd Nexora
+(Get-FileHash .\Nexora-Setup-v0.1.8.exe -Algorithm SHA256).Hash
+```
 
-# 2. Build the release binary
-cargo build --release
+Expected SHA-256
 
-# 3. Embed Windows application icon & version manifest
-python scripts/embed_resources.py
+```text
+A480D1BB5E37D79EB6ABFB107D60A0D752D3A3F4619EC1E9E72E83C3F07D457A
+```
 
-# 4. Build the standalone installer (optional)
-cargo build --release --manifest-path installer/Cargo.toml
+</details>
 
-# 5. Launch Nexora
+## Choose an engine
+
+| Mode | How it runs | Main trade-off |
+| --- | --- | --- |
+| **Standard** · default | WebView2 controllers inside the native window | Offers integrated download controls and HTTP cache clearing. Requires WebView2. |
+| **Option 1** · Ultralight + Servo | Ultralight renders pages. Supported media opens in Servo, with the original article retained when possible. | Runs without WebView2. Starting the media engine adds memory and startup time. Some modern sites need another mode. |
+| **Option 2** · Servo | Nexora hosts a separate `servoshell.exe` process for each live tab and uses WebDriver for navigation and page commands. | Runs without WebView2. Several active tabs can use substantial memory and CPU. |
+
+The Rust host manages the Win32 interface, tab state, bookmarks, history and session recovery. SQLite stores browsing records. Nexora can release inactive views and recreate them when selected. A reloaded page may lose unsaved state.
+
+## What changed in v0.1.8
+
+- **Background tabs.** Servo starts the idle timer when you leave a tab. Before unloading an eligible view it checks for media, embedded players, editable content and changed form fields. If the check fails, the tab stays open.
+- **Tab switching.** Ordinary Servo switches update the outgoing and incoming windows. Background metadata polling now runs every 30 seconds.
+- **Performance measurements.** The benchmark records private commit, summed working set, median tab-switch time and switches longer than 250 ms. An optional delayed measurement checks whether an unsaved draft survives cleanup.
+- **Also included since v0.1.6.** Standard tracks public downloads, shows progress and offers supported transfer controls. Diagnostics includes per-tab media statistics where available and distinguishes requested acceleration from a detected decoder.
+
+See the [full changelog](CHANGELOG.md) for earlier releases.
+
+## Benchmarks
+
+The v0.1.8 audit ran one local five-tab workload per engine on Windows using the Rust test build at [`a37480d`](https://github.com/aksh120/Nexora/commit/a37480db45b4c272b081a736265d0f535f417ab8). Each run exercised article scrolling, local WebM playback and seeking, mute state, Back navigation and five tab switches.
+
+| Mode | Median switch | Slowest switch | Switches >250 ms | Working set | Private commit | CPU sample |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Standard | 77 ms | 143 ms | 0/5 | 288 MiB | 269 MiB | 0.51% |
+| Option 1 | 51 ms | 52 ms | 0/5 | 67 MiB | 51 MiB | 0.13% |
+| Option 2 | 61 ms | 402 ms | 1/5 | 921 MiB | 1,129 MiB | 34.73% |
+
+**Option 1 had already returned from playback** when memory was sampled. The 67 MiB figure excludes the Servo player. Option 2 still had five child processes. Its median hides one 402 ms switch.
+
+- Switch timing includes two animation callbacks and the local reporting round trip. Five samples describe this run only.
+- Working set sums resident pages across the host and its descendants and can count shared pages more than once. Private commit includes private allocations that may be paged out.
+- CPU covers roughly 1.5 seconds after switching tabs. Background media can still be running. Use a longer quiet sample to measure idle CPU.
+
+### What happens after Servo tabs go idle?
+
+In a separate Option 2 run, Nexora left the foreground tab selected for 78 seconds and checked that an edited background text field kept its contents.
+
+| Measurement | Before cleanup | After 78 seconds |
+| --- | ---: | ---: |
+| Servo child processes | 5 | 3 |
+| Summed working set | 906 MiB | 574 MiB |
+| Private commit | 1,122 MiB | 682 MiB |
+
+The draft survived and working set fell by about **37%** within that run. Two views had been unloaded. This result measures idle cleanup and cannot establish a speedup over an earlier release.
+
+## Browser tools
+
+| Address | What you can do |
+| --- | --- |
+| `nexora://home` | Search the web, open shortcuts and access bookmarks. |
+| `nexora://settings` | Choose an engine, theme and search provider. Configure tab suspension, filtering and media preferences. |
+| `nexora://diagnostics` | Check host and child memory, tab state, display adapter and available playback counters. |
+| `nexora://downloads` | Manage public transfers in Standard. The other modes show saved history only. |
+| `nexora://bookmarks` | Search and manage saved pages. |
+| `nexora://history` | Find and remove previous visits. |
+
+Drag tabs to reorder them. Right-click a tab to pin, duplicate, mute or close it. Standard keeps private downloads out of the public transfer list.
+
+<details>
+<summary>Keyboard shortcuts</summary>
+
+| Shortcut | Action |
+| --- | --- |
+| `Ctrl+T` / `Ctrl+W` | Open / close a tab |
+| `Ctrl+Shift+N` | Open a private tab |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous tab |
+| `Ctrl+L` | Focus the address bar |
+| `Alt+Left` / `Alt+Right` | Back / forward |
+| `Ctrl+R` / `F5` | Reload |
+| `Ctrl+F` | Find in page |
+| `Ctrl++` / `Ctrl+-` / `Ctrl+0` | Zoom in / out / reset |
+| `F9` / `F11` | Toggle reader mode / fullscreen |
+| `Ctrl+D` | Toggle bookmark |
+| `Ctrl+B` / `Ctrl+H` | Bookmarks / history |
+| `Ctrl+,` / `Ctrl+Shift+D` | Settings / diagnostics |
+
+</details>
+
+## Known limitations
+
+- **Private browsing in Option 1.** If Ultralight fails to create a private session, the current code can pass the ordinary session argument to view creation. Avoid Option 1 for sensitive private browsing until this is fixed. The audit identified the code path but did not observe a data leak.
+- **Recovery.** A failed database write or an interruption during checkpoint replacement can compromise session restoration. Save important drafts independently.
+- **Playback.** Short iframe tests passed, but earlier extended Servo runs intermittently lost a seek event or a frame response. Codec support, protected streaming, fullscreen and hardware decoding vary by runtime, site and device. A requested GPU setting does not confirm which decoder is active.
+- **Engine features.** Standard offers HTTP cache clearing without deleting cookies or site storage. The optional engines lack this control. URL and title updates in Servo can lag behind the page.
+
+## Build from source
+
+Use Windows x64, PowerShell, Git and a current stable Rust toolchain with Cargo. The [build script](build.ps1) expects Cargo under `%USERPROFILE%\.cargo\bin`. Node.js is needed for the standalone JavaScript checks.
+
+```powershell
+git clone https://github.com/aksh120/Nexora.git
+Set-Location Nexora
+git switch --detach v0.1.8
+```
+
+The repository excludes the runtime binaries. Before building, supply the WebView2 loader and the runtime folders for the modes you plan to use. A matching v0.1.8 installation contains these files. Keep the DLLs and resource subfolders together.
+
+| Project path | Required for |
+| --- | --- |
+| `assets/dll/x64/WebView2Loader.dll` | WebView2 loader copied by the Windows build |
+| `runtimes/ultralight/bin/Ultralight.dll` and the rest of the Ultralight bundle | Option 1 |
+| `runtimes/servo/servo/servoshell.exe` and its supporting files | Options 1 and 2 |
+
+```powershell
+.\build.ps1 -Release
 .\target\release\Nexora.exe
 ```
 
----
+To package both optional engines, close the browser and run `.\build_installer.ps1 -SkipAppBuild` after the release build. The script stamps the icon and version resources and writes `dist/Nexora-Setup-v0.1.8.exe`.
 
-## Testing & Verification
+## Tests and reproduction
 
-The codebase includes an automated unit test suite covering window layout, tab management, drag-and-drop mechanics, audio state synchronization, SQLite persistence, Bloom filter ad blocking, per-site zoom storage, and DRM key system probes:
+The v0.1.8 re-audit passed **120 regular Rust tests** and **10 JavaScript idle checks**. The five desktop test cases ran separately across applicable engines, with all nine executions passing. Each engine completed four scripted iframe pause, seek and resume cycles in 32–35 seconds. The tests checked mute state without recording speaker output. The Option 1 YouTube test checked handoff and return, not sustained playback on the live service.
+
+Run the regular tests first to populate Cargo’s dependency cache. The [desktop runner](scripts/engine_matrix.ps1) uses offline Cargo, isolated profiles and separate processes on an interactive Windows desktop.
 
 ```powershell
-cargo test
+cargo test --locked -j 1 -- --test-threads=1
+node tests/servo_idle.cjs
+
+# One local workload and a short iframe check for each mode
+.\scripts\engine_matrix.ps1 -Runs 1 -SoakSeconds 30
+
+# Five workloads per mode and ten minutes of iframe checks per mode
+.\scripts\engine_matrix.ps1 -Runs 5 -SoakSeconds 600
+.\scripts\check_servo_targets.ps1 -Runs 5
 ```
 
-```text
-running 72 tests
-test app::config::tests::test_default_config ... ok
-test engine::crash_handler::tests::test_crash_controller_silent_reload_and_throttling ... ok
-test media::drm::tests::test_drm_key_systems ... ok
-test media::gpu::tests::test_gpu_capabilities_switches ... ok
-test media::pip::tests::test_pip_window_lifecycle ... ok
-test navigation::omnibox::tests::test_parse_input_direct_urls ... ok
-test performance::suspension::tests::test_suspension_engine_rules ... ok
-test performance::memory::tests::test_trim_working_set ... ok
-test privacy::adblock::tests::test_adblock_engine_blocking_and_stats ... ok
-test privacy::permissions::tests::test_permissions_crud_and_defaults ... ok
-test storage::db::tests::test_sqlite_in_memory_connection_and_crud ... ok
-test storage::zoom::tests::test_zoom_crud ... ok
-test tabs::tab_manager::tests::test_tab_audio_and_muting ... ok
-test tabs::tab_manager::tests::test_tab_drag_reordering ... ok
-test tabs::tab_manager::tests::test_tab_pinning_and_boundaries ... ok
-test tabs::tab_manager::tests::test_tab_duplication ... ok
-test ui::icons::tests::test_lucide_svg_generation ... ok
-test ui::layout::tests::test_browser_layout_rects ... ok
-...
-test result: ok. 72 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.80s
+Results go to `target/run-*.json` and `target/run-*.log`. Archive them before repeating a run number. For a clean comparison, finish other builds first and hold the machine load and playback state constant.
+
+<details>
+<summary>Repeat the delayed memory check and sample a running browser</summary>
+
+```powershell
+$env:NEXORA_TEST_ENGINE = 'servo'
+$env:NEXORA_MEASURE_SETTLED = '1'
+try {
+    cargo test --locked --offline -j 1 engine_workloads -- --ignored --nocapture --test-threads=1
+} finally {
+    Remove-Item Env:NEXORA_TEST_ENGINE, Env:NEXORA_MEASURE_SETTLED
+}
+Get-Content .\target\bench-Servo.json
 ```
 
----
+With one Nexora instance running, use `.\scripts\servo_resources.ps1 -Seconds 60` to sample process-tree memory, CPU and available Windows GPU counters. Missing GPU readings remain blank.
+
+</details>
+
+## Roadmap
+
+These are **proposed milestones**. Release scope depends on testing.
+
+| Version | Focus |
+| --- | --- |
+| **v0.1.9** | Private session isolation, transaction rollback and crash-safe recovery |
+| **v0.1.10** | Background playback, iframe input, media handoff and per-player diagnostics |
+| **v0.1.11** | Navigation responsiveness, first paint, tab switching and accurate page metadata |
+| **v0.1.12** | Resource limits, background activity and native Servo feasibility |
+| **v0.1.13** | Site compatibility diagnostics and process attribution |
+| **v0.2.0–v0.2.2** | Browser task manager, performance profiles, streaming mode and global media controls |
+| **v0.2.3–v0.2.5** | Per-site engine choices, permissions management and reopening closed tabs and windows |
+| **v0.2.6–v0.2.7** | Tab groups, workspaces, accessibility and interface refinements |
+| **v0.3.0 candidate** | Native Servo embedding, conditional on compatibility, isolation, playback and performance checks |
+
+The [native Servo experiment](experiments/servo-native/README.md) is separate from the browser. Its Windows GNU build currently stops in `glslopt`. The v0.1.8 installer uses `servoshell`.
 
 ## License
 
-Nexora is open-source software licensed under the [MIT License](LICENSE).
+Nexora is licensed under the [MIT License](LICENSE). Bundled third-party runtimes have their own licenses.
