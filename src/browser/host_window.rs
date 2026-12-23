@@ -1207,6 +1207,7 @@ impl HostWindow {
                                 let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, PCWSTR::null());
                                 let _ = AppendMenuW(hmenu, MF_STRING, IDM_SETTINGS, w!("Settings\tCtrl+,"));
                                 let _ = AppendMenuW(hmenu, MF_STRING, IDM_DIAGNOSTICS, w!("Diagnostics\tCtrl+Shift+D"));
+                                let _ = AppendMenuW(hmenu, MF_STRING, 5022, w!("Media controls"));
                                 let _ = AppendMenuW(hmenu, MF_STRING, 5021, w!("Performance profile"));
                                 let _ = AppendMenuW(hmenu, MF_STRING, 5020, w!("Task manager"));
                                 let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, PCWSTR::null());
@@ -1291,6 +1292,7 @@ impl HostWindow {
                                     }
                                     5020 => Self::tasks(hwnd, ptr),
                                     5021 => Self::profiles(hwnd, ptr),
+                                    5022 => Self::media_controls(hwnd, ptr),
                                     IDM_DIAGNOSTICS => {
                                         if let Some(ref webview) = (*ptr).webview {
                                             let _ = webview.navigate("nexora://diagnostics");

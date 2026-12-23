@@ -288,3 +288,70 @@ impl HostWindow {
         }
     }
 }
+
+const CONTROL: &str = include_str!("media_control.js");
+
+impl HostWindow {
+    pub(super) unsafe fn media_controls(hwnd: HWND, ptr: *mut WindowContext) {
+        let mut players = (*ptr)
+            .tab_manager
+            .borrow()
+            .tabs()
+            .iter()
+            .filter(|t| !t.is_private && !t.is_suspended() && !t.url.starts_with("nexora://"))
+            .map(|t| {
+                (
+                    t.id,
+                    t.media_active || t.is_playing_audio,
+                    menu_text(&t.title),
+                    t.is_muted,
+                )
+            })
+            .collect::<Vec<_>>();
+        players.sort_by_key(|p| !p.1);
+        let mut items = vec![if players.is_empty() {
+            "No available media tabs".into()
+        } else {
+            "Pause all".into()
+        }];
+        for (id, playing, title, muted) in &players {
+            items.push(format!(
+                "#{id} {title}\t{}{}",
+                if *playing { "Playing" } else { "Page" },
+                if *muted { " · Muted" } else { "" }
+            ));
+        }
+        let choice = Self::choose(hwnd, "Media controls", &items);
+        let Some(engine) = (*ptr).webview.clone() else {
+            return;
+        };
+        let send = |id, cmd: &str| {
+            let script = format!("({CONTROL})('{cmd}');");
+            let _ = engine.execute_script_tab(id, &script);
+        };
+        if choice == 1 {
+            for (id, ..) in players {
+                send(id, "pause");
+            }
+        } else if let Some((id, _, title, _)) = players.get(choice.wrapping_sub(2)) {
+            let actions = [
+                "Play",
+                "Pause",
+                "Back 10 seconds",
+                "Forward 10 seconds",
+                "Mute / unmute",
+                "Switch to tab",
+            ]
+            .map(String::from);
+            match Self::choose(hwnd, title, &actions) {
+                1 => send(*id, "play"),
+                2 => send(*id, "pause"),
+                3 => send(*id, "back"),
+                4 => send(*id, "forward"),
+                5 => Self::mute_id(hwnd, ptr, *id),
+                6 => Self::select_tab(hwnd, ptr, *id),
+                _ => {}
+            }
+        }
+    }
+}

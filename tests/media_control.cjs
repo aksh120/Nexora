@@ -1,0 +1,10 @@
+const assert = require('node:assert/strict');
+const source = require('node:fs').readFileSync('src/browser/media_control.js','utf8');
+const player = {paused:false,currentTime:6,duration:8,pause(){this.paused=true},play(){this.paused=false}};
+const doc = (media,frames=[]) => ({querySelectorAll:s=>s==='video,audio'?media:frames});
+const run = new Function("document","return ("+source+")")(doc([], [{contentDocument:null},{contentDocument:doc([player])}]));
+run('forward'); assert.equal(player.currentTime,8);
+run('back'); assert.equal(player.currentTime,0);
+run('pause'); assert.equal(player.paused,true);
+run('play'); assert.equal(player.paused,false);
+console.log('Media actions passed');

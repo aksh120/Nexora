@@ -9,6 +9,11 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.2.2] — Global media controls
+
+- Open Menu → Media controls to switch to a player, mute a tab, play, pause or seek ten seconds in either direction. Pause all targets non-private tabs.
+- Playing tabs appear first. Other loaded pages remain selectable when the engine supplies no playback signal. Script controls reach accessible HTML audio and video. Cross-origin players may require their own controls.
+
 ## [0.2.1] — Performance profiles
 
 - Choose Menu → Performance profile to change the idle timeout and warm-tab budget immediately. Balanced follows your configured timeout. Performance keeps tabs ready for 30 minutes, Battery Saver uses two minutes and Streaming uses 15 minutes with extra protection for playback tabs.
