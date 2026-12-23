@@ -2106,12 +2106,12 @@ impl HostWindow {
                         let _ = job.join();
                     }
                     let tabs = (*ptr).tab_manager.borrow();
-                    if let Some(ref recovery) = (*ptr).recovery_manager {
-                        let _ = recovery.save_checkpoint(tabs.tabs(), tabs.active_tab_id());
-                        let _ = recovery.mark_clean_exit();
-                    }
-                    if let Some(ref session_mgr) = (*ptr).session_manager {
-                        let _ = session_mgr.save_session(tabs.tabs(), tabs.active_tab_id());
+                    if let (Some(recovery), Some(session)) = (&(*ptr).recovery_manager, &(*ptr).session_manager) {
+                        let checkpoint = recovery.save_checkpoint(tabs.tabs(), tabs.active_tab_id());
+                        let saved = session.save_session(tabs.tabs(), tabs.active_tab_id());
+                        if checkpoint.and(saved).and_then(|_| recovery.mark_clean_exit()).is_err() {
+                            log::error!("Shutdown persistence failed. Retaining recovery state.");
+                        }
                     }
                 }
                 let _ = windows::Win32::UI::WindowsAndMessaging::DestroyWindow(hwnd);

@@ -9,6 +9,12 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.1.9] — Private sessions and crash recovery
+
+- Stop Option 1 from opening a private view when private storage initialization fails.
+- Save public tabs under one SQLite lock and roll back failed session replacements.
+- Flush checkpoints before replacing the old file. Write the clean-exit marker only after both session saves succeed.
+
 ## [0.1.8]
 
 - Start the Servo idle timer when leaving a tab. Check for playing media, embedded content and edited form fields before unloading eligible background tabs.

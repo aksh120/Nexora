@@ -153,7 +153,7 @@ fn main() {
     } else {
         false
     };
-    let _ = recovery_mgr.mark_session_active();
+    if recovery_mgr.mark_session_active().is_err() { log::warn!("Could not clear clean exit marker"); }
 
     let _permissions_mgr = Arc::new(crate::privacy::PermissionsManager::new(db.clone()));
     let adblock_engine = Arc::new(crate::privacy::AdBlockEngine::new(
@@ -325,12 +325,7 @@ fn main() {
     // 11. Enter the native Win32 message loop
     host_window.run_message_loop();
 
-    // 12. Clean Shutdown & Session Persistence
-    log::info!("Persisting active session on application exit...");
-    let tabs = tab_manager.borrow();
-    let _ = session_mgr.save_session(tabs.tabs(), tabs.active_tab_id());
-    drop(tabs);
-
+    // WM_CLOSE owns the last session write.
     if db_path.exists() {
         if let Err(e) = crate::storage::DatabaseBackupManager::create_backup(&db, &db_path, &backup_path) {
             log::warn!("Backup skipped: {e}");

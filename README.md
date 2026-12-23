@@ -6,11 +6,11 @@
 
 **A Windows x64 browser built in Rust and Win32 with three rendering modes.**
 
-[![Release](https://img.shields.io/badge/release-v0.1.8-crimson.svg)](https://github.com/aksh120/Nexora/releases/tag/v0.1.8)
+[![Release](https://img.shields.io/badge/release-v0.1.9-crimson.svg)](https://github.com/aksh120/Nexora/releases/tag/v0.1.9)
 [![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078d4.svg)](#install-or-update)
 [![License](https://img.shields.io/badge/license-MIT-gray.svg)](LICENSE)
 
-[**Download v0.1.8 for Windows**](https://github.com/aksh120/Nexora/releases/download/v0.1.8/Nexora-Setup-v0.1.8.exe) · [Changelog](CHANGELOG.md) · [Benchmarks](#benchmarks) · [Build](#build-from-source) · [Roadmap](#roadmap)
+[**Download v0.1.9 for Windows**](https://github.com/aksh120/Nexora/releases/download/v0.1.9/Nexora-Setup-v0.1.9.exe) · [Changelog](CHANGELOG.md) · [Benchmarks](#benchmarks) · [Build](#build-from-source) · [Roadmap](#roadmap)
 
 </div>
 
@@ -18,24 +18,20 @@ Nexora combines a native tab bar, address bar and window controls with a choice 
 
 ## Install or update
 
-1. Download [Nexora-Setup-v0.1.8.exe](https://github.com/aksh120/Nexora/releases/download/v0.1.8/Nexora-Setup-v0.1.8.exe) (**131.63 MiB**) from [GitHub Releases](https://github.com/aksh120/Nexora/releases). Setup includes both optional runtimes. Standard requires the Microsoft Edge WebView2 Runtime.
+1. Download [Nexora-Setup-v0.1.9.exe](https://github.com/aksh120/Nexora/releases/download/v0.1.9/Nexora-Setup-v0.1.9.exe) from [GitHub Releases](https://github.com/aksh120/Nexora/releases). Setup includes both optional runtimes. Standard requires the Microsoft Edge WebView2 Runtime.
 2. Close Nexora and run the installer. The default installation folder is `%LOCALAPPDATA%\Programs\Nexora`. If upgrading from v0.1.4 or earlier, use the downloaded installer directly and skip the old in-app updater.
 3. To switch engines, open `nexora://settings`, find **Browser Engine Architecture**, choose a mode and restart Nexora. The choice applies to the whole browser.
 
 <details>
-<summary>Verify the v0.1.8 installer with PowerShell</summary>
+<summary>Verify the v0.1.9 installer with PowerShell</summary>
 
 Run this in the folder containing the download.
 
 ```powershell
-(Get-FileHash .\Nexora-Setup-v0.1.8.exe -Algorithm SHA256).Hash
+(Get-FileHash .\Nexora-Setup-v0.1.9.exe -Algorithm SHA256).Hash
 ```
 
-Expected SHA-256
-
-```text
-A480D1BB5E37D79EB6ABFB107D60A0D752D3A3F4619EC1E9E72E83C3F07D457A
-```
+Compare the output with the SHA-256 in the [release notes](https://github.com/aksh120/Nexora/releases/tag/v0.1.9).
 
 </details>
 
@@ -49,12 +45,11 @@ A480D1BB5E37D79EB6ABFB107D60A0D752D3A3F4619EC1E9E72E83C3F07D457A
 
 The Rust host manages the Win32 interface, tab state, bookmarks, history and session recovery. SQLite stores browsing records. Nexora can release inactive views and recreate them when selected. A reloaded page may lose unsaved state.
 
-## What changed in v0.1.8
+## What changed in v0.1.9
 
-- **Background tabs.** Servo starts the idle timer when you leave a tab. Before unloading an eligible view it checks for media, embedded players, editable content and changed form fields. If the check fails, the tab stays open.
-- **Tab switching.** Ordinary Servo switches update the outgoing and incoming windows. Background metadata polling now runs every 30 seconds.
-- **Performance measurements.** The benchmark records private commit, summed working set, median tab-switch time and switches longer than 250 ms. An optional delayed measurement checks whether an unsaved draft survives cleanup.
-- **Also included since v0.1.6.** Standard tracks public downloads, shows progress and offers supported transfer controls. Diagnostics includes per-tab media statistics where available and distinguishes requested acceleration from a detected decoder.
+- Stop Option 1 from opening a private view when private storage initialization fails.
+- Save public tabs under one SQLite lock and roll back failed session replacements.
+- Flush checkpoints before replacing the old file. Write the clean-exit marker only after both session saves succeed.
 
 See the [full changelog](CHANGELOG.md) for earlier releases.
 
@@ -121,8 +116,7 @@ Drag tabs to reorder them. Right-click a tab to pin, duplicate, mute or close it
 
 ## Known limitations
 
-- **Private browsing in Option 1.** If Ultralight fails to create a private session, the current code can pass the ordinary session argument to view creation. Avoid Option 1 for sensitive private browsing until this is fixed. The audit identified the code path but did not observe a data leak.
-- **Recovery.** A failed database write or an interruption during checkpoint replacement can compromise session restoration. Save important drafts independently.
+- **Private browsing.** Option 1 stops opening a new private view if its private session cannot be created. Public session and recovery records exclude private tabs. Save important work before closing a tab.
 - **Playback.** Short iframe tests passed, but earlier extended Servo runs intermittently lost a seek event or a frame response. Codec support, protected streaming, fullscreen and hardware decoding vary by runtime, site and device. A requested GPU setting does not confirm which decoder is active.
 - **Engine features.** Standard offers HTTP cache clearing without deleting cookies or site storage. The optional engines lack this control. URL and title updates in Servo can lag behind the page.
 
@@ -133,10 +127,10 @@ Use Windows x64, PowerShell, Git and a current stable Rust toolchain with Cargo.
 ```powershell
 git clone https://github.com/aksh120/Nexora.git
 Set-Location Nexora
-git switch --detach v0.1.8
+git switch --detach v0.1.9
 ```
 
-The repository excludes the runtime binaries. Before building, supply the WebView2 loader and the runtime folders for the modes you plan to use. A matching v0.1.8 installation contains these files. Keep the DLLs and resource subfolders together.
+The repository excludes the runtime binaries. Before building, supply the WebView2 loader and the runtime folders for the modes you plan to use. A matching v0.1.9 installation contains these files. Keep the DLLs and resource subfolders together.
 
 | Project path | Required for |
 | --- | --- |
@@ -149,7 +143,7 @@ The repository excludes the runtime binaries. Before building, supply the WebVie
 .\target\release\Nexora.exe
 ```
 
-To package both optional engines, close the browser and run `.\build_installer.ps1 -SkipAppBuild` after the release build. The script stamps the icon and version resources and writes `dist/Nexora-Setup-v0.1.8.exe`.
+To package both optional engines, close the browser and run `.\build_installer.ps1 -SkipAppBuild` after the release build. The script stamps the icon and version resources and writes `dist/Nexora-Setup-v0.1.9.exe`.
 
 ## Tests and reproduction
 
@@ -195,7 +189,6 @@ These are **proposed milestones**. Release scope depends on testing.
 
 | Version | Focus |
 | --- | --- |
-| **v0.1.9** | Private session isolation, transaction rollback and crash-safe recovery |
 | **v0.1.10** | Background playback, iframe input, media handoff and per-player diagnostics |
 | **v0.1.11** | Navigation responsiveness, first paint, tab switching and accurate page metadata |
 | **v0.1.12** | Resource limits, background activity and native Servo feasibility |
@@ -205,7 +198,7 @@ These are **proposed milestones**. Release scope depends on testing.
 | **v0.2.6–v0.2.7** | Tab groups, workspaces, accessibility and interface refinements |
 | **v0.3.0 candidate** | Native Servo embedding, conditional on compatibility, isolation, playback and performance checks |
 
-The [native Servo experiment](experiments/servo-native/README.md) is separate from the browser. Its Windows GNU build currently stops in `glslopt`. The v0.1.8 installer uses `servoshell`.
+The [native Servo experiment](experiments/servo-native/README.md) is separate from the browser. Its Windows GNU build currently stops in `glslopt`. The v0.1.9 installer uses `servoshell`.
 
 ## License
 

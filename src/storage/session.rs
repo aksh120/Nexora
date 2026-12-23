@@ -38,9 +38,7 @@ impl SessionManager {
             .unwrap_or_default()
             .as_secs() as i64;
 
-        self.db.execute("BEGIN TRANSACTION;")?;
-        self.db.execute("DELETE FROM session_tabs;")?;
-
+        let mut rows = Vec::new();
         let public_tabs = tabs.iter().filter(|tab| !tab.is_private);
         let active_tab_id = active_tab_id.filter(|id| public_tabs.clone().any(|tab| tab.id == *id))
             .or_else(|| public_tabs.clone().next().map(|tab| tab.id));
@@ -50,10 +48,7 @@ impl SessionManager {
             let is_pinned = if tab.is_pinned { 1 } else { 0 };
             let zoom = tab.zoom_factor;
 
-            self.db.execute_with_params(
-                "INSERT INTO session_tabs (id, position, url, title, is_active, is_suspended, is_pinned, zoom_factor, created_at) \
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);",
-                &[
+            rows.push(vec![
                     SqliteValue::Integer(tab.id as i64),
                     SqliteValue::Integer(pos as i64),
                     SqliteValue::Text(tab.url.clone()),
@@ -63,11 +58,10 @@ impl SessionManager {
                     SqliteValue::Integer(is_pinned),
                     SqliteValue::Real(zoom),
                     SqliteValue::Integer(now),
-                ],
-            )?;
+            ]);
         }
-
-        self.db.execute("COMMIT;")?;
+        self.db.replace_rows("DELETE FROM session_tabs", "INSERT INTO session_tabs (id, position, url, title, is_active, is_suspended, is_pinned, zoom_factor, created_at) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);", &rows)?;
         log::info!("Saved session with {} tabs", tabs.len());
         Ok(())
     }
@@ -115,6 +109,22 @@ impl SessionManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_session_replacement_preserves_prior_session_and_allows_retry() {
+        let db = Arc::new(SqliteConnection::open_in_memory().unwrap());
+        db.migrate().unwrap();
+        let sm = SessionManager::new(db.clone());
+        let saved = Tab::new(1, "https://saved.example", None);
+        sm.save_session(&[saved.clone()], Some(1)).unwrap();
+        db.execute("CREATE TRIGGER fail_second BEFORE INSERT ON session_tabs WHEN NEW.id=2 BEGIN SELECT RAISE(ABORT,'fixture'); END;").unwrap();
+        let next = Tab::new(2,"https://next.example",None);
+        assert!(sm.save_session(&[saved, next.clone()],Some(2)).is_err());
+        assert_eq!(sm.load_session().unwrap().active_tab_id, Some(1));
+        db.execute("DROP TRIGGER fail_second").unwrap();
+        sm.save_session(&[next],Some(2)).unwrap();
+        assert_eq!(sm.load_session().unwrap().active_tab_id, Some(2));
+    }
 
     #[test]
     fn test_session_save_and_load() {

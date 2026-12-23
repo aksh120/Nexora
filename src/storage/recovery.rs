@@ -65,7 +65,7 @@ impl CrashRecoveryManager {
     /// Marks the start of an active browser session (clears previous clean exit marker)
     pub fn mark_session_active(&self) -> Result<()> {
         if self.marker_file.exists() {
-            let _ = fs::remove_file(&self.marker_file);
+            fs::remove_file(&self.marker_file)?;
         }
         log::debug!("Session marked active. Clean exit marker cleared.");
         Ok(())
@@ -73,10 +73,6 @@ impl CrashRecoveryManager {
 
     /// Records an atomic crash-recovery checkpoint
     pub fn save_checkpoint(&self, tabs: &[Tab], active_id: Option<usize>) -> Result<()> {
-        if tabs.is_empty() {
-            return Ok(());
-        }
-
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
@@ -94,10 +90,13 @@ impl CrashRecoveryManager {
 
         // Atomic write via temp file rename
         let temp_file = self.checkpoint_file.with_extension("tmp");
-        fs::write(&temp_file, json)?;
-        if self.checkpoint_file.exists() {
-            let _ = fs::remove_file(&self.checkpoint_file);
+        {
+            use std::io::Write;
+            let mut file = fs::File::create(&temp_file)?;
+            file.write_all(json.as_bytes())?;
+            file.sync_all()?;
         }
+        // Same-directory replacement preserves the old file if rename fails.
         fs::rename(&temp_file, &self.checkpoint_file)?;
 
         log::debug!(
@@ -152,6 +151,27 @@ impl CrashRecoveryManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_checkpoint_preserves_previous_and_excludes_private_tabs() {
+        let dir = std::env::temp_dir().join(format!("nexora-checkpoint-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let mgr = CrashRecoveryManager::new(&dir);
+        let saved = Tab::new(1,"https://old.example",None);
+        let mut private = Tab::new(2,"https://private.example",None);
+        private.is_private = true;
+        mgr.save_checkpoint(&[saved,private],Some(2)).unwrap();
+        let path = mgr.checkpoint_file.with_extension("tmp");
+        fs::create_dir(&path).unwrap();
+        assert!(mgr.save_checkpoint(&[],None).is_err());
+        let old = mgr.load_checkpoint().unwrap().unwrap();
+        assert_eq!((old.tabs.len(),old.active_tab_id),(1,Some(1)));
+        fs::remove_dir(path).unwrap();
+        mgr.save_checkpoint(&[], None).unwrap();
+        assert!(mgr.load_checkpoint().unwrap().unwrap().tabs.is_empty());
+        mgr.clear_checkpoint().unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
 
     #[test]
     fn test_checkpoint_save_and_load() {

@@ -39,6 +39,18 @@ const WM_MOUSEHWHEEL: u32 = 0x020E;
 type ULConfig = *mut c_void;
 type ULRenderer = *mut c_void;
 type ULSession = *mut c_void;
+
+fn require_private_session(session: ULSession) -> Result<ULSession> {
+    if session.is_null() {
+        return Err(NexoraError::Engine("Private storage unavailable. Tab was not opened.".into()));
+    }
+    Ok(session)
+}
+
+#[test]
+fn private_session_never_accepts_default_storage() {
+    assert!(require_private_session(std::ptr::null_mut()).is_err());
+}
 type ULViewConfig = *mut c_void;
 type ULView = *mut c_void;
 type ULSurface = *mut c_void;
@@ -686,7 +698,13 @@ impl UltralightBackend {
                 let sname = self.api.make_ul_string(&format!("nexora-private-{}", tab_id));
                 let sess = (self.api.ul_create_session)(self.renderer, false, sname);
                 (self.api.ul_destroy_string)(sname);
-                if sess.is_null() { None } else { Some(sess) }
+                match require_private_session(sess) {
+                    Ok(session) => Some(session),
+                    Err(error) => {
+                        (self.api.ul_destroy_view_config)(vc);
+                        return Err(error);
+                    }
+                }
             } else {
                 None
             };

@@ -269,13 +269,34 @@ impl SqliteConnection {
 
     pub fn execute_with_params(&self, sql: &str, params: &[SqliteValue]) -> Result<i32> {
         let guard = self.handle.lock().map_err(|_| NexoraError::Storage("Mutex poison".into()))?;
+        self.execute_locked(*guard, sql, params)
+    }
+
+    // Keep the connection locked through commit or rollback, including on a failed insert.
+    pub fn replace_rows(&self, clear: &str, insert: &str, rows: &[Vec<SqliteValue>]) -> Result<()> {
+        let guard = self.handle.lock().map_err(|_| NexoraError::Storage("Mutex poison".into()))?;
+        let run = |sql: &str, params: &[SqliteValue]| self.execute_locked(*guard, sql, params);
+        run("BEGIN IMMEDIATE", &[])?;
+        let result = (|| {
+            run(clear, &[])?;
+            for row in rows { run(insert, row)?; }
+            run("COMMIT", &[])?;
+            Ok(())
+        })();
+        if result.is_err() {
+            let _ = run("ROLLBACK", &[]);
+        }
+        result
+    }
+
+    fn execute_locked(&self, handle: *mut c_void, sql: &str, params: &[SqliteValue]) -> Result<i32> {
         let c_sql = CString::new(sql)
             .map_err(|e| NexoraError::Storage(format!("Invalid SQL string: {}", e)))?;
 
         let mut stmt: *mut c_void = std::ptr::null_mut();
         let res = unsafe {
             (self.lib.prepare_v2)(
-                *guard,
+                handle,
                 c_sql.as_ptr(),
                 -1,
                 &mut stmt,
@@ -284,21 +305,24 @@ impl SqliteConnection {
         };
 
         if res != SQLITE_OK || stmt.is_null() {
-            let err = self.last_error(*guard);
+            let err = self.last_error(handle);
             return Err(NexoraError::Storage(format!("Prepare failed: {}", err)));
         }
 
-        self.bind_params(stmt, params)?;
+        if let Err(error) = self.bind_params(stmt, params) {
+            unsafe { let _ = (self.lib.finalize)(stmt); }
+            return Err(error);
+        }
 
         let step_res = unsafe { (self.lib.step)(stmt) };
         unsafe { let _ = (self.lib.finalize)(stmt); }
 
         if step_res != SQLITE_DONE && step_res != SQLITE_ROW {
-            let err = self.last_error(*guard);
+            let err = self.last_error(handle);
             return Err(NexoraError::Storage(format!("Step failed: {}", err)));
         }
 
-        let changes = unsafe { (self.lib.changes)(*guard) };
+        let changes = unsafe { (self.lib.changes)(handle) };
         Ok(changes)
     }
 
