@@ -37,6 +37,7 @@ pub struct Tab {
     pub has_active_pip: bool,
     pub media_active: bool,
     pub preserve_background_work: bool,
+    pub page_issue: Option<&'static str>,
     pub playback: Option<(u64,u64,u64)>,
     pub suspension_reason: Option<&'static str>,
     pub thumbnail_data: Option<Vec<u8>>,
@@ -87,6 +88,7 @@ impl Tab {
             has_active_pip: false,
             media_active: false,
             preserve_background_work: false,
+            page_issue: None,
             playback: None,
             suspension_reason: None,
             thumbnail_data: None,
@@ -293,3 +295,5 @@ impl Tab {
     }
 }
 
+
+pub const RENDERER_STOPPED: &str = "Renderer unavailable · Reload to recreate tab";

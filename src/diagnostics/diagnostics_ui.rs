@@ -118,12 +118,14 @@ pub struct DiagnosticsUi;
 
 impl DiagnosticsUi {
     /// Generates modern, truthful HTML dashboard for diagnostics inspection
-    pub fn tab_rows(tabs: &[crate::tabs::Tab], engine: impl Fn(usize)->&'static str) -> String {
+    pub fn tab_rows(tabs: &[crate::tabs::Tab], engine: impl Fn(usize)->String) -> String {
         let mut html = String::from(r#"<section class="diag-card"><div class="diag-card-header">Tab activity</div><div class="diag-card-body">"#);
         for tab in tabs.iter().filter(|t|!t.is_private) {
             let playback = tab.playback.map(|(frames,dropped,waiting)|format!("{dropped} dropped of {frames} frames · {waiting} ms buffering"))
                 .unwrap_or_else(|| "Playback data unavailable".to_string());
-            let status = if tab.is_suspended() { tab.suspension_reason.unwrap_or("Suspended") }
+            let status = if let Some(problem) = tab.page_issue { problem }
+                else if tab.is_loading { "Loading" }
+                else if tab.is_suspended() { tab.suspension_reason.unwrap_or("Suspended") }
                 else if tab.has_active_pip { "Picture in picture" } else if tab.is_active() { "Active" } else { "Background" };
             html.push_str(&format!(r#"<div class="diag-row"><span class="diag-label">Tab {} · {} · {}</span><span class="diag-value">{}</span></div>"#,tab.id,engine(tab.id),status,playback));
         }
@@ -803,6 +805,20 @@ fn html_escape(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn tab_report_excludes_private_processes_and_site_text() {
+        let mut public = crate::tabs::Tab::new(1, "https://example.org/path", Some("<unsafe>"));
+        public.page_issue = Some("Connection timed out");
+        let mut private = crate::tabs::Tab::new(2, "https://example.net", None);
+        private.is_private = true;
+        let html = super::DiagnosticsUi::tab_rows(&[public, private], |id| {
+            assert_eq!(id, 1);
+            "Servo".into()
+        });
+        assert!(html.contains("Connection timed out"));
+        assert!(!html.contains("example.org") && !html.contains("<unsafe>"));
+    }
+
     use super::*;
 
     #[test]

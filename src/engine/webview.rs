@@ -9,6 +9,25 @@ use windows::Win32::System::WinRT::EventRegistrationToken;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::*;
 
+fn navigation_issue(code: COREWEBVIEW2_WEB_ERROR_STATUS) -> Option<&'static str> {
+    match code {
+        COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED => None,
+        COREWEBVIEW2_WEB_ERROR_STATUS_HOST_NAME_NOT_RESOLVED => Some("Cannot resolve host · Check address or DNS"),
+        COREWEBVIEW2_WEB_ERROR_STATUS_TIMEOUT => Some("Connection timed out · Retry"),
+        COREWEBVIEW2_WEB_ERROR_STATUS_CANNOT_CONNECT => Some("Cannot connect · Check network"),
+        COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_EXPIRED => Some("Expired certificate · Check system clock"),
+        _ => Some("Page load failed · Check the browser error page"),
+    }
+}
+
+#[test]
+fn navigation_errors_separate_cancellation_from_failure() {
+    assert_eq!(navigation_issue(COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED), None);
+    assert!(navigation_issue(COREWEBVIEW2_WEB_ERROR_STATUS_TIMEOUT).unwrap().contains("timed out"));
+    assert!(navigation_issue(COREWEBVIEW2_WEB_ERROR_STATUS_HOST_NAME_NOT_RESOLVED).unwrap().contains("DNS"));
+}
+
+
 use crate::core::error::{NexoraError, Result};
 
 pub struct TabView {
@@ -979,7 +998,7 @@ impl WebViewEngine {
                     windows::Win32::UI::WindowsAndMessaging::GWLP_USERDATA) as *mut crate::browser::host_window::WindowContext;
                 if !ptr.is_null() {
                     snapshot.tab_rows = crate::diagnostics::DiagnosticsUi::tab_rows(
-                        (*ptr).tab_manager.borrow().tabs(), |_| "WebView2");
+                        (*ptr).tab_manager.borrow().tabs(), |_| "WebView2".into());
                 }
             }
             return crate::diagnostics::DiagnosticsUi::render_html(&snapshot);
@@ -1377,6 +1396,13 @@ impl WebViewEngine {
                         if !ptr.is_null() {
                             let mut tabs = (*ptr).tab_manager.borrow_mut();
                             tabs.set_loading(tab_id, false);
+                            if let Some(tab) = tabs.get_tab_mut(tab_id) {
+                                tab.page_issue = if is_success.as_bool() { None } else {
+                                    let mut code = COREWEBVIEW2_WEB_ERROR_STATUS::default();
+                                    if let Some(ref event) = args { let _ = event.WebErrorStatus(&mut code); }
+                                    navigation_issue(code)
+                                };
+                            }
                             let active = tabs.active_tab_id() == Some(tab_id);
                             drop(tabs);
                             if active {
@@ -1515,14 +1541,11 @@ impl WebViewEngine {
             if let Some(args) = args {
                 unsafe {
                     let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
-                    let _ = args.ProcessFailedKind(&mut kind);
-
-                    let mut uri_str = String::from("about:blank");
-                    if let Some(ref s) = sender {
-                        let mut uri = PWSTR::null();
-                        if s.Source(&mut uri).is_ok() {
-                            uri_str = take_pwstr(uri);
-                        }
+                    args.ProcessFailedKind(&mut kind)?;
+                    // A GPU or subframe incident must not reload the whole page.
+                    let renderer_exit = kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED;
+                    if !renderer_exit && kind != COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED {
+                        return Ok(());
                     }
 
                     let ptr = windows::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(
@@ -1539,16 +1562,19 @@ impl WebViewEngine {
                         }
                     }
 
-                    let should_reload = if let Ok(mut ctrl) = crash_controller.lock() {
-                        matches!(ctrl.handle_failure(&uri_str, &format!("{:?}", kind)), crate::engine::CrashRecoveryAction::SilentReload(_))
-                    } else {
-                        false
-                    };
-
-                    if should_reload {
-                        if let Some(ref s) = sender {
-                            let _ = s.Reload();
+                    let retry = renderer_exit && crash_controller.lock().is_ok_and(|mut ctrl| {
+                        matches!(ctrl.handle_failure("current tab", "Renderer exited"),
+                            crate::engine::CrashRecoveryAction::SilentReload(_))
+                    });
+                    if retry && sender.as_ref().is_some_and(|s| s.Reload().is_ok()) { return Ok(()); }
+                    if !ptr.is_null() {
+                        let mut tabs = (*ptr).tab_manager.borrow_mut();
+                        if let Some(tab) = tabs.get_tab_mut(tab_id) {
+                            tab.page_issue = Some(crate::tabs::tab::RENDERER_STOPPED);
+                            tab.title = "Page stopped · Ctrl+R to retry".into();
                         }
+                        drop(tabs);
+                        let _ = windows::Win32::Graphics::Gdi::InvalidateRect(hwnd_parent, None, false);
                     }
                 }
             }
@@ -1851,10 +1877,28 @@ impl WebViewEngine {
                     let Some(engine) = (*ptr).webview.as_ref() else {return};
                     let tabs = (*ptr).tab_manager.borrow();
                     if !tabs.get_tab(tab_id).is_some_and(|t|t.url.trim_end_matches('/')=="nexora://diagnostics") {return}
-                    let rows = crate::diagnostics::DiagnosticsUi::tab_rows(tabs.tabs(), |id|match engine.as_ref() {
-                        crate::engine::BrowserEngine::WebView2(_) => "WebView2",
-                        crate::engine::BrowserEngine::Ultralight(ul) if !ul.is_media_tab(id) => "Ultralight",
-                        _ => "Servo",
+                    let rows = crate::diagnostics::DiagnosticsUi::tab_rows(tabs.tabs(), |id| {
+                        use crate::engine::{BrowserEngine, servo_backend::ServoTabHealth};
+                        let servo = match engine.as_ref() {
+                            BrowserEngine::WebView2(_) => return "WebView2".into(),
+                            BrowserEngine::Ultralight(ul) if !ul.is_media_tab(id) => return "Ultralight".into(),
+                            BrowserEngine::Ultralight(ul) => ul.media.get(),
+                            BrowserEngine::Servo(sv) => Some(sv),
+                        };
+                        let Some(sv) = servo else { return "Servo unavailable".into() };
+                        let state = match sv.tab_health(id) {
+                            Some(ServoTabHealth::Healthy) => "Servo",
+                            Some(ServoTabHealth::Failed { .. }) => "Servo failed to start · Reload to retry",
+                            Some(ServoTabHealth::Crashed { .. }) => "Servo exited · Reload to retry",
+                            Some(ServoTabHealth::Stalled { .. }) => "Servo control stalled · Check playback before reloading",
+                            None => "Servo · No live view",
+                        };
+                        if let Some(pid) = sv.tab_pid(id) {
+                            if let Some(mib) = crate::performance::memory::renderer_private_mib(pid) {
+                                return format!("{state} · PID {pid} · {mib} MiB private commit");
+                            }
+                        }
+                        state.into()
                     });
                     drop(tabs);
                     let script = format!("var list=document.getElementById('tab-activity'); if(list)list.innerHTML={}",serde_json::to_string(&rows).unwrap());

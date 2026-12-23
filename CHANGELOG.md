@@ -9,6 +9,12 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.1.13] — Site diagnostics and renderer recovery
+
+- Explain WebView2 DNS, timeout, connection and expired certificate errors in tab activity. Exclude canceled navigations and private tabs from failure reporting.
+- Limit automatic reloads to main renderer exits. Use Ctrl+R to request a fresh controller after repeated failures.
+- Show Servo process health, PID and private commit on diagnostics refresh, including Option 1 media tabs. Shared WebView2 and Ultralight memory stays at browser level.
+
 ## [0.1.12] — Servo background work and hibernation
 
 - Allow hidden Servo monitors to sleep up to five seconds between process checks. Wake them immediately on activation and close.

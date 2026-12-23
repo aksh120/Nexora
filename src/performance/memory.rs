@@ -180,7 +180,28 @@ pub fn trim_child_processes() -> usize {
     trimmed_count
 }
 
-/// Query memory usage for host process and sum of all child WebView2 processes
+/// Sample private commit for a single renderer on diagnostics refresh.
+pub fn renderer_private_mib(pid: u32) -> Option<usize> {
+    use windows::Win32::System::ProcessStatus::PROCESS_MEMORY_COUNTERS_EX;
+    if pid == 0 { return None; }
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_INFORMATION, false, pid).ok()?;
+        let mut counters = PROCESS_MEMORY_COUNTERS_EX::default();
+        let size = mem::size_of_val(&counters) as u32;
+        counters.cb = size;
+        let result = GetProcessMemoryInfo(handle, std::ptr::addr_of_mut!(counters).cast(), size);
+        let _ = windows::Win32::Foundation::CloseHandle(handle);
+        result.ok()?;
+        Some(counters.PrivateUsage / (1024 * 1024))
+    }
+}
+
+#[test]
+fn renderer_sample_requires_a_live_process() {
+    assert!(renderer_private_mib(0).is_none());
+    assert!(renderer_private_mib(std::process::id()).is_some());
+}
+
 pub fn get_tree_memory() -> (usize, usize, usize) {
     let (host, children, count, _) = sample_tree_memory();
     (host, children, count)

@@ -2266,6 +2266,11 @@ impl HostWindow {
             let active_id = (*ptr).tab_manager.borrow().active_tab_id().unwrap_or(1);
             (*ptr).start_loader_timer(hwnd);
             if let Some(ref webview) = (*ptr).webview {
+                if matches!(webview.as_ref(), BrowserEngine::WebView2(_)) {
+                    let recreate = (*ptr).tab_manager.borrow().get_tab(active_id)
+                        .is_some_and(|tab| tab.page_issue == Some(crate::tabs::tab::RENDERER_STOPPED));
+                    if recreate { webview.close_tab_view(active_id); }
+                }
                 if webview.has_tab_view(active_id) {
                     if webview.reload_tab(active_id).is_err() { Self::tab_failed(hwnd,active_id); }
                 } else {
