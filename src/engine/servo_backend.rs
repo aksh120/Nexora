@@ -78,6 +78,24 @@ impl Drop for JobHandle {
 const BACKGROUND_POLL_MS: u64 = 30_000;
 const ACTIVE_POLL_MS: u64 = 900;
 
+// Recheck eligible tabs near the normal 45 s eviction threshold. Busy
+// pages retain the slower background cadence. Activation unparks immediately.
+fn monitor_interval(active: bool, hidden: u64, safe: u64) -> Duration {
+    let ms = if active { ACTIVE_POLL_MS }
+        else if safe > hidden && safe - hidden < 45 { (46 - (safe - hidden)) * 1000 }
+        else { BACKGROUND_POLL_MS };
+    Duration::from_millis(ms.min(BACKGROUND_POLL_MS))
+}
+
+#[test]
+fn monitor_cadence_tracks_eligibility() {
+    assert_eq!(monitor_interval(true, 100, 130).as_millis(), 900);
+    assert_eq!(monitor_interval(false, 100, 130).as_secs(), 16);
+    for safe in [0, 99, 146] {
+        assert_eq!(monitor_interval(false, 100, safe).as_secs(), 30);
+    }
+}
+
 fn idle_sample_fresh(now: u64, hidden: u64, sample: u64) -> bool {
     sample > hidden && sample <= now && now - sample <= 7
 }
@@ -696,11 +714,12 @@ impl ServoBackend {
             }
 
             let is_active = shared_bg.is_active.load(Ordering::Acquire);
-            let interval = Duration::from_millis(if is_active { ACTIVE_POLL_MS } else { BACKGROUND_POLL_MS });
+            let interval = monitor_interval(is_active, shared_bg.last_active_secs.load(Ordering::Acquire),
+                shared_bg.safe_idle_secs.load(Ordering::Acquire));
             let activated = is_active && !was_active;
             was_active = is_active;
             if !activated && last_poll.elapsed() < interval {
-                std::thread::park_timeout(interval.saturating_sub(last_poll.elapsed()).min(Duration::from_millis(800)));
+                std::thread::park_timeout(interval.saturating_sub(last_poll.elapsed()).min(Duration::from_secs(5)));
                 continue;
             }
             last_poll = Instant::now();
@@ -764,7 +783,9 @@ impl ServoBackend {
                 let safe = wd_exec(wd_port, sess_id, include_str!("servo_idle.js")).ok()
                     .and_then(|body| serde_json::from_str::<serde_json::Value>(&body).ok())
                     .is_some_and(|reply| reply["value"] == true);
-                shared_bg.safe_idle_secs.store(if safe { started } else { 0 }, Ordering::Release);
+                if !shared_bg.is_active.load(Ordering::Acquire) {
+                    shared_bg.safe_idle_secs.store(if safe { started } else { 0 }, Ordering::Release);
+                }
             }
             match wd_get_string(wd_port, &format!("/session/{}/url", sess_id)) {
                 Some(raw_u) => {
@@ -934,6 +955,7 @@ impl ServoBackend {
     pub fn close_tab_view(&self, tab_id: usize) {
         if let Some(entry) = self.tabs.borrow_mut().remove(&tab_id) {
             entry.shared.closed.store(true, Ordering::SeqCst);
+            if let Some(worker) = entry.shared.monitor.get() { worker.unpark(); }
             // Send WM_CLOSE first so clean exits can flush normal profile storage before kill fallback
             let hwnd_raw = entry.shared.child_hwnd.load(Ordering::SeqCst);
             if hwnd_raw != 0 {

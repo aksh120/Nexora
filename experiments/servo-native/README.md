@@ -2,6 +2,10 @@
 
 Build status for Nexora 0.1.8 — the Windows GNU check stopped in glslopt 0.1.14 at a pointer-to-long conversion in ir_print_glsl_visitor.cpp. The probe has not been verified or included in the browser.
 
+For v0.1.12 the x64 GNU compiler passed the following ABI check. A pointer cannot safely round-trip through a Windows long. Keep servoshell until the dependency uses a pointer-sized representation or an alternative supported toolchain passes the five-view probe. Do not suppress the narrowing error.
+
+    'static_assert(sizeof(void*) == 8 && sizeof(long) == 4, "LLP64");' | g++.exe -x c++ -fsyntax-only -
+
 This standalone Rust project is a local feasibility test for a single Servo instance with five views and one software drawing surface. It uses generated documents only. Its event loop wakes via a thread notification. It checks each title before painting the selected view. The browser and installer do not build this project.
 
 Use a Windows Rust toolchain with Python 3 and native C/C++ build tools available. The GNU Rust toolchain's bundled linker alone cannot compile the C sources. From the repository root, run

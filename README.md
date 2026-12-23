@@ -6,11 +6,11 @@
 
 **A Windows x64 browser built in Rust and Win32 with three rendering modes.**
 
-[![Release](https://img.shields.io/badge/release-v0.1.11-crimson.svg)](https://github.com/aksh120/Nexora/releases/tag/v0.1.11)
+[![Release](https://img.shields.io/badge/release-v0.1.12-crimson.svg)](https://github.com/aksh120/Nexora/releases/tag/v0.1.12)
 [![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078d4.svg)](#install-or-update)
 [![License](https://img.shields.io/badge/license-MIT-gray.svg)](LICENSE)
 
-[**Download v0.1.11 for Windows**](https://github.com/aksh120/Nexora/releases/download/v0.1.11/Nexora-Setup-v0.1.11.exe) · [Changelog](CHANGELOG.md) · [Benchmarks](#benchmarks) · [Build](#build-from-source) · [Roadmap](#roadmap)
+[**Download v0.1.12 for Windows**](https://github.com/aksh120/Nexora/releases/download/v0.1.12/Nexora-Setup-v0.1.12.exe) · [Changelog](CHANGELOG.md) · [Benchmarks](#benchmarks) · [Build](#build-from-source) · [Roadmap](#roadmap)
 
 </div>
 
@@ -18,20 +18,20 @@ Nexora combines a native tab bar, address bar and window controls with a choice 
 
 ## Install or update
 
-1. Download [Nexora-Setup-v0.1.11.exe](https://github.com/aksh120/Nexora/releases/download/v0.1.11/Nexora-Setup-v0.1.11.exe) from [GitHub Releases](https://github.com/aksh120/Nexora/releases). Setup includes both optional runtimes. Standard requires the Microsoft Edge WebView2 Runtime.
+1. Download [Nexora-Setup-v0.1.12.exe](https://github.com/aksh120/Nexora/releases/download/v0.1.12/Nexora-Setup-v0.1.12.exe) from [GitHub Releases](https://github.com/aksh120/Nexora/releases). Setup includes both optional runtimes. Standard requires the Microsoft Edge WebView2 Runtime.
 2. Close Nexora and run the installer. The default installation folder is `%LOCALAPPDATA%\Programs\Nexora`. If upgrading from v0.1.4 or earlier, use the downloaded installer directly and skip the old in-app updater.
 3. To switch engines, open `nexora://settings`, find **Browser Engine Architecture**, choose a mode and restart Nexora. The choice applies to the whole browser.
 
 <details>
-<summary>Verify the v0.1.11 installer with PowerShell</summary>
+<summary>Verify the v0.1.12 installer with PowerShell</summary>
 
 Run this in the folder containing the download.
 
 ```powershell
-(Get-FileHash .\Nexora-Setup-v0.1.11.exe -Algorithm SHA256).Hash
+(Get-FileHash .\Nexora-Setup-v0.1.12.exe -Algorithm SHA256).Hash
 ```
 
-Compare the output with the SHA-256 in the [release notes](https://github.com/aksh120/Nexora/releases/tag/v0.1.11).
+Compare the output with the SHA-256 in the [release notes](https://github.com/aksh120/Nexora/releases/tag/v0.1.12).
 
 </details>
 
@@ -45,11 +45,11 @@ Compare the output with the SHA-256 in the [release notes](https://github.com/ak
 
 The Rust host manages the Win32 interface, tab state, bookmarks, history and session recovery. SQLite stores browsing records. Nexora can release inactive views and recreate them when selected. A reloaded page may lose unsaved state.
 
-## What changed in v0.1.11
+## What changed in v0.1.12
 
-- Move automatic bookmark checks off the UI thread and discard superseded results.
-- Wake the Servo monitor on tab activation and avoid rewriting the address bar for title-only changes.
-- Hide the previous WebView2 origin while a new controller starts. Show a loading message or reload instructions in the exposed page area.
+- Allow hidden Servo monitors to sleep up to five seconds between process checks. Wake them immediately on activation and close.
+- Recheck idle pages near the 45-second warm-tab limit. Recognize default dropdown selections and protect edited forms, pointer lock and document editing.
+- Keep servoshell for this release. The native embedding experiment documents the Windows pointer-width blocker.
 
 See the [full changelog](CHANGELOG.md) for earlier releases.
 
@@ -127,10 +127,10 @@ Use Windows x64, PowerShell, Git and a current stable Rust toolchain with Cargo.
 ```powershell
 git clone https://github.com/aksh120/Nexora.git
 Set-Location Nexora
-git switch --detach v0.1.11
+git switch --detach v0.1.12
 ```
 
-The repository excludes the runtime binaries. Before building, supply the WebView2 loader and the runtime folders for the modes you plan to use. A matching v0.1.11 installation contains these files. Keep the DLLs and resource subfolders together.
+The repository excludes the runtime binaries. Before building, supply the WebView2 loader and the runtime folders for the modes you plan to use. A matching v0.1.12 installation contains these files. Keep the DLLs and resource subfolders together.
 
 | Project path | Required for |
 | --- | --- |
@@ -143,7 +143,7 @@ The repository excludes the runtime binaries. Before building, supply the WebVie
 .\target\release\Nexora.exe
 ```
 
-To package both optional engines, close the browser and run `.\build_installer.ps1 -SkipAppBuild` after the release build. The script stamps the icon and version resources and writes `dist/Nexora-Setup-v0.1.11.exe`.
+To package both optional engines, close the browser and run `.\build_installer.ps1 -SkipAppBuild` after the release build. The script stamps the icon and version resources and writes `dist/Nexora-Setup-v0.1.12.exe`.
 
 ## Tests and reproduction
 
@@ -189,14 +189,13 @@ These are **proposed milestones**. Release scope depends on testing.
 
 | Version | Focus |
 | --- | --- |
-| **v0.1.12** | Resource limits, background activity and native Servo feasibility |
 | **v0.1.13** | Site compatibility diagnostics and process attribution |
 | **v0.2.0–v0.2.2** | Browser task manager, performance profiles, streaming mode and global media controls |
 | **v0.2.3–v0.2.5** | Per-site engine choices, permissions management and reopening closed tabs and windows |
 | **v0.2.6–v0.2.7** | Tab groups, workspaces, accessibility and interface refinements |
 | **v0.3.0 candidate** | Native Servo embedding, conditional on compatibility, isolation, playback and performance checks |
 
-The [native Servo experiment](experiments/servo-native/README.md) is separate from the browser. Its Windows GNU build currently stops in `glslopt`. The v0.1.11 installer uses `servoshell`.
+The [native Servo experiment](experiments/servo-native/README.md) is separate from the browser. Its Windows GNU build currently stops in `glslopt`. The v0.1.12 installer uses `servoshell`.
 
 ## License
 

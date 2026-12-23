@@ -9,6 +9,12 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.1.12] — Servo background work and hibernation
+
+- Allow hidden Servo monitors to sleep up to five seconds between process checks. Wake them immediately on activation and close.
+- Recheck idle pages near the 45-second warm-tab limit. Recognize default dropdown selections and protect edited forms, pointer lock and document editing.
+- Keep servoshell for this release. The native embedding experiment documents the Windows pointer-width blocker.
+
 ## [0.1.11] — Navigation and tab switching
 
 - Move automatic bookmark checks off the UI thread and discard superseded results.

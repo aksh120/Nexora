@@ -21,4 +21,11 @@ assert.equal(check({media: [{paused: true, ended: true, currentTime: 20}]}), tru
 assert.equal(check({fields: [{defaultValue: '', value: 'draft'}]}), false);
 assert.equal(check({fields: [{checked: true, defaultChecked: false}]}), false);
 assert.equal(check({fields: [{tagName: 'OPTION', selected: true, defaultSelected: false}]}), false);
-console.log('10 Servo idle checks passed');
+const first = {tagName:'OPTION', selected:true, defaultSelected:false,
+    closest: () => ({querySelector: s => s === 'option:enabled' ? first : null})};
+assert.equal(check({fields:[first]}), true);
+assert.equal(check({fields:[{...first}]}), false);
+assert.equal(check({fields:[{...first, closest: () => ({multiple:true})}]}), false);
+assert.equal(eligible({designMode:'on'}), false);
+assert.equal(eligible({pointerLockElement:{}}), false);
+console.log('15 Servo idle checks passed');
