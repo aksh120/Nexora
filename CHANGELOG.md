@@ -9,6 +9,11 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.2.6] — Tab groups and workspaces
+
+- Menu → Groups and workspaces assigns the active tab to a group, shows its label on the tab strip and lets you jump between members. Choose Ungrouped to remove the label.
+- Save a group or all public website tabs in one of six workspace slots. Open a saved workspace alongside current tabs, loading pages as you select them. Snapshots contain URLs only, persist across restarts and can be deleted independently.
+
 ## [0.2.5] — Recently closed tabs and windows
 
 - Press Ctrl+Shift+T in browser chrome or WebView2 to reopen the latest public website tab. Menu → Recently closed lists up to 25 tabs for this session and five previous window snapshots for this profile.

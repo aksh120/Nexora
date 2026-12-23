@@ -37,6 +37,7 @@ pub struct Tab {
     pub has_active_pip: bool,
     pub media_active: bool,
     pub preserve_background_work: bool,
+    pub group: Option<&'static str>,
     pub page_issue: Option<&'static str>,
     pub playback: Option<(u64,u64,u64)>,
     pub suspension_reason: Option<&'static str>,
@@ -88,6 +89,7 @@ impl Tab {
             has_active_pip: false,
             media_active: false,
             preserve_background_work: false,
+            group: None,
             page_issue: None,
             playback: None,
             suspension_reason: None,
@@ -232,6 +234,10 @@ impl Tab {
             None
         };
         Some((entry, departing_engine))
+    }
+
+    pub fn strip_title(&self) -> String {
+        match self.group { Some(group) => format!("[{group}] {}", self.title), None => self.title.clone() }
     }
 
     pub fn is_active(&self) -> bool {

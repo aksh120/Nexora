@@ -671,3 +671,150 @@ pub(crate) unsafe fn clear_recent(hwnd: HWND) {
     }
     save_collection(WINDOWS, &[]);
 }
+
+const GROUPS: [&str; 6] = ["Work", "Personal", "Study", "Projects", "Reading", "Media"];
+const WORKSPACES: &str = "workspaces.json";
+
+fn workspace_urls(tabs: &[crate::tabs::Tab], group: Option<&str>) -> Vec<String> {
+    tabs.iter()
+        .filter(|t| {
+            !t.is_private
+                && group.is_none_or(|g| t.group == Some(g))
+                && crate::app::application::valid_launch_url(&t.url)
+        })
+        .map(|t| t.url.clone())
+        .collect()
+}
+
+#[test]
+fn saved_groups_skip_private_and_internal_tabs() {
+    let mut tabs = crate::tabs::TabManager::new();
+    let id = tabs.create_tab("https://example.org", None);
+    tabs.get_tab_mut(id).unwrap().group = Some("Work");
+    tabs.create_tab("https://other.test", None);
+    tabs.create_tab("nexora://home", None);
+    tabs.create_private_tab("https://private.test", None);
+    assert_eq!(
+        workspace_urls(tabs.tabs(), Some("Work")),
+        vec!["https://example.org"]
+    );
+    assert_eq!(workspace_urls(tabs.tabs(), None).len(), 2);
+}
+
+impl HostWindow {
+    pub(super) unsafe fn workspaces(hwnd: HWND, ptr: *mut WindowContext) {
+        let mut slots = read_collection(WORKSPACES);
+        slots.resize_with(GROUPS.len(), Vec::new);
+        let mut items = vec!["Assign active tab".into(), "Ungroup active tab".into()];
+        for (i, name) in GROUPS.iter().enumerate() {
+            let count = (*ptr)
+                .tab_manager
+                .borrow()
+                .tabs()
+                .iter()
+                .filter(|t| !t.is_private && t.group == Some(*name))
+                .count();
+            items.push(format!("{name}\t{count} live · {} saved", slots[i].len()));
+        }
+        let cmd = Self::choose(hwnd, "Groups and workspaces", &items);
+        if cmd == 1 || cmd == 2 {
+            let group = if cmd == 2 {
+                None
+            } else {
+                let n = Self::choose(hwnd, "Assign tab", &GROUPS.map(String::from));
+                let Some(&name) = GROUPS.get(n.wrapping_sub(1)) else {
+                    return;
+                };
+                Some(name)
+            };
+            if let Some(t) = (*ptr)
+                .tab_manager
+                .borrow_mut()
+                .get_active_tab_mut()
+                .filter(|t| !t.is_private)
+            {
+                t.group = group;
+            }
+            let _ = InvalidateRect(hwnd, None, false);
+            return;
+        }
+        let index = cmd.wrapping_sub(3);
+        let Some(&name) = GROUPS.get(index) else {
+            return;
+        };
+        let mut actions = vec![
+            "Save this group".into(),
+            "Save all public tabs".into(),
+            "Open saved workspace".into(),
+            "Delete saved workspace".into(),
+        ];
+        let mut ids = Vec::new();
+        for t in (*ptr)
+            .tab_manager
+            .borrow()
+            .tabs()
+            .iter()
+            .filter(|t| !t.is_private && t.group == Some(name))
+        {
+            ids.push(t.id);
+            actions.push(format!("Switch to {}", menu_text(&t.title)));
+        }
+        let action = Self::choose(hwnd, name, &actions);
+        match action {
+            1 | 2 | 4 => {
+                let urls = if action == 4 {
+                    Vec::new()
+                } else {
+                    let list = workspace_urls(
+                        (*ptr).tab_manager.borrow().tabs(),
+                        (action == 1).then_some(name),
+                    );
+                    if list.is_empty() {
+                        Self::choose(hwnd, "No public website tabs to save", &[]);
+                        return;
+                    }
+                    list
+                };
+                if !slots[index].is_empty()
+                    && Self::choose(
+                        hwnd,
+                        name,
+                        &[
+                            "Cancel".into(),
+                            if action == 4 {
+                                "Delete snapshot".into()
+                            } else {
+                                "Replace snapshot".into()
+                            },
+                        ],
+                    ) != 2
+                {
+                    return;
+                }
+                slots[index] = urls;
+                if !save_collection(WORKSPACES, &slots) {
+                    Self::choose(hwnd, "Unable to save changes", &[]);
+                }
+            }
+            3 => {
+                let mut tabs = (*ptr).tab_manager.borrow_mut();
+                let start = tabs.tab_count();
+                let first = tabs.append_dormant(&slots[index]);
+                for t in &mut tabs.tabs_mut()[start..] {
+                    t.group = Some(name);
+                }
+                drop(tabs);
+                if let Some(id) = first {
+                    Self::select_tab(hwnd, ptr, id);
+                } else {
+                    Self::choose(hwnd, "This workspace is empty", &[]);
+                }
+            }
+            _ => {
+                if let Some(&id) = ids.get(action.wrapping_sub(5)) {
+                    Self::select_tab(hwnd, ptr, id);
+                }
+            }
+        }
+    }
+}

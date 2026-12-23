@@ -1218,6 +1218,7 @@ impl HostWindow {
                                 let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, PCWSTR::null());
                                 let _ = AppendMenuW(hmenu, MF_STRING, IDM_SETTINGS, w!("Settings\tCtrl+,"));
                                 let _ = AppendMenuW(hmenu, MF_STRING, IDM_DIAGNOSTICS, w!("Diagnostics\tCtrl+Shift+D"));
+                                let _ = AppendMenuW(hmenu, MF_STRING, 5026, w!("Groups and workspaces"));
                                 let _ = AppendMenuW(hmenu, MF_STRING, 5025, w!("Recently closed"));
                                 let _ = AppendMenuW(hmenu, MF_STRING, 5024, w!("Website permissions"));
                                 let _ = AppendMenuW(hmenu, MF_STRING, 5023, w!("Website engine"));
@@ -1310,6 +1311,7 @@ impl HostWindow {
                                     5023 => Self::engines(hwnd, ptr),
                                     5024 => Self::permission_center(hwnd, ptr),
                                     5025 => Self::recent(hwnd, ptr),
+                                    5026 => Self::workspaces(hwnd, ptr),
                                     IDM_DIAGNOSTICS => {
                                         if let Some(ref webview) = (*ptr).webview {
                                             let _ = webview.navigate("nexora://diagnostics");
