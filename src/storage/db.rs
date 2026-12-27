@@ -274,18 +274,19 @@ impl SqliteConnection {
 
     // Keep the connection locked through commit or rollback, including on a failed insert.
     pub fn replace_rows(&self, clear: &str, insert: &str, rows: &[Vec<SqliteValue>]) -> Result<()> {
+        self.transaction(|run| {
+            run(clear, &[])?;
+            for row in rows { run(insert, row)?; }
+            Ok(())
+        })
+    }
+
+    pub(super) fn transaction(&self, body: impl FnOnce(&dyn Fn(&str, &[SqliteValue]) -> Result<i32>) -> Result<()>) -> Result<()> {
         let guard = self.handle.lock().map_err(|_| NexoraError::Storage("Mutex poison".into()))?;
         let run = |sql: &str, params: &[SqliteValue]| self.execute_locked(*guard, sql, params);
         run("BEGIN IMMEDIATE", &[])?;
-        let result = (|| {
-            run(clear, &[])?;
-            for row in rows { run(insert, row)?; }
-            run("COMMIT", &[])?;
-            Ok(())
-        })();
-        if result.is_err() {
-            let _ = run("ROLLBACK", &[]);
-        }
+        let result = body(&run).and_then(|_| run("COMMIT", &[]).map(|_| ()));
+        if result.is_err() { run("ROLLBACK", &[])?; }
         result
     }
 
@@ -530,7 +531,7 @@ pub fn shared_db() -> Result<Arc<SqliteConnection>> {
     let paths = crate::app::application::ApplicationPaths::resolve()?;
     let db_path = paths.data_dir.join("nexora.db");
     let conn = Arc::new(SqliteConnection::open(&db_path)?);
-    let _ = conn.migrate();
+    conn.migrate()?;
     let writer = crate::storage::batch_writer::BatchDatabaseWriter::new(conn.clone());
     let ret = conn.clone();
     *guard = Some(SharedDbRuntime { conn, writer });
@@ -610,4 +611,10 @@ mod tests {
         assert!(tables.contains(&"session_tabs".to_string()));
         assert!(tables.contains(&"site_permissions".to_string()));
     }
+}
+
+pub fn clear_history() -> Result<()> {
+    shared_db()?;
+    let lock = SHARED_DB_RUNTIME.get().unwrap().lock().map_err(|_| NexoraError::Storage("History unavailable".into()))?;
+    lock.as_ref().unwrap().writer.clear_sync()
 }

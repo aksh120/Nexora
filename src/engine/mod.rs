@@ -110,7 +110,7 @@ impl BrowserEngine {
     pub fn protects_background_work(&self, id: usize) -> bool {
         match self {
             Self::WebView2(_) => false,
-            Self::Ultralight(e) => e.media.get().is_some_and(|media| media.protects_work(id)),
+            Self::Ultralight(e) => e.protects_work(id),
             Self::Servo(e) => e.protects_work(id),
         }
     }

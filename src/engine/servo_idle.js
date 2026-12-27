@@ -1,5 +1,5 @@
 // Return only a boolean. Opaque players, editors and pending input stay alive.
-if (document.pointerLockElement || document.designMode === 'on' || document.readyState !== 'complete' ||
+if (navigator.mediaSession?.playbackState === "playing" || document.pointerLockElement || document.designMode === 'on' || document.readyState !== 'complete' ||
     document.querySelector('iframe,frame,object,embed,[contenteditable],input[type=file],a[download]') ||
     document.pictureInPictureElement || document.fullscreenElement) return false;
 for (const media of document.querySelectorAll('audio,video')) {

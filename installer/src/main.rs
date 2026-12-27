@@ -320,6 +320,73 @@ fn browse_for_folder(owner: HWND) -> Option<PathBuf> {
     }
 }
 
+// Only the matching installation receives WM_CLOSE. Its normal close handler
+// checkpoints the session. A cancelled or slow shutdown aborts the upgrade.
+fn close_installation(dir: &Path) -> bool {
+    let exe = dir.join("Nexora.exe");
+    if !exe.is_file() { return true; }
+    let Ok(exe) = exe.canonicalize() else {return false};
+    Command::new("powershell.exe")
+        .env("NEXORA_TARGET_EXE",exe.display().to_string().trim_start_matches(r"\\?\"))
+        .args(["-NoProfile","-NonInteractive","-Command", r#"
+            $apps = @(Get-Process -Name Nexora -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $env:NEXORA_TARGET_EXE })
+            foreach ($p in $apps) { if (!$p.HasExited) { [void]$p.CloseMainWindow() } }
+            foreach ($p in $apps) { if (!$p.WaitForExit(15000)) { exit 1 } }
+            exit 0"#])
+        .creation_flags(CREATE_NO_WINDOW).status().is_ok_and(|s| s.success())
+}
+
+struct Staging(PathBuf);
+impl Drop for Staging {
+    fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+}
+
+// Keep user files in custom install directories. Back up only replaced files.
+fn publish_files(target: &Path, staged: &Path, files: &[PathBuf]) -> Result<(),String> {
+    let backup = target.join(".nexora-rollback");
+    fs::create_dir(&backup).map_err(|e| format!("Check previous backup {backup:?}: {e}"))?;
+    let mut moved = Vec::new();
+    let result = (|| -> io::Result<()> {
+        for rel in files {
+            let out = target.join(rel);
+            let previous = backup.join(rel);
+            fs::create_dir_all(out.parent().unwrap())?;
+            if out.exists() {
+                if !out.is_file() { return Err(io::Error::other("Expected a file")); }
+                fs::create_dir_all(previous.parent().unwrap())?;
+                fs::rename(&out,&previous)?;
+            }
+            moved.push((out.clone(),previous));
+            fs::rename(staged.join(rel),out)?;
+        }
+        Ok(())
+    })();
+    if let Err(e) = result {
+        let mut restored = true;
+        for (out,previous) in moved.into_iter().rev() {
+            if out.exists() { restored &= fs::remove_file(&out).is_ok(); }
+            if previous.exists() { restored &= fs::rename(previous,out).is_ok(); }
+        }
+        if !restored { return Err(format!("Restore files from {backup:?}: {e}")); }
+        let _ = fs::remove_dir_all(backup);
+        return Err(format!("Upgrade rolled back: {e}"));
+    }
+    fs::remove_dir_all(backup).map_err(|e| format!("Backup cleanup failed: {e}"))
+}
+
+#[test]
+fn missing_staged_file_rolls_back() {
+    let path = env::temp_dir().join(format!("nexora-rollback-{}",std::process::id()));
+    fs::create_dir(&path).unwrap();
+    let root = Staging(path);
+    let stage = root.0.join("stage");
+    fs::create_dir(&stage).unwrap();
+    fs::write(root.0.join("a"),"original").unwrap();
+    fs::write(stage.join("a"),"replacement").unwrap();
+    assert!(publish_files(&root.0,&stage,&["a".into(),"b".into()]).is_err());
+    assert_eq!(fs::read_to_string(root.0.join("a")).unwrap(),"original");
+}
+
 fn install_engine(
     target_dir: &Path,
     create_desktop: bool,
@@ -327,16 +394,14 @@ fn install_engine(
     register_windows: bool,
     progress_callback: &mut dyn FnMut(i32, &str),
 ) -> Result<(), String> {
-    progress_callback(2, "Closing running Nexora processes");
-    if register_windows {
-        run_command_hidden("cmd.exe", &["/C", "taskkill", "/F", "/IM", "Nexora.exe", "/T"]);
-        run_command_hidden("cmd.exe", &["/C", "taskkill", "/F", "/IM", "servoshell.exe", "/T"]);
-    }
-
     progress_callback(5, "Preparing target directory");
     fs::create_dir_all(target_dir)
         .map_err(|e| format!("Failed to create directory {:?}: {}", target_dir, e))?;
 
+    let path = target_dir.join(format!(".nexora-stage-{}",std::process::id()));
+    fs::create_dir(&path).map_err(|e| e.to_string())?;
+    let stage = Staging(path);
+    let mut files = Vec::new();
     let cursor = Cursor::new(PAYLOAD_ZIP);
     let mut archive = zip::ZipArchive::new(cursor)
         .map_err(|e| format!("Failed to open embedded package archive: {}", e))?;
@@ -351,9 +416,9 @@ fn install_engine(
 
         let rel_path = match entry.enclosed_name() {
             Some(p) => p.to_path_buf(),
-            None => continue,
+            None => return Err("Invalid archive path".into()),
         };
-        let out_path = target_dir.join(&rel_path);
+        let out_path = stage.0.join(&rel_path);
 
         if entry.is_dir() {
             fs::create_dir_all(&out_path)
@@ -378,18 +443,20 @@ fn install_engine(
             .map_err(|e| format!("Failed to write {:?}: {}", out_path, e))?;
         let copied = io::copy(&mut entry, &mut outfile)
             .map_err(|e| format!("Failed extracting {:?}: {}", out_path, e))?;
+        if copied != entry.size() { return Err("Truncated package".into()); }
+        files.push(rel_path);
         total_extracted_bytes = total_extracted_bytes.saturating_add(copied);
     }
 
     let main_exe = target_dir.join("Nexora.exe");
-    if !main_exe.exists() {
-        return Err("Package verification failed: Nexora.exe missing after extraction".into());
+    for required in ["Nexora.exe","assets/branding/icon.ico","WebView2Loader.dll"] {
+        if !stage.0.join(required).is_file() { return Err(format!("Package missing {required}")); }
     }
-
-    progress_callback(87, "Writing uninstaller");
-    if let Ok(current_exe) = env::current_exe() {
-        let _ = fs::copy(&current_exe, target_dir.join("uninstall.exe"));
-    }
+    fs::copy(env::current_exe().map_err(|e|e.to_string())?, stage.0.join("uninstall.exe")).map_err(|e| e.to_string())?;
+    files.push("uninstall.exe".into());
+    progress_callback(87, "Closing this copy of Nexora");
+    if !close_installation(target_dir) { return Err("Close Nexora and retry.".into()); }
+    publish_files(target_dir,&stage.0,&files)?;
 
     let icon_ico = target_dir.join("assets").join("branding").join("icon.ico");
 
@@ -450,9 +517,6 @@ fn install_engine(
 
 fn perform_uninstall(install_dir: &Path, progress_callback: &mut dyn FnMut(i32, &str)) {
     progress_callback(15, "Closing running Nexora processes");
-    run_command_hidden("cmd.exe", &["/C", "taskkill", "/F", "/IM", "Nexora.exe", "/T"]);
-    run_command_hidden("cmd.exe", &["/C", "taskkill", "/F", "/IM", "servoshell.exe", "/T"]);
-
     progress_callback(40, "Removing shortcuts");
     if let Some(desktop_lnk) = get_desktop_shortcut_path() {
         let _ = fs::remove_file(desktop_lnk);
@@ -467,13 +531,19 @@ fn perform_uninstall(install_dir: &Path, progress_callback: &mut dyn FnMut(i32, 
     reg_delete("HKCU", "Software\\Classes\\nexora");
 
     progress_callback(90, "Scheduling installation folder cleanup");
-    let dir_str = install_dir.display().to_string().replace('\'', "''");
-    let script = format!(
-        "Start-Sleep -Seconds 2; Remove-Item -Recurse -Force -ErrorAction SilentlyContinue '{}'",
-        dir_str
-    );
+    // Only remove packaged paths. Never recursively delete a chosen install folder.
+    let Ok(mut archive) = zip::ZipArchive::new(Cursor::new(PAYLOAD_ZIP)) else { return };
+    for i in 0..archive.len() {
+        if let Ok(file) = archive.by_index(i) {
+            if let Some(rel) = file.enclosed_name() {
+                if !file.is_dir() { let _ = fs::remove_file(install_dir.join(rel)); }
+            }
+        }
+    }
+    let script = "Start-Sleep -Seconds 2; Remove-Item -LiteralPath $env:NEXORA_UNINSTALL_FILE -Force -ErrorAction SilentlyContinue";
     let mut cmd = Command::new("powershell");
-    cmd.args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", &script]);
+    cmd.env("NEXORA_UNINSTALL_FILE",install_dir.join("uninstall.exe"));
+    cmd.args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", script]);
     cmd.creation_flags(CREATE_NO_WINDOW);
     let _ = cmd.spawn();
 
@@ -1076,6 +1146,13 @@ unsafe extern "system" fn uninstaller_wnd_proc(
                             DispatchMessageW(&m);
                         }
                     };
+                    if !close_installation(&st.install_dir) {
+                        cb(0,"Close Nexora and retry");
+                        IS_BUSY.store(false, Ordering::SeqCst);
+                        let _ = EnableWindow(st.btn_primary, BOOL(1));
+                        let _ = EnableWindow(st.btn_cancel, BOOL(1));
+                        return LRESULT(0);
+                    }
                     perform_uninstall(&st.install_dir, &mut cb);
                     IS_BUSY.store(false, Ordering::SeqCst);
                     IS_FINISHED.store(true, Ordering::SeqCst);

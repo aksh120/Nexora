@@ -981,7 +981,23 @@ impl UltralightBackend {
         }
     }
 
+    pub fn protects_work(&self, id: usize) -> bool {
+        if let Some(player) = self.media.get().filter(|p| p.has_tab_view(id)) {
+            return player.protects_work(id) || self.tab_views.borrow().contains_key(&id);
+        }
+        let Some(view) = self.tab_views.borrow().get(&id).map(|t| t.view) else { return true };
+        if self.active_tab_id.get() == Some(id) || view.is_null() { return true; }
+        unsafe {
+            let script = self.api.make_ul_string(concat!("(function(){",include_str!("servo_idle.js"),"})()"));
+            let mut exception = std::ptr::null_mut();
+            let value = (self.api.ul_view_evaluate_script)(view,script,&mut exception);
+            (self.api.ul_destroy_string)(script);
+            !exception.is_null() || value.is_null() || self.api.read_ul_string(value) != "true"
+        }
+    }
+
     pub fn suspend_tab_view(&self, tab_id: usize) {
+        if self.protects_work(tab_id) { return; }
         self.close_tab_view(tab_id);
     }
 
@@ -1031,6 +1047,7 @@ impl UltralightBackend {
         let to_evict: Vec<usize> = candidates.into_iter().take(over).map(|(id, _)| id).collect();
         let mut evicted = 0;
         for tid in to_evict {
+            if self.protects_work(tid) {continue;}
             let scroll = self
                 .tab_views
                 .borrow()

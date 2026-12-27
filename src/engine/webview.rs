@@ -1484,7 +1484,8 @@ impl WebViewEngine {
                                 }
                             }
 
-                            if !ptr.is_null() && is_success.as_bool()
+                            if is_success.as_bool() { crate::storage::ZoomManager::restore(ptr,tab_id,&url_str); }
+                                                        if !ptr.is_null() && is_success.as_bool()
                                 && (*ptr).tab_manager.borrow().get_tab(tab_id).is_some_and(|tab| !tab.is_private)
                                 && (url_str.starts_with("https://") || url_str.starts_with("http://"))
                             {
@@ -2037,11 +2038,19 @@ impl WebViewEngine {
                     }
                 }
                 "clear_history" => {
-                    unsafe { crate::browser::host_window::tools::clear_recent(hwnd); }
-                    log::info!("[IPC Action] Clearing all browsing history...");
-                    if let Ok(conn) = crate::storage::db::shared_db() {
-                        let hist_mgr = crate::storage::HistoryManager::new(conn);
-                        let _ = hist_mgr.clear_all();
+                    let result = crate::storage::db::clear_history();
+                    if let Err(err) = &result { log::error!("Clear history failed: {err}"); }
+                    unsafe {
+                        if result.is_ok() { crate::browser::host_window::tools::clear_recent(hwnd); }
+                        let ptr = windows::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(hwnd,
+                            windows::Win32::UI::WindowsAndMessaging::GWLP_USERDATA) as *mut crate::browser::host_window::WindowContext;
+                        if !ptr.is_null() {
+                            if let Some(engine) = &(*ptr).webview {
+                                let _ = engine.execute_script_tab(tab_id,if result.is_ok() {
+                                    "showToast('Browsing history cleared')"
+                                } else { "showToast('Could not clear history. Please retry.')" });
+                            }
+                        }
                     }
                 }
                 "save_setting" => {
@@ -2233,8 +2242,8 @@ impl WebViewEngine {
                                         let active_id = tabs.active_tab_id();
                                         let mut suspended_ids = Vec::new();
                                         for t in tabs.tabs_mut() {
-                                            if Some(t.id) != active_id && !t.is_pinned && !t.is_playing_audio && !t.is_suspended() {
-                                                t.suspend();
+                                            t.preserve_background_work = (*ptr).webview.as_ref().is_none_or(|engine|engine.protects_background_work(t.id));
+                                            if Some(t.id) != active_id && !t.is_suspended() && t.can_be_suspended() && t.suspend() {
                                                 suspended_ids.push(t.id);
                                             }
                                         }

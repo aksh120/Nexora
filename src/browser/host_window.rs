@@ -1909,7 +1909,8 @@ impl HostWindow {
                                 || ((*ptr).profile == tools::Profile::Streaming && tab.playback.is_some());
                         }
                     }
-                    let reclaimed = (*ptr).memory_governor.check_and_reclaim(&mut tabs);
+                    let enabled = (*ptr).suspension_engine.enabled;
+                    let reclaimed = if enabled { (*ptr).memory_governor.check_and_reclaim(&mut tabs) } else {0};
                     if reclaimed > 0 {
                         log::info!("MemoryGovernor: Reclaimed {} background tabs under memory pressure", reclaimed);
                         let _ = InvalidateRect(hwnd, None, false);
@@ -1974,9 +1975,7 @@ impl HostWindow {
                             .unwrap_or(false);
                         for tid in to_close_views {
                             if webview.has_tab_view(tid) {
-                                if critical {
-                                    webview.hard_suspend_tab_view(tid);
-                                } else {
+                                if enabled {
                                     webview.suspend_tab_view(tid);
                                 }
                             }
@@ -1985,7 +1984,7 @@ impl HostWindow {
                             let (_, budget, idle) = (*ptr).profile.policy(0);
                             (budget, idle)
                         };
-                        let _ = webview.hibernate_idle_tabs(max_warm, min_idle_secs);
+                        if enabled { webview.hibernate_idle_tabs(max_warm, min_idle_secs); }
                     }
 
                     if (reclaimed > 0 || !suspended.is_empty()) && (*ptr).memory_governor.config.auto_trim_working_set {
@@ -2123,6 +2122,7 @@ impl HostWindow {
                         }
                         drop(tabs);
                         if url_changed {
+                            crate::storage::ZoomManager::restore(ptr,tab_id,&url);
                             if let Some(BrowserEngine::Servo(sv)) = (*ptr).webview.as_deref() {
                                 sv.record_external_nav(tab_id);
                             }
@@ -2368,7 +2368,6 @@ impl HostWindow {
             if let Some(active) = tabs.get_active_tab_mut() {
                 let current_zoom = active.zoom_factor;
                 let active_id = active.id;
-                let active_url = active.url.clone();
 
                 let mut new_zoom = current_zoom;
                 if zoom_in {
@@ -2394,21 +2393,13 @@ impl HostWindow {
                 }
 
                 active.set_zoom(new_zoom);
+                crate::storage::ZoomManager::remember(active, new_zoom);
                 drop(tabs);
 
                 if let Some(ref webview) = (*ptr).webview {
                     let _ = webview.set_tab_zoom(active_id, new_zoom);
                 }
 
-                // Persist zoom for origin
-                if !active_url.starts_with("nexora://") && !active_url.is_empty() {
-                    let origin = crate::storage::ZoomManager::extract_origin(&active_url);
-                    if let Ok(conn) = crate::storage::db::shared_db() {
-                        let zm = crate::storage::ZoomManager::new(conn);
-                        let _ = zm.set_zoom(&origin, new_zoom);
-                        log::info!("[Per-Site Zoom] Persisted zoom {:.0}% for origin {}", new_zoom * 100.0, origin);
-                    }
-                }
             }
         }
     }
@@ -2419,22 +2410,14 @@ impl HostWindow {
             let mut tabs = (*ptr).tab_manager.borrow_mut();
             if let Some(active) = tabs.get_active_tab_mut() {
                 let active_id = active.id;
-                let active_url = active.url.clone();
                 active.set_zoom(1.0);
+                crate::storage::ZoomManager::remember(active, 1.0);
                 drop(tabs);
 
                 if let Some(ref webview) = (*ptr).webview {
                     let _ = webview.set_tab_zoom(active_id, 1.0);
                 }
 
-                if !active_url.starts_with("nexora://") && !active_url.is_empty() {
-                    let origin = crate::storage::ZoomManager::extract_origin(&active_url);
-                    if let Ok(conn) = crate::storage::db::shared_db() {
-                        let zm = crate::storage::ZoomManager::new(conn);
-                        let _ = zm.remove_zoom(&origin);
-                        log::info!("[Per-Site Zoom] Reset zoom to 100% for origin {}", origin);
-                    }
-                }
             }
         }
     }

@@ -925,9 +925,7 @@ impl SettingsUi {
                         action: "clear_history"
                     }}));
                 }}
-                showToast("Browsing history cleared");
-                const btn = document.getElementById('btn-clear-history');
-                if (btn) btn.textContent = "Cleared";
+
             }}
         }}
 

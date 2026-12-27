@@ -9,6 +9,13 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.3.1] — Privacy and safer updates
+
+- Private zoom stays in the tab. Regular browsing restores saved zoom by website origin.
+- History writes and clearing run in order, with rollback on failed batches and confirmation after clearing.
+- Memory pressure uses reversible WebView2 suspension. Ultralight checks for drafts and active players before discarding a page. Disabling automatic suspension also disables the idle view sweep.
+- Setup stages files before closing only the matching Nexora installation. File replacement failures trigger rollback. Uninstall leaves unrelated files in place.
+
 ## [0.3.0] — Servo architecture review and diagnostics
 
 - Retain servoshell for Option 2 and Option 1 media. The native candidate lacks production isolation and playback support. Native compatibility and performance remain unverified.

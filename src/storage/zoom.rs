@@ -14,18 +14,37 @@ impl ZoomManager {
 
     /// Extracts clean origin (scheme + host + optional port) from any URL
     pub fn extract_origin(url: &str) -> String {
-        let clean = url.trim();
-        if clean.starts_with("nexora://") || clean.starts_with("about:") {
-            return "nexora://".to_string();
+        url::Url::parse(url.trim()).ok()
+            .filter(|u| matches!(u.scheme(), "http" | "https"))
+            .map(|u| u.origin().ascii_serialization())
+            .unwrap_or_else(|| "nexora://".to_owned())
+    }
+
+    pub fn remember(tab: &mut crate::tabs::tab::Tab, value: f64) {
+        let origin = Self::extract_origin(&tab.url);
+        if origin == "nexora://" { return; }
+        if tab.is_private {
+            tab.private_zoom.insert(origin, value);
+        } else if let Ok(db) = crate::storage::db::shared_db() {
+            let manager = Self::new(db);
+            let saved = if value == 1.0 { manager.remove_zoom(&origin) } else { manager.set_zoom(&origin, value) };
+            if let Err(e) = saved { log::warn!("Zoom save failed: {e}"); }
         }
-        if let Some(pos) = clean.find("://") {
-            let scheme_end = pos + 3;
-            let rest = &clean[scheme_end..];
-            let host_end = rest.find('/').unwrap_or(rest.len());
-            format!("{}{}", &clean[..scheme_end], &rest[..host_end])
-        } else {
-            clean.to_string()
-        }
+    }
+
+    pub unsafe fn restore(ptr: *mut crate::browser::host_window::WindowContext, id: usize, url: &str) {
+        if ptr.is_null() { return; }
+        let origin = Self::extract_origin(url);
+        let Ok(mut tabs) = (*ptr).tab_manager.try_borrow_mut() else {return};
+        let Some(tab) = tabs.get_tab_mut(id) else {return};
+        let value = if tab.is_private {
+            tab.private_zoom.get(&origin).copied()
+        } else if origin != "nexora://" {
+            crate::storage::db::shared_db().ok().and_then(|db| Self::new(db).get_zoom(&origin).ok().flatten())
+        } else { None }.unwrap_or(1.0);
+        tab.set_zoom(value);
+        drop(tabs);
+        if let Some(engine) = &(*ptr).webview { let _ = engine.set_tab_zoom(id, value); }
     }
 
     /// Retrieve persisted zoom factor for an origin (returns None if not stored)
@@ -72,9 +91,20 @@ mod tests {
 
     #[test]
     fn test_extract_origin() {
+        assert_eq!(ZoomManager::extract_origin("https://login@EXAMPLE.COM:443?secret"), "https://example.com");
         assert_eq!(ZoomManager::extract_origin("https://www.youtube.com/watch?v=123"), "https://www.youtube.com");
         assert_eq!(ZoomManager::extract_origin("http://localhost:8080/path"), "http://localhost:8080");
         assert_eq!(ZoomManager::extract_origin("nexora://home"), "nexora://");
+    }
+
+    #[test]
+    fn private_zoom_is_tab_local() {
+        let mut tab = crate::tabs::tab::Tab::new(1,"https://a.test?q",None);
+        tab.is_private = true;
+        ZoomManager::remember(&mut tab, 1.5);
+        assert_eq!(tab.private_zoom["https://a.test"],1.5);
+        ZoomManager::remember(&mut tab, 1.0);
+        assert_eq!(tab.private_zoom["https://a.test"],1.0);
     }
 
     #[test]
