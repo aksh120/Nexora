@@ -237,7 +237,7 @@ pub enum Profile {
 }
 
 impl Profile {
-    pub(super) fn policy(self, base: u32) -> (u32, usize, u64) {
+    pub(crate) fn policy(self, base: u32) -> (u32, usize, u64) {
         match self {
             Self::Balanced => (base, 4, 90),
             Self::Performance => (30, 8, 180),
@@ -592,6 +592,16 @@ fn save_collection(name: &str, sets: &[Vec<String>]) -> bool {
 }
 
 const WINDOWS: &str = "recent-windows.json";
+pub(crate) fn consume_restored(tabs: &[crate::tabs::Tab]) {
+    let urls: Vec<_> = tabs.iter().filter(|t|!t.is_private && crate::app::application::valid_launch_url(&t.url))
+        .map(|t|t.url.clone()).collect();
+    if urls.is_empty(){return;}
+    let mut windows=read_collection(WINDOWS);
+    let count=windows.len();
+    windows.retain(|w|w!=&urls);
+    if windows.len()!=count {save_collection(WINDOWS,&windows);}
+}
+
 pub(super) fn remember_window(tabs: &[crate::tabs::Tab]) {
     let urls: Vec<_> = tabs
         .iter()
@@ -842,4 +852,14 @@ fn shortcut(key: u32, ctrl: bool, shift: bool, alt: bool) -> Option<usize> {
         (0x4d, true, true) => Some(4),
         _ => None,
     }
+}
+
+#[test]
+fn restore_consumes_matching_window_only() {
+    let tabs = [crate::tabs::Tab::new(1,"https://a.test/",None)];
+    let other=vec!["https://other.test/".to_string()];
+    assert!(save_collection(WINDOWS,&[vec![tabs[0].url.clone()],other.clone()]));
+    consume_restored(&tabs);
+    assert_eq!(read_collection(WINDOWS),vec![other]);
+    save_collection(WINDOWS,&[]);
 }

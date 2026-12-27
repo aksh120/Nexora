@@ -1123,6 +1123,14 @@ impl ServoBackend {
         let to_evict: Vec<usize> = candidates.into_iter().take(over).map(|(id, _)| id).collect();
         let count = to_evict.len();
         for tid in to_evict {
+            unsafe {
+                let ptr=GetWindowLongPtrW(self.parent_hwnd,GWLP_USERDATA) as *mut crate::browser::host_window::WindowContext;
+                if !ptr.is_null() {
+                    if let Some(tab)=(*ptr).tab_manager.borrow_mut().get_tab_mut(tid) {
+                        if tab.suspend(){tab.suspension_reason=Some("Idle Servo renderer");}
+                    }
+                }
+            }
             self.close_tab_view(tid);
         }
         if count > 0 {
@@ -1501,7 +1509,8 @@ impl ServoBackend {
             if let Some(sess_id) = sess_opt {
                 let script_owned = script.to_string();
                 std::thread::spawn(move || {
-                    if wd_exec(wd_port, &sess_id, &script_owned).is_err() {
+                    let result=wd_exec(wd_port, &sess_id, &script_owned);
+                    if result.is_err() {
                         log::warn!("Servo script request failed");
                     }
                 });
@@ -1743,7 +1752,7 @@ impl ServoBackend {
                     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
                     let _ = stream.set_nonblocking(false);
                     let mut buf = [0u8; 16384];
-                    let n = stream.read(&mut buf).unwrap_or(0);
+                    let n = read_bridge_message(&mut stream, &mut buf).unwrap_or(0);
                     if n == 0 {
                         continue;
                     }
@@ -1840,6 +1849,36 @@ impl Drop for ServoBackend {
             let _ = DestroyWindow(self.container_hwnd);
         }
     }
+}
+
+// TCP can split the HTTP headers and the JSON payload across reads.
+fn read_bridge_message(input: &mut impl std::io::Read, buffer: &mut [u8]) -> Option<usize> {
+    let mut n = 0;
+    while n < buffer.len() {
+        let amount = input.read(&mut buffer[n..]).ok()?;
+        if amount == 0 { return None; }
+        n += amount;
+        let Some(end) = buffer[..n].windows(4).position(|w| w == b"\r\n\r\n") else { continue };
+        let headers = std::str::from_utf8(&buffer[..end]).ok()?;
+        let length = headers.lines().filter_map(|line| line.split_once(':'))
+            .find(|(key,_)| key.eq_ignore_ascii_case("content-length"))
+            .map(|(_,s)| s.trim().parse::<usize>()).transpose().ok()?.unwrap_or(0);
+        let total = (end + 4).checked_add(length)?;
+        if total > buffer.len() {return None;}
+        if n < total { input.read_exact(&mut buffer[n..total]).ok()?; }
+        return Some(total);
+    }
+    None
+}
+
+#[test]
+fn bridge_waits_for_split_json() {
+    use std::io::Read;
+    let header = b"POST / HTTP/1.1\r\nContent-Length: 2\r\n\r\n";
+    let mut storage = [0;128];
+    let mut message = header.as_slice().chain(b"{}".as_slice());
+    assert_eq!(read_bridge_message(&mut message,&mut storage),Some(header.len()+2));
+    assert_eq!(read_bridge_message(&mut header.as_slice(),&mut storage),None);
 }
 
 fn zoom_js_snippet(zoom: f64) -> String {

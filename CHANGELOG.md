@@ -9,6 +9,13 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.3.4] — Settings and session recovery
+
+- Settings now replace the saved configuration atomically. The page waits for confirmation before reporting a save or asking for a restart, with a retry option on failure.
+- Engine settings distinguish the running browser from the saved next-launch engine. Site rules continue to use the running engine.
+- Balanced honors the custom idle timeout. Performance, Battery Saver and Streaming retain their profile limits. Settings show the effective pressure-adjusted timeout. Increased pressure cannot extend a timer.
+- Restoring a saved window removes the matching entry from Recently Closed. Idle renderer eviction updates tab suspension state.
+
 ## [0.3.3] — Playback state and background rendering
 
 - Track active media independently across players and embedded frames. Paused, removed and ended players no longer supply stale frame counts or hold the Streaming profile awake solely through old statistics.

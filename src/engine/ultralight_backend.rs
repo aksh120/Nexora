@@ -1063,6 +1063,7 @@ impl UltralightBackend {
                         as *mut crate::browser::host_window::WindowContext;
                     if !ptr.is_null() {
                         if let Some(tab) = (*ptr).tab_manager.borrow_mut().get_tab_mut(tid) {
+                            if tab.suspend(){tab.suspension_reason=Some("Idle Ultralight view");}
                             tab.update_scroll(sx, sy);
                             if sx != 0 || sy != 0 {
                                 tab.pending_restore_scroll = Some((sx, sy));

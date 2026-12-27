@@ -130,8 +130,8 @@ impl MemoryPressureMonitor {
     pub fn calculate_adaptive_timeout(&self, base_timeout_minutes: u32, pressure: MemoryPressureLevel) -> u32 {
         match pressure {
             MemoryPressureLevel::Normal => base_timeout_minutes,
-            MemoryPressureLevel::Moderate => (base_timeout_minutes / 2).max(3),
-            MemoryPressureLevel::Critical => (base_timeout_minutes / 3).clamp(1, 3),
+            MemoryPressureLevel::Moderate => (base_timeout_minutes / 2).max(3).min(base_timeout_minutes),
+            MemoryPressureLevel::Critical => (base_timeout_minutes / 3).clamp(1, 3).min(base_timeout_minutes),
         }
     }
 }
@@ -274,5 +274,15 @@ mod tests {
         assert!(tabs.get_tab(t_old).unwrap().is_suspended(), "oldest tab should suspend");
         assert!(!tabs.get_tab(t_mru).unwrap().is_suspended(), "MRU inactive tab must remain warm");
         assert!(!tabs.get_tab(t_active).unwrap().is_suspended(), "active tab must stay awake");
+    }
+}
+
+#[test]
+fn pressure_never_lengthens_sleep_time() {
+    let monitor=MemoryPressureMonitor::new();
+    for base in 0..=60 {
+        let moderate=monitor.calculate_adaptive_timeout(base,MemoryPressureLevel::Moderate);
+        let critical=monitor.calculate_adaptive_timeout(base,MemoryPressureLevel::Critical);
+        assert!(critical<=moderate && moderate<=base);
     }
 }

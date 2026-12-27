@@ -211,7 +211,19 @@ impl NexoraConfig {
         fs::create_dir_all(config_dir)?;
         let config_file = config_dir.join("config.json");
         let content = serde_json::to_string_pretty(self)?;
-        fs::write(config_file, content)?;
+        use std::io::Write;
+        static SERIAL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let nonce=SERIAL.fetch_add(1,std::sync::atomic::Ordering::Relaxed);
+        let temp=config_dir.join(format!(".config-{}-{nonce}.tmp",std::process::id()));
+        let mut file=fs::OpenOptions::new().write(true).create_new(true).open(&temp)?;
+        let result=(|| -> std::io::Result<()> {
+            file.write_all(content.as_bytes())?;
+            file.sync_all()?;
+            drop(file);
+            fs::rename(&temp,&config_file)
+        })();
+        if result.is_err(){let _=fs::remove_file(temp);}
+        result?;
         log::debug!("Saved configuration to {:?}", config_dir);
         Ok(())
     }
@@ -254,3 +266,18 @@ mod tests {
     }
 }
 
+
+#[test]
+fn config_retries_after_replace_failure() {
+    let dir=std::env::temp_dir().join(format!("nexora-config-test-{}",std::process::id()));
+    fs::create_dir_all(dir.join("config.json")).unwrap();
+    let cfg=NexoraConfig::default();
+    assert!(cfg.save(&dir).is_err());
+    assert_eq!(fs::read_dir(&dir).unwrap().count(),1);
+    fs::remove_dir(dir.join("config.json")).unwrap();
+    cfg.save(&dir).unwrap();
+    cfg.save(&dir).unwrap();
+    let _:NexoraConfig=serde_json::from_slice(&fs::read(dir.join("config.json")).unwrap()).unwrap();
+    fs::remove_file(dir.join("config.json")).unwrap();
+    fs::remove_dir(dir).unwrap();
+}

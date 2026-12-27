@@ -2053,9 +2053,11 @@ impl WebViewEngine {
                         }
                     }
                 }
+                "settings_status" => Self::settings_result(hwnd,tab_id,"",true),
                 "save_setting" => {
                     if let (Some(key), Some(val)) = (payload.key, payload.value) {
-                        Self::apply_and_save_setting(hwnd, &key, &val);
+                        let ok = Self::apply_and_save_setting(hwnd, &key, &val);
+                        Self::settings_result(hwnd,tab_id,&key,ok);
                     }
                 }
                 "compact_wal" => {
@@ -2087,7 +2089,7 @@ impl WebViewEngine {
                     log::info!("[IPC Action] Resetting configuration to defaults...");
                     if let Ok(paths) = crate::app::application::ApplicationPaths::resolve() {
                         let default_cfg = crate::app::config::NexoraConfig::default();
-                        let _ = default_cfg.save(&paths.app_data_dir);
+                        if default_cfg.save(&paths.app_data_dir).is_err(){ Self::settings_result(hwnd,tab_id,"reset_defaults",false);return; }
                         let ptr = unsafe {
                             windows::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(
                                 hwnd,
@@ -2101,13 +2103,14 @@ impl WebViewEngine {
                                 (*ptr).suspension_engine.enabled = default_cfg.smart_suspension;
                                 (*ptr).suspension_engine.base_timeout_minutes = default_cfg.suspension_timeout_minutes;
                                 (*ptr).memory_governor.config = default_cfg.memory_governor.clone();
-                                (*ptr).streaming_engine_mode = default_cfg.streaming_engine_mode;
+                                (*ptr).profile = default_cfg.profile;
                                 (*ptr).layout.orientation = crate::ui::layout::TabOrientation::Horizontal;
                                 (*ptr).adblock_engine = std::sync::Arc::new(crate::privacy::AdBlockEngine::new(
                                     default_cfg.ad_block_enabled,
                                     default_cfg.tracker_protection_enabled,
                                 ));
                                 let default_theme = Self::palette_from_config_theme(default_cfg.theme);
+                                Self::settings_result(hwnd,tab_id,"reset_defaults",true);
                                 (*ptr).apply_theme(hwnd, default_theme);
                                 (*ptr).relayout(hwnd, true);
                             }
@@ -2419,13 +2422,38 @@ impl WebViewEngine {
         crate::ui::theme::ThemePalette::from_mode(ui_mode)
     }
 
-    fn apply_and_save_setting(hwnd: HWND, key: &str, val: &serde_json::Value) {
+    fn settings_result(hwnd: HWND, tab_id: usize, key: &str, saved: bool) {
+        unsafe {
+            let ptr = windows::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(hwnd,
+                windows::Win32::UI::WindowsAndMessaging::GWLP_USERDATA) as *mut crate::browser::host_window::WindowContext;
+            if ptr.is_null() {return;}
+            let Some(engine) = &(*ptr).webview else {return};
+            if !(*ptr).tab_manager.borrow().get_tab(tab_id).is_some_and(|t|t.url.starts_with("nexora://settings")){return;}
+            let Ok(paths) = crate::app::application::ApplicationPaths::resolve() else {return};
+            let config = crate::app::config::NexoraConfig::load_or_default(&paths.app_data_dir);
+            let running = (*ptr).streaming_engine_mode.display_name();
+            let configured = config.streaming_engine_mode.display_name();
+            let policy = (*ptr).profile;
+            let suspension = &(*ptr).suspension_engine;
+            let monitor = crate::performance::pressure::MemoryPressureMonitor::new();
+            let pressure = monitor.current_pressure_level().unwrap_or(crate::performance::pressure::MemoryPressureLevel::Normal);
+            let minutes = monitor.calculate_adaptive_timeout(suspension.base_timeout_minutes,pressure);
+            let state = serde_json::json!({
+                "key":key,"saved":saved,"running":running,"configured":configured,
+                "restart":running!=configured,"profile":format!("{policy:?}"),
+                "minutes":minutes,"enabled":suspension.enabled,"pressure":format!("{pressure:?}")
+            });
+            if let Err(err)=engine.execute_script_tab(tab_id,&format!("if (window.settingResult) window.settingResult({state});")) { log::warn!("Settings reply unavailable: {err}"); }
+        }
+    }
+
+    fn apply_and_save_setting(hwnd: HWND, key: &str, val: &serde_json::Value) -> bool {
         log::info!("[Settings IPC] Applying setting '{}' = {:?}", key, val);
         let paths = match crate::app::application::ApplicationPaths::resolve() {
             Ok(p) => p,
             Err(e) => {
                 log::error!("[Settings IPC] Could not resolve paths: {}", e);
-                return;
+                return false;
             }
         };
 
@@ -2536,12 +2564,13 @@ impl WebViewEngine {
             }
             unknown => {
                 log::warn!("[Settings IPC] Unrecognized configuration key: {}", unknown);
-                return;
+                return false;
             }
         }
 
         if let Err(e) = config.save(&paths.app_data_dir) {
             log::error!("[Settings IPC] Failed to save config for key '{}': {}", key, e);
+            return false;
         } else {
             log::info!("[Settings IPC] Successfully persisted '{}' = {:?} to config.json", key, val);
         }
@@ -2587,7 +2616,7 @@ impl WebViewEngine {
                         (*ptr).suspension_engine.enabled = config.smart_suspension;
                     }
                     "suspension_timeout_minutes" => {
-                        (*ptr).suspension_engine.base_timeout_minutes = config.suspension_timeout_minutes;
+                        (*ptr).suspension_engine.base_timeout_minutes = (*ptr).profile.policy(config.suspension_timeout_minutes).0;
                     }
                     "memory_governor_enabled" => {
                         (*ptr).memory_governor.config.enabled = config.memory_governor.enabled;
@@ -2608,13 +2637,12 @@ impl WebViewEngine {
                         }
                         (*ptr).adblock_engine = std::sync::Arc::new(eng);
                     }
-                    "streaming_engine_mode" => {
-                        (*ptr).streaming_engine_mode = config.streaming_engine_mode;
-                    }
+                    // Changing the default leaves the running engine unchanged until restart.
                     _ => {}
                 }
             }
         }
+        true
     }
 }
 

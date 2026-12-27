@@ -109,7 +109,7 @@ pub struct WindowContext {
     pub homepage: String,
     pub default_search_engine: String,
     pub is_closing: Arc<AtomicBool>,
-    profile: tools::Profile,
+    pub(crate) profile: tools::Profile,
     pub suspension_engine: SmartSuspensionEngine,
     pub recovery_manager: Option<Arc<crate::storage::CrashRecoveryManager>>,
     pub pending_links: std::collections::VecDeque<(usize, String)>,

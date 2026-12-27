@@ -210,6 +210,7 @@ fn main() {
                 &app.config.homepage,
                 &mut tab_manager.borrow_mut(),
             );
+            crate::browser::host_window::tools::consume_restored(tab_manager.borrow().tabs());
             plan.active_url
         } else {
             let initial_tab_id = tab_manager.borrow_mut().create_tab(&app.config.homepage, Some("Nexora Home"));
@@ -230,6 +231,7 @@ fn main() {
                 &app.config.homepage,
                 &mut tab_manager.borrow_mut(),
             );
+            crate::browser::host_window::tools::consume_restored(tab_manager.borrow().tabs());
             plan.active_url
         } else {
             let initial_tab_id = tab_manager.borrow_mut().create_tab(&app.config.homepage, Some("Nexora Home"));

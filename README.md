@@ -6,11 +6,11 @@
 
 **A Windows x64 browser built in Rust and Win32 with three rendering modes.**
 
-[![Release](https://img.shields.io/badge/release-v0.3.3-crimson.svg)](https://github.com/aksh120/Nexora/releases/tag/v0.3.3)
+[![Release](https://img.shields.io/badge/release-v0.3.4-crimson.svg)](https://github.com/aksh120/Nexora/releases/tag/v0.3.4)
 [![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078d4.svg)](#install-or-update)
 [![License](https://img.shields.io/badge/license-MIT-gray.svg)](LICENSE)
 
-[**Download v0.3.3 for Windows**](https://github.com/aksh120/Nexora/releases/download/v0.3.3/Nexora-Setup-v0.3.3.exe) · [Changelog](CHANGELOG.md) · [Benchmarks](#benchmarks) · [Build](#build-from-source) · [Roadmap](#roadmap)
+[**Download v0.3.4 for Windows**](https://github.com/aksh120/Nexora/releases/download/v0.3.4/Nexora-Setup-v0.3.4.exe) · [Changelog](CHANGELOG.md) · [Benchmarks](#benchmarks) · [Build](#build-from-source) · [Roadmap](#roadmap)
 
 </div>
 
@@ -18,20 +18,20 @@ Nexora combines a native tab bar, address bar and window controls with a choice 
 
 ## Install or update
 
-1. Download [Nexora-Setup-v0.3.3.exe](https://github.com/aksh120/Nexora/releases/download/v0.3.3/Nexora-Setup-v0.3.3.exe) from [GitHub Releases](https://github.com/aksh120/Nexora/releases). Setup includes both optional runtimes. Standard requires the Microsoft Edge WebView2 Runtime.
+1. Download [Nexora-Setup-v0.3.4.exe](https://github.com/aksh120/Nexora/releases/download/v0.3.4/Nexora-Setup-v0.3.4.exe) from [GitHub Releases](https://github.com/aksh120/Nexora/releases). Setup includes both optional runtimes. Standard requires the Microsoft Edge WebView2 Runtime.
 2. Close Nexora and run the installer. The default installation folder is `%LOCALAPPDATA%\Programs\Nexora`. If upgrading from v0.1.4 or earlier, use the downloaded installer directly and skip the old in-app updater.
 3. To switch engines, open `nexora://settings`, find **Browser Engine Architecture**, choose a mode and restart Nexora. The choice applies to the whole browser.
 
 <details>
-<summary>Verify the v0.3.3 installer with PowerShell</summary>
+<summary>Verify the v0.3.4 installer with PowerShell</summary>
 
 Run this in the folder containing the download.
 
 ```powershell
-(Get-FileHash .\Nexora-Setup-v0.3.3.exe -Algorithm SHA256).Hash
+(Get-FileHash .\Nexora-Setup-v0.3.4.exe -Algorithm SHA256).Hash
 ```
 
-Compare the output with the SHA-256 in the [release notes](https://github.com/aksh120/Nexora/releases/tag/v0.3.3).
+Compare the output with the SHA-256 in the [release notes](https://github.com/aksh120/Nexora/releases/tag/v0.3.4).
 
 </details>
 
@@ -45,7 +45,20 @@ Compare the output with the SHA-256 in the [release notes](https://github.com/ak
 
 The Rust host manages the Win32 interface, tab state, bookmarks, history and session recovery. SQLite stores browsing records. Nexora can release inactive views and recreate them when selected. A reloaded page may lose unsaved state.
 
-## What changed in v0.3.3 — Playback state and background rendering
+## What changed in v0.3.4 — Settings and session recovery
+
+- Settings now replace the saved configuration atomically. The page waits for confirmation before reporting a save or asking for a restart, with a retry option on failure.
+- Engine settings distinguish the running browser from the saved next-launch engine. Site rules continue to use the running engine.
+- Balanced honors the custom idle timeout. Performance, Battery Saver and Streaming retain their profile limits. Settings show the effective pressure-adjusted timeout. Increased pressure cannot extend a timer.
+- Restoring a saved window removes the matching entry from Recently Closed. Idle renderer eviction updates tab suspension state.
+
+### Windows test results
+
+All 141 v0.3.4 unit tests passed. Default, Option 1 and Option 2 each confirmed a settings save in the page and passed the local browsing workload when run separately. With three simultaneous playback tests running, Servo missed paint and scroll signals in an earlier workload. Responsiveness under that load remains an open issue.
+
+In the v0.3.3 playback retest, Default completed 171 scripted iframe control cycles in 30 minutes. Option 1 and Option 2 each completed 166. Separate Windows audio meter checks detected the test tone and measured zero or near-zero levels after mute. These tests used local pages. Live streaming sites and manual fullscreen interaction still need verification.
+
+## Previous release (0.3.3) — Playback state and background rendering
 
 - Track active media independently across players and embedded frames. Paused, removed and ended players no longer supply stale frame counts or hold the Streaming profile awake solely through old statistics.
 - Servo checks for missing media hooks after reloads and separates a hidden Option 1 player from the active view. Avoid redundant mute and zoom commands on switches.
@@ -202,10 +215,10 @@ Use Windows x64, PowerShell, Git and a current stable Rust toolchain with Cargo.
 ```powershell
 git clone https://github.com/aksh120/Nexora.git
 Set-Location Nexora
-git switch --detach v0.3.3
+git switch --detach v0.3.4
 ```
 
-The repository excludes the runtime binaries. Before building, supply the WebView2 loader and the runtime folders for the modes you plan to use. A matching v0.3.3 installation contains these files. Keep the DLLs and resource subfolders together.
+The repository excludes the runtime binaries. Before building, supply the WebView2 loader and the runtime folders for the modes you plan to use. A matching v0.3.4 installation contains these files. Keep the DLLs and resource subfolders together.
 
 | Project path | Required for |
 | --- | --- |
@@ -218,7 +231,7 @@ The repository excludes the runtime binaries. Before building, supply the WebVie
 .\target\release\Nexora.exe
 ```
 
-To package both optional engines, close the browser and run `.\build_installer.ps1 -SkipAppBuild` after the release build. The script stamps the icon and version resources and writes `dist/Nexora-Setup-v0.3.3.exe`.
+To package both optional engines, close the browser and run `.\build_installer.ps1 -SkipAppBuild` after the release build. The script stamps the icon and version resources and writes `dist/Nexora-Setup-v0.3.4.exe`.
 
 ## Tests and reproduction
 

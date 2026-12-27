@@ -751,6 +751,55 @@ mod tests {
 
     #[test]
     #[ignore = "requires an unobstructed Windows desktop"]
+    fn settings_acknowledged_in_page() {
+        let mode=match std::env::var("NEXORA_TEST_ENGINE").as_deref() {
+            Ok("ultralight")=>StreamingEngineMode::Ultralight,
+            Ok("servo")=>StreamingEngineMode::Servo,
+            _=>StreamingEngineMode::Standard,
+        };
+        let url="nexora://settings";
+        let tabs=Rc::new(RefCell::new(TabManager::new()));
+        let id=tabs.borrow_mut().create_tab(url,None);
+        let win=HostWindow::new("Nexora settings test",850,600,ThemePalette::dark(),url,"Google",tabs.clone(),true,10,mode).unwrap();
+        win.init_chrome().unwrap();
+        let paths=ApplicationPaths::resolve().unwrap();
+        let engine=Rc::new(BrowserEngine::new_for_mode(mode,win.hwnd(),&paths.engine_data_dir,url,RECT{left:0,top:80,right:850,bottom:600}).unwrap());
+        win.set_webview(engine.clone());
+        win.show();
+        let mut confirmed=false;
+        for _ in 0..60 {
+            pump_messages_for(Duration::from_millis(400));
+            let _=engine.execute_script_tab(id,r#"
+                if (window.settingResult && window.saveSetting && !window.testStarted) {
+                    window.testStarted=true;
+                    const original=window.settingResult;
+                    window.settingResult=state=>{
+                        original(state);
+                        if(state.saved && state.key==='suspension_timeout_minutes' &&
+                            document.getElementById('effective-timeout').textContent.includes('min') &&
+                            document.getElementById('engine-state').textContent.includes('Running')) {
+                            saveSetting('homepage','https://ack.test/');
+                        }
+                    };
+                    saveSetting('suspension_timeout_minutes',15);
+                }"#);
+            let cfg=crate::app::config::NexoraConfig::load_or_default(&paths.app_data_dir);
+            if cfg.homepage=="https://ack.test/" && cfg.suspension_timeout_minutes==15 {confirmed=true;break;}
+        }
+        if !confirmed {
+            let cfg=crate::app::config::NexoraConfig::load_or_default(&paths.app_data_dir);
+            eprintln!("Timeout saved {} minutes, tab {:?}",cfg.suspension_timeout_minutes,tabs.borrow().get_tab(id).map(|t|&t.url));
+            if let BrowserEngine::Servo(sv)=engine.as_ref() {
+                eprintln!("Page status {:?}",sv.eval_tab_json(id,"return [typeof window.saveSetting,window.testStarted,document.getElementById('engine-state')?.textContent,document.getElementById('effective-timeout')?.textContent]"));
+            }
+        }
+        engine.close_tab_view(id);
+        unsafe {DestroyWindow(win.hwnd()).unwrap();}
+        assert!(confirmed,"settings page did not acknowledge persistence");
+    }
+
+    #[test]
+    #[ignore = "requires an unobstructed Windows desktop"]
     fn toolbar_visible_switches() {
         use windows::Win32::Foundation::{LPARAM,WPARAM};
         use windows::Win32::Graphics::Gdi::{GetDC,GetPixel,ReleaseDC};

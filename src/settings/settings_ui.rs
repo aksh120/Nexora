@@ -352,7 +352,7 @@ impl SettingsUi {
                         <div class="setting-row">
                             <div class="setting-info">
                                 <div class="setting-title">Inactivity Timeout</div>
-                                <div class="setting-desc">Idle time before background tabs are eligible for suspension</div>
+                                <div class="setting-desc">Balanced uses this timeout. Other profiles set their own limit. Memory pressure can shorten it.</div><div id="effective-timeout" class="setting-desc" aria-live="polite"></div>
                             </div>
                             <select class="select-input" onchange="saveSetting('suspension_timeout_minutes', parseInt(this.value))">
                                 <option value="5" {t5_sel}>5 Minutes</option>
@@ -369,7 +369,7 @@ impl SettingsUi {
                                 <div class="setting-desc">Offload high-resolution video decoding to the GPU</div>
                             </div>
                             <label class="toggle">
-                                <input type="checkbox" {hw_accel_checked} onchange="saveSetting('hardware_acceleration', this.checked); openRestartModal('Hardware Acceleration');" />
+                                <input type="checkbox" {hw_accel_checked} onchange="saveSetting('hardware_acceleration', this.checked, 'Hardware Acceleration');" />
                                 <span class="toggle-slider"></span>
                             </label>
                         </div>
@@ -414,7 +414,7 @@ impl SettingsUi {
                                 <div class="setting-title">ANGLE Graphics Backend</div>
                                 <div class="setting-desc">DirectX or Vulkan translation layer for GPU rasterization</div>
                             </div>
-                            <select class="select-input" onchange="saveSetting('angle_backend', this.value); openRestartModal('ANGLE Backend: ' + this.value);">
+                            <select class="select-input" onchange="saveSetting('angle_backend', this.value, 'ANGLE Backend: ' + this.value);">
                                 <option value="default" {ang_def_sel}>Default (Auto-Detect)</option>
                                 <option value="d3d11" {ang_d3d11_sel}>Direct3D 11 (Recommended)</option>
                                 <option value="d3d11on12" {ang_d3d12_sel}>Direct3D 11on12</option>
@@ -429,7 +429,7 @@ impl SettingsUi {
                                 <div class="setting-title">Rasterization Threads</div>
                                 <div class="setting-desc">Worker threads allocated for tile rasterization</div>
                             </div>
-                            <select class="select-input" onchange="saveSetting('raster_threads', parseInt(this.value)); openRestartModal('Raster Threads: ' + this.value);">
+                            <select class="select-input" onchange="saveSetting('raster_threads', parseInt(this.value), 'Raster Threads: ' + this.value);">
                                 <option value="0" {rt0_sel}>Auto (Default)</option>
                                 <option value="1" {rt1_sel}>1 Thread (Low Overhead)</option>
                                 <option value="2" {rt2_sel}>2 Threads</option>
@@ -508,7 +508,7 @@ impl SettingsUi {
                 <!-- 4. BROWSER ENGINE ARCHITECTURE -->
                 <div id="browser_engine" class="category-pane">
                     <h2 class="category-title">Browser Engine Architecture</h2>
-                    <p class="category-desc">Select the rendering engine used for web browsing, DOM execution, and media playback</p>
+                    <p class="category-desc">Choose the engine for the next launch.</p><p class="category-desc" id="engine-state" aria-live="polite"></p>
 
                     <!-- Option 0: Standard Multi-Controller (Default) -->
                     <div id="card-engine-standard" class="engine-card {std_card_cls}" role="button" tabindex="0" onkeydown="if (event.key === 'Enter' || event.key === ' ') {{ event.preventDefault(); this.click(); }}" onclick="selectEngine('standard')">
@@ -618,7 +618,7 @@ impl SettingsUi {
                                 <div class="setting-title">Media Cache Limit</div>
                                 <div class="setting-desc">Maximum disk space allocated for video buffer chunks</div>
                             </div>
-                            <select class="select-input" onchange="saveSetting('media_cache_limit_mb', parseInt(this.value)); openRestartModal('Media Cache Limit: ' + this.value + ' MB');">
+                            <select class="select-input" onchange="saveSetting('media_cache_limit_mb', parseInt(this.value), 'Media Cache Limit: ' + this.value + ' MB');">
                                 <option value="32" {mc32_sel}>32 MB</option>
                                 <option value="64" {mc64_sel}>64 MB (Default)</option>
                                 <option value="128" {mc128_sel}>128 MB</option>
@@ -799,18 +799,57 @@ impl SettingsUi {
             }}
         }}
 
-        function saveSetting(key, value, suppressToast) {{
-            if (window.chrome && window.chrome.webview) {{
-                window.chrome.webview.postMessage(JSON.stringify({{
-                    action: "save_setting",
-                    key: key,
-                    value: value
-                }}));
-            }}
-            if (!suppressToast) {{
-                showToast("Setting saved automatically");
-            }}
+        const pending = new Map();
+        function saveSetting(key, value, restartLabel) {{
+            const bridge = window.chrome?.webview;
+            if (!bridge) {{ showToast("Settings unavailable. Reload to retry."); return; }}
+            clearTimeout(pending.get(key)?.timer);
+            const timer = setTimeout(() => {{
+                if (pending.has(key)) {{
+                    showToast("Save unconfirmed. Reload settings to check.");
+                    pending.delete(key);
+                }}
+            }}, 10000);
+            pending.set(key, {{value, restartLabel, timer}});
+            bridge.postMessage(JSON.stringify({{action:"save_setting", key, value}}));
         }}
+        window.settingResult = state => {{
+            const engine = document.getElementById('engine-state');
+            engine.textContent = "Running " + state.running + (state.restart ? " · After restart " + state.configured : "");
+            document.getElementById('effective-timeout').textContent = state.enabled
+                ? state.profile + " · " + state.minutes + " min · " + state.pressure + " pressure"
+                : "Automatic suspension is off";
+            if (!state.key) return;
+            const request = pending.get(state.key);
+            clearTimeout(request?.timer);
+            if (!state.saved) {{
+                if (confirm("Could not save this change. Retry?")) {{
+                    if (request) saveSetting(state.key,request.value,request.restartLabel);
+                    else if (state.key==='reset_defaults') window.chrome.webview.postMessage(JSON.stringify({{action:"reset_defaults"}}));
+                }} else location.reload();
+                return;
+            }}
+            pending.delete(state.key);
+            if (state.key==='reset_defaults') {{ location.reload(); return; }}
+            if (state.key==='streaming_engine_mode' && request) {{
+                markEngine(request.value);
+                if(state.restart) {{ openRestartModal(state.configured); return; }}
+            }}
+            if (request?.restartLabel) openRestartModal(request.restartLabel);
+            else showToast("Setting saved");
+        }};
+        function refreshStatus() {{
+            window.chrome?.webview?.postMessage(JSON.stringify({{action:"settings_status"}}));
+        }}
+        addEventListener('load',()=>{{
+            refreshStatus();
+            // The Servo control session can become available after the document loads.
+            for (const delay of [1500,4000,8000]) setTimeout(()=>{{
+                if (!document.getElementById('engine-state').textContent) refreshStatus();
+            }},delay);
+        }});
+        addEventListener('focus',refreshStatus);
+        document.addEventListener('visibilitychange',()=>{{if (!document.hidden) refreshStatus();}});
 
         function openRestartModal(label) {{
             const modal = document.getElementById('restart-modal');
@@ -902,7 +941,9 @@ impl SettingsUi {
         }}
 
         function selectEngine(mode) {{
-            saveSetting('streaming_engine_mode', mode, true);
+            saveSetting('streaming_engine_mode', mode);
+        }}
+        function markEngine(mode) {{
             document.querySelectorAll('.engine-card').forEach(el => el.classList.remove('selected'));
             document.querySelectorAll('.radio-circle').forEach(el => el.classList.remove('selected'));
             const target = document.getElementById('card-engine-' + mode);
@@ -911,11 +952,7 @@ impl SettingsUi {
                 const radio = target.querySelector('.radio-circle');
                 if (radio) radio.classList.add('selected');
             }}
-            let label = "Standard Multi-Controller (Default)";
-            if (mode === 'ultralight' || mode === 'ultra') label = "Option 1: Ultralight - Lightweight WebKit (~15 – 35 MB)";
-            if (mode === 'servo') label = "Option 2: Servo (servoshell)";
-            showToast("Browser Engine switched to: " + label);
-            openRestartModal(label);
+
         }}
 
         function clearHistory() {{
@@ -967,8 +1004,7 @@ impl SettingsUi {
                         action: "reset_defaults"
                     }}));
                 }}
-                showToast("Resetting to defaults");
-                setTimeout(() => location.reload(), 400);
+
             }}
         }}
 
