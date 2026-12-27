@@ -24,7 +24,7 @@ use std::sync::Arc;
 use crate::app::Application;
 use crate::browser::HostWindow;
 use crate::engine::BrowserEngine;
-use crate::storage::{BookmarkManager, HistoryManager, SessionManager};
+use crate::storage::{BookmarkManager, SessionManager};
 use crate::tabs::TabManager;
 use crate::ui::theme::{ThemeMode, ThemePalette};
 
@@ -125,7 +125,7 @@ fn main() {
         }
     };
 
-    let history_mgr = Arc::new(HistoryManager::new(db.clone()));
+
     let bookmark_mgr = Arc::new(BookmarkManager::new(db.clone()));
     let _ = bookmark_mgr.purge_default_bookmarks();
     let session_mgr = Arc::new(SessionManager::new(db.clone()));
@@ -309,11 +309,6 @@ fn main() {
             return;
         }
     };
-
-    // Record initial navigation in history (skip internal pages)
-    if !initial_url.starts_with("nexora://") {
-        let _ = history_mgr.add_visit(&initial_url, "Nexora Home");
-    }
 
     // 9. Associate WebView2 with HostWindow
     host_window.set_webview(webview);

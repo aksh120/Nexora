@@ -723,6 +723,13 @@ pub fn run_baseline_suite(out_path: &Path, modes: &[StreamingEngineMode]) -> Res
     let json = serde_json::to_string_pretty(&suite)
         .map_err(|e| crate::core::error::NexoraError::Other(format!("JSON serialize failed: {}", e)))?;
     std::fs::write(out_path, json)?;
+    if suite.reports.is_empty() || suite.reports.iter().any(|r| r.cold_startup_ms.is_none()
+        || r.warm_view_ms.is_none() || r.tab_switch_latencies_ms.len()!=5
+        || !r.checks.article_scroll_preserved || !r.checks.video_played_and_seeked
+        || r.checks.muted_short_remained_silent!=Some(true)
+        || r.checks.issues_back_restored_scroll!=Some(true)) {
+        return Err(crate::core::error::NexoraError::Other("Incomplete benchmark or failed engine checks".into()));
+    }
     Ok(suite)
 }
 
@@ -740,6 +747,83 @@ mod tests {
         assert!((stats.p95_ms - 95.0).abs() < 0.01);
         assert!((stats.slowest_5pct_avg_ms - 98.0).abs() < 0.01);
         assert!((stats.max_ms - 100.0).abs() < 0.01);
+    }
+
+    #[test]
+    #[ignore = "requires an unobstructed Windows desktop"]
+    fn toolbar_visible_switches() {
+        use windows::Win32::Foundation::{LPARAM,WPARAM};
+        use windows::Win32::Graphics::Gdi::{GetDC,GetPixel,ReleaseDC};
+        use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW,GWLP_USERDATA,SendMessageW,WM_LBUTTONDOWN,WM_LBUTTONUP};
+        let mode = match std::env::var("NEXORA_TEST_ENGINE").as_deref() {
+            Ok("ultralight") => StreamingEngineMode::Ultralight,
+            Ok("servo") => StreamingEngineMode::Servo,
+            _ => StreamingEngineMode::Standard,
+        };
+        let server=BenchmarkFixtureServer::start().unwrap();
+        let url=format!("{}/article",server.base_url);
+        let tabs=Rc::new(RefCell::new(TabManager::new()));
+        let first=tabs.borrow_mut().create_tab(&url,None);
+        let win=HostWindow::new("Nexora toolbar test",850,600,ThemePalette::dark(),&url,"Google",tabs.clone(),false,10,mode).unwrap();
+        win.init_chrome().unwrap();
+        let hwnd=win.hwnd();
+        let bounds=RECT {left:0,top:80,right:850,bottom:600};
+        let data=ApplicationPaths::resolve().unwrap().engine_data_dir;
+        let engine=Rc::new(BrowserEngine::new_for_mode(mode,hwnd,&data,&url,bounds).unwrap());
+        win.set_webview(engine.clone());
+        win.show();
+        let pixel = || unsafe {
+            // Parent DC clips child renderers. Sample only the fixture marker
+            // at the matching screen coordinate after desktop composition.
+            let mut p=windows::Win32::Foundation::POINT{x:250,y:250};
+            assert!(windows::Win32::Graphics::Gdi::ClientToScreen(hwnd,&mut p).as_bool());
+            let dc=GetDC(None);
+            let color=GetPixel(dc,p.x,p.y).0;
+            ReleaseDC(None,dc);
+            color
+        };
+        let wait_for = |expected:u32| {
+            let start=Instant::now();
+            loop {
+                pump_messages_for(Duration::from_millis(5));
+                let value=pixel();
+                if value==expected {break;}
+                assert!(start.elapsed()<Duration::from_secs(5),"expected {expected:x}, got {value:x}");
+            }
+        };
+        let markers=[0x00ff00,0xff0000];
+        let mark=|id,idx:usize| {
+            assert!(server.wait("ready-article",30).is_some());
+            let color=["lime","blue"][idx];
+            engine.execute_script_tab(id,&format!("document.body.innerHTML='<div style=\"position:fixed;top:0;left:0;width:100vw;height:100vh;z-index:9999;background:{color}\"></div>'")).unwrap();
+            wait_for(markers[idx]);
+        };
+        mark(first,0);
+        let second=tabs.borrow_mut().create_tab(&url,None);
+        engine.create_tab_view(second,&url,bounds,true).unwrap();
+        mark(second,1);
+        let mut timings=Vec::new();
+        for i in 0..100 {
+            let idx=i%2;
+            let (x,y,w,h)=unsafe {
+                let ctx=GetWindowLongPtrW(hwnd,GWLP_USERDATA) as *mut crate::browser::host_window::WindowContext;
+                (*ctx).layout.calculate_tab_rects_for_tabs(tabs.borrow().tabs())[idx]
+            };
+            let point=LPARAM((((y+h/2)<<16)|(x+w/2)) as isize);
+            let start=Instant::now();
+            unsafe {
+                let _=SendMessageW(hwnd,WM_LBUTTONDOWN,WPARAM(1),point);
+                let _=SendMessageW(hwnd,WM_LBUTTONUP,WPARAM(0),point);
+            }
+            wait_for(markers[idx]);
+            assert_eq!(tabs.borrow().active_tab_id(),Some([first,second][idx]));
+            timings.push(start.elapsed().as_secs_f64()*1000.);
+        }
+        timings.sort_by(f64::total_cmp);
+        println!("{mode:?} visible switch ms median {:.1}, p95 {:.1}, max {:.1}",timings[49],timings[94],timings[99]);
+        engine.close_tab_view(second);
+        engine.close_tab_view(first);
+        unsafe {DestroyWindow(hwnd).unwrap();}
     }
 
     #[test]

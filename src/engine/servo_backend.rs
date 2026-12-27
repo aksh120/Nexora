@@ -136,7 +136,7 @@ pub struct ServoTabShared {
     pub wd_port: u16,
     pub child_hwnd: AtomicIsize,
     pub wd_session: Mutex<Option<String>>,
-    pub pending_url: Mutex<Option<String>>,
+    commands: Mutex<std::collections::VecDeque<Navigation>>,
     pub closed: AtomicBool,
     pub is_active: AtomicBool,
     monitor: std::sync::OnceLock<std::thread::Thread>,
@@ -165,6 +165,66 @@ struct ContainerWndState {
     active_tab_id: AtomicUsize,
     title_font: HFONT,
     body_font: HFONT,
+}
+
+enum Navigation {
+    Visit(String),
+    Back(Option<(i32,i32)>),
+    Forward,
+    Refresh,
+}
+
+impl ServoTabShared {
+    fn enqueue(&self, command: Navigation) {
+        let Ok(mut queue) = self.commands.lock() else { return };
+        if matches!(command, Navigation::Visit(_)) {
+            // Only the latest unstarted address entry matters.
+            if matches!(queue.back(),Some(Navigation::Visit(_))) { queue.pop_back(); }
+        }
+        queue.push_back(command);
+        drop(queue);
+        if let Some(worker) = self.monitor.get() { worker.unpark(); }
+    }
+
+    fn queued(&self) -> bool {
+        self.commands.lock().is_ok_and(|q|!q.is_empty())
+    }
+
+    fn run_next(&self, session: &str) -> bool {
+        let Some(command) = self.commands.lock().ok().and_then(|mut q| q.pop_front()) else { return false };
+        let (method, body) = match &command {
+            Navigation::Visit(url) => ("url",serde_json::json!({"url":url}).to_string()),
+            Navigation::Back(_) => ("back","{}".into()),
+            Navigation::Forward => ("forward","{}".into()),
+            Navigation::Refresh => ("refresh","{}".into()),
+        };
+        let reply = wd_post(self.wd_port,&format!("/session/{session}/{method}"),&body)
+            .ok().and_then(|body| serde_json::from_str::<serde_json::Value>(&body).ok());
+        if !reply.is_some_and(|r|r.get("value").is_some_and(|v|v.get("error").is_none())) {
+            log::warn!("Servo {method} failed, rechecking displayed address");
+            return false;
+        }
+        let dec = |value:&AtomicUsize| { let _ = value.fetch_update(Ordering::SeqCst,Ordering::SeqCst,|n|n.checked_sub(1)); };
+        match command {
+            Navigation::Visit(_) => {
+                self.nav_depth.fetch_add(1,Ordering::SeqCst);
+                self.forward_depth.store(0,Ordering::SeqCst);
+            }
+            Navigation::Back(scroll) => {
+                dec(&self.nav_depth);
+                self.forward_depth.fetch_add(1, Ordering::SeqCst);
+                if let Some((x,y)) = scroll {
+                    let _ = wd_exec(self.wd_port,session,&format!("if(!window.scrollY)window.scrollTo({x},{y});"));
+                }
+            }
+            Navigation::Forward => {
+                dec(&self.forward_depth);
+                self.nav_depth.fetch_add(1,Ordering::SeqCst);
+            }
+            Navigation::Refresh => {}
+        }
+        true
+    }
 }
 
 pub struct ServoBackend {
@@ -507,7 +567,7 @@ impl ServoBackend {
                     wd_port,
                     child_hwnd: AtomicIsize::new(0),
                     wd_session: Mutex::new(None),
-                    pending_url: Mutex::new(None),
+                    commands: Mutex::new(Default::default()),
                     closed: AtomicBool::new(true),
                     is_active: AtomicBool::new(make_active),
             monitor: Default::default(),
@@ -547,7 +607,7 @@ impl ServoBackend {
             wd_port,
             child_hwnd: AtomicIsize::new(0),
             wd_session: Mutex::new(None),
-            pending_url: Mutex::new(None),
+            commands: Mutex::new(Default::default()),
             closed: AtomicBool::new(false),
             is_active: AtomicBool::new(make_active),
             monitor: Default::default(),
@@ -669,14 +729,7 @@ impl ServoBackend {
                 if (zoom - 1.0).abs() > 0.001 {
                     let _ = wd_exec(wd_port, &sess_id, &zoom_js_snippet(zoom));
                 }
-                let pending = shared_bg.pending_url.lock().ok().and_then(|mut g| g.take());
-                if let Some(next_url) = pending {
-                    let _ = wd_post(
-                        wd_port,
-                        &format!("/session/{}/url", sess_id),
-                        &format!(r#"{{"url":{}}}"#, serde_json::json!(next_url)),
-                    );
-                } else if let Some(cur_u) = wd_get_string(wd_port, &format!("/session/{}/url", sess_id)) {
+                if let Some(cur_u) = wd_get_string(wd_port, &format!("/session/{}/url", sess_id)) {
                     if cur_u.is_empty() || cur_u == "about:blank" {
                         let initial = shared_bg.last_url.lock().map(|g| g.clone()).unwrap_or_default();
                         if !initial.is_empty() && initial != "about:blank" && !initial.starts_with("nexora://") {
@@ -732,7 +785,7 @@ impl ServoBackend {
                 shared_bg.safe_idle_secs.load(Ordering::Acquire));
             let activated = is_active && !was_active;
             was_active = is_active;
-            if !activated && last_poll.elapsed() < interval {
+            if !activated && !(active_sess.is_some() && shared_bg.queued()) && last_poll.elapsed() < interval {
                 std::thread::park_timeout(interval.saturating_sub(last_poll.elapsed()).min(Duration::from_secs(5)));
                 continue;
             }
@@ -792,6 +845,7 @@ impl ServoBackend {
                 continue;
             };
 
+            let commanded = shared_bg.run_next(sess_id);
             if !is_active {
                 let started = crate::storage::history::current_epoch_secs().max(0) as u64;
                 let safe = wd_exec(wd_port, sess_id, include_str!("servo_idle.js")).ok()
@@ -830,6 +884,10 @@ impl ServoBackend {
                     let cur_zoom = f64::from_bits(shared_bg.zoom_bits.load(Ordering::Relaxed));
 
                     if url_changed {
+                        if !commanded && !last_url.is_empty() && last_url != "about:blank" {
+                            shared_bg.nav_depth.fetch_add(1,Ordering::SeqCst);
+                            shared_bg.forward_depth.store(0,Ordering::SeqCst);
+                        }
                         last_url = cur_url.clone();
                         if let Some(bridge_port) = bridge_port {
                         let script = include_str!("../media/media_events.js").replace(
@@ -1281,12 +1339,13 @@ impl ServoBackend {
                 .get(&tab_id)
                 .map(|e| e.shared.is_private.load(Ordering::Relaxed))
                 .unwrap_or(false);
+            let was_active = self.active_tab_id.get() == Some(tab_id);
             self.close_tab_view(tab_id);
             return self.create_tab_view_with_privacy(
                 tab_id,
                 target_url,
                 self.bounds.get(),
-                self.active_tab_id.get() == Some(tab_id),
+                was_active,
                 is_priv,
             );
         }
@@ -1295,33 +1354,7 @@ impl ServoBackend {
         if let Some(entry) = self.tabs.borrow().get(&tab_id) {
             let shared = entry.shared.clone();
             shared.last_active_secs.store(crate::storage::history::current_epoch_secs().max(0) as u64, Ordering::Relaxed);
-            if let Ok(mut g) = shared.last_url.lock() {
-                *g = target_url.to_string();
-            }
-            shared.nav_depth.fetch_add(1, Ordering::SeqCst);
-            shared.forward_depth.store(0, Ordering::SeqCst);
-            let sess_opt = shared.wd_session.lock().ok().and_then(|g| g.clone());
-            if let Some(sess_id) = sess_opt {
-                let wd_port = shared.wd_port;
-                std::thread::spawn(move || {
-                    let body = format!(r#"{{"url":{}}}"#, serde_json::json!(mapped));
-                    let _ = wd_post(wd_port, &format!("/session/{}/url", sess_id), &body);
-                    if shared.muted.load(Ordering::SeqCst) {
-                        crate::media::audio_mute::set_process_audio_muted(shared.pid, true);
-                        let _ = wd_exec(
-                            wd_port,
-                            &sess_id,
-                            &crate::media::audio_mute::mute_js_snippet(true),
-                        );
-                    }
-                    let zoom = f64::from_bits(shared.zoom_bits.load(Ordering::Relaxed));
-                    if (zoom - 1.0).abs() > 0.001 {
-                        let _ = wd_exec(wd_port, &sess_id, &zoom_js_snippet(zoom));
-                    }
-                });
-            } else if let Ok(mut g) = shared.pending_url.lock() {
-                *g = Some(mapped);
-            }
+            shared.enqueue(Navigation::Visit(mapped));
         }
         Ok(())
     }
@@ -1366,37 +1399,19 @@ impl ServoBackend {
                 preserved_url
             };
             log::info!("[Servo Tab #{}] Recovering crashed/stalled tab to '{}'", tab_id, target);
+            let was_active = self.active_tab_id.get() == Some(tab_id);
             self.close_tab_view(tab_id);
             return self.create_tab_view_with_privacy(
                 tab_id,
                 &target,
                 self.bounds.get(),
-                self.active_tab_id.get() == Some(tab_id),
+                was_active,
                 is_priv,
             );
         }
 
         if let Some(entry) = self.tabs.borrow().get(&tab_id) {
-            let shared = entry.shared.clone();
-            let wd_port = shared.wd_port;
-            let sess_opt = shared.wd_session.lock().ok().and_then(|g| g.clone());
-            if let Some(sess_id) = sess_opt {
-                std::thread::spawn(move || {
-                    let _ = wd_post(wd_port, &format!("/session/{}/refresh", sess_id), "{}");
-                    if shared.muted.load(Ordering::SeqCst) {
-                        crate::media::audio_mute::set_process_audio_muted(shared.pid, true);
-                        let _ = wd_exec(
-                            wd_port,
-                            &sess_id,
-                            &crate::media::audio_mute::mute_js_snippet(true),
-                        );
-                    }
-                    let zoom = f64::from_bits(shared.zoom_bits.load(Ordering::Relaxed));
-                    if (zoom - 1.0).abs() > 0.001 {
-                        let _ = wd_exec(wd_port, &sess_id, &zoom_js_snippet(zoom));
-                    }
-                });
-            }
+            entry.shared.enqueue(Navigation::Refresh);
         }
         Ok(())
     }
@@ -1422,9 +1437,6 @@ impl ServoBackend {
         if entry.nav_depth.load(Ordering::SeqCst) == 0 {
             return Ok(false);
         }
-        entry.nav_depth.fetch_sub(1, Ordering::SeqCst);
-        entry.forward_depth.fetch_add(1, Ordering::SeqCst);
-
         let restore_scroll = unsafe {
             let ptr = GetWindowLongPtrW(self.parent_hwnd, GWLP_USERDATA)
                 as *mut crate::browser::host_window::WindowContext;
@@ -1435,31 +1447,8 @@ impl ServoBackend {
             }
         };
 
-        let sess_opt = entry.wd_session.lock().ok().and_then(|g| g.clone());
-        if let Some(sess_id) = sess_opt {
-            let wd_port = entry.wd_port;
-            let shared = entry.clone();
-            std::thread::spawn(move || {
-                let _ = wd_post(wd_port, &format!("/session/{}/back", sess_id), "{}");
-                if shared.muted.load(Ordering::SeqCst) {
-                    crate::media::audio_mute::set_process_audio_muted(shared.pid, true);
-                    let _ = wd_exec(wd_port, &sess_id, &crate::media::audio_mute::mute_js_snippet(true));
-                }
-                let zoom = f64::from_bits(shared.zoom_bits.load(Ordering::Relaxed));
-                if (zoom - 1.0).abs() > 0.001 {
-                    let _ = wd_exec(wd_port, &sess_id, &zoom_js_snippet(zoom));
-                }
-                if let Some((sx, sy)) = restore_scroll {
-                    let _ = wd_exec(
-                        wd_port,
-                        &sess_id,
-                        &format!("if((window.scrollY|0)===0) window.scrollTo({}, {});", sx, sy),
-                    );
-                }
-            });
-            return Ok(true);
-        }
-        Ok(false)
+        entry.enqueue(Navigation::Back(restore_scroll));
+        Ok(true)
     }
 
     pub fn go_forward_tab(&self, tab_id: usize) -> Result<bool> {
@@ -1469,27 +1458,8 @@ impl ServoBackend {
         if entry.forward_depth.load(Ordering::SeqCst) == 0 {
             return Ok(false);
         }
-        entry.forward_depth.fetch_sub(1, Ordering::SeqCst);
-        entry.nav_depth.fetch_add(1, Ordering::SeqCst);
-
-        let sess_opt = entry.wd_session.lock().ok().and_then(|g| g.clone());
-        if let Some(sess_id) = sess_opt {
-            let wd_port = entry.wd_port;
-            let shared = entry.clone();
-            std::thread::spawn(move || {
-                let _ = wd_post(wd_port, &format!("/session/{}/forward", sess_id), "{}");
-                if shared.muted.load(Ordering::SeqCst) {
-                    crate::media::audio_mute::set_process_audio_muted(shared.pid, true);
-                    let _ = wd_exec(wd_port, &sess_id, &crate::media::audio_mute::mute_js_snippet(true));
-                }
-                let zoom = f64::from_bits(shared.zoom_bits.load(Ordering::Relaxed));
-                if (zoom - 1.0).abs() > 0.001 {
-                    let _ = wd_exec(wd_port, &sess_id, &zoom_js_snippet(zoom));
-                }
-            });
-            return Ok(true);
-        }
-        Ok(false)
+        entry.enqueue(Navigation::Forward);
+        Ok(true)
     }
 
     pub fn execute_script(&self, script: &str) -> Result<()> {

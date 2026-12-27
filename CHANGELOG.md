@@ -9,6 +9,13 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.3.2] — Navigation and tab recovery
+
+- Tab close buttons, keyboard close and group close actions share one activation path for the surviving page, title and address.
+- Servo preserves foreground visibility when replacing a lost renderer and processes navigation commands on its per-tab worker. History traversal waits for the destination before changing the displayed URL.
+- Optional engines record web visits from page events. Removed the premature startup visit labeled Nexora Home.
+- Added a Windows toolbar paint test and made incomplete engine benchmark results fail the benchmark command.
+
 ## [0.3.1] — Privacy and safer updates
 
 - Private zoom stays in the tab. Regular browsing restores saved zoom by website origin.

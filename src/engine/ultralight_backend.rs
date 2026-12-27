@@ -1960,6 +1960,7 @@ impl UltralightBackend {
             tabs.set_loading(st.tab_id, false);
             if let Some(tab) = tabs.get_tab_mut(st.tab_id) {
                 tab.pending_restore_scroll = None;
+                tab.record_visit(&tab.url.clone());
             }
             drop(tabs);
             if is_active {

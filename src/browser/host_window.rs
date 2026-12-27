@@ -638,27 +638,13 @@ impl HostWindow {
                             }
                             return;
                         }
-                        // WebView2 commits addresses through SourceChanged. Its request
-                        // may still be cancelled or redirected after Navigate returns.
-                        if matches!(webview.as_ref(), BrowserEngine::WebView2(_)) {
-                            return;
+                        // External pages commit through renderer events after redirects.
+                        if dest_url.starts_with("nexora://") && !matches!(webview.as_ref(),BrowserEngine::WebView2(_)) {
+                            if let Some(tab) = (*ptr).tab_manager.borrow_mut().get_tab_mut(active_id) {
+                                tab.url=dest_url.clone();
+                                tab.push_history(&dest_url);
+                            }
                         }
-                        let mut tabs = (*ptr).tab_manager.borrow_mut();
-                        if let Some(active) = tabs.get_tab_mut(active_id) {
-                            let clean_history_url = if dest_url.starts_with("nexora://player") {
-                                if let Some(vid) = crate::media::stream_engine::extract_youtube_video_id(&dest_url) {
-                                    format!("https://www.youtube.com/watch?v={}", vid)
-                                } else {
-                                    dest_url.clone()
-                                }
-                            } else {
-                                dest_url.clone()
-                            };
-                            active.url = clean_history_url.clone();
-                            active.push_history(&clean_history_url);
-                        }
-                        drop(tabs);
-
                         let _ = InvalidateRect(hwnd_parent, None, false);
                     }
                 },
@@ -1384,43 +1370,8 @@ impl HostWindow {
                             Self::show_permissions_menu(hwnd, ptr);
                         }
                         ChromeHitResult::TabClose(id) => {
-                            let mut tabs = (*ptr).tab_manager.borrow_mut();
-                            let new_active = tabs.close_tab(id);
-                            let maybe_tab_info = new_active.and_then(|new_id| tabs.get_tab(new_id).map(|t| (new_id, t.url.clone(), t.title.clone())));
-                            drop(tabs);
-
-                            let (x, y, w, h) = (*ptr).current_webview_rect();
-                            let bounds = RECT { left: x, top: y, right: x + w, bottom: y + h };
-
-                            if let Some(ref webview) = (*ptr).webview {
-                                webview.close_tab_view(id);
-                            }
-
-                            if let Some((active_id, url, title)) = maybe_tab_info {
-                                Self::refresh_bookmark(hwnd, &url);
-
-                                if let Some(ref mut chrome) = (*ptr).chrome {
-                                    chrome.set_omnibox_text(&url);
-                                    chrome.set_is_bookmarked(false);
-                                }
-
-                                let full_title = format!("{} - Nexora", title);
-                                let wide_title: Vec<u16> = full_title.encode_utf16().chain(std::iter::once(0)).collect();
-                                let _ = windows::Win32::UI::WindowsAndMessaging::SetWindowTextW(
-                                    hwnd,
-                                    windows::core::PCWSTR(wide_title.as_ptr()),
-                                );
-
-                                if let Some(ref webview) = (*ptr).webview {
-                                    Self::activate_tab(hwnd, webview, active_id, bounds);
-                                }
-                            }
-
-                            if let Some(ref chrome) = (*ptr).chrome {
-                                let count = (*ptr).tab_manager.borrow().tab_count();
-                                chrome.layout_controls(&(*ptr).layout, count);
-                            }
-                            let _ = InvalidateRect(hwnd, None, false);
+                            Self::close_tabs(hwnd,ptr,id,IDM_TAB_CLOSE_TAB);
+                            return LRESULT(0);
                         }
                         ChromeHitResult::NewTab => {
                             let homepage = (*ptr).homepage.clone();
@@ -1767,47 +1718,8 @@ impl HostWindow {
                                 return LRESULT(0);
                             }
                             'W' | 'w' => {
-                                let (maybe_info, closed_id) = {
-                                    let mut tabs = (*ptr).tab_manager.borrow_mut();
-                                    if let Some(active_id) = tabs.active_tab_id() {
-                                        let new_active = tabs.close_tab(active_id);
-                                        let info = new_active.and_then(|new_id| tabs.get_tab(new_id).map(|t| (new_id, t.url.clone(), t.title.clone())));
-                                        (info, Some(active_id))
-                                    } else {
-                                        (None, None)
-                                    }
-                                };
-
-                                if let Some(id) = closed_id {
-                                    if let Some(ref webview) = (*ptr).webview {
-                                        webview.close_tab_view(id);
-                                    }
-                                }
-
-                                if let Some((new_id, url, title)) = maybe_info {
-                                    let (x, y, w, h) = (*ptr).current_webview_rect();
-                                    let bounds = RECT { left: x, top: y, right: x + w, bottom: y + h };
-                                    if let Some(ref webview) = (*ptr).webview {
-                                        Self::activate_tab(hwnd, webview, new_id, bounds);
-                                    }
-                                    if let Some(ref chrome) = (*ptr).chrome {
-                                        chrome.set_omnibox_text(&url);
-                                    }
-                                    let full_title = format!("{} - Nexora", title);
-                                    let wide_title: Vec<u16> = full_title.encode_utf16().chain(std::iter::once(0)).collect();
-                                    let _ = windows::Win32::UI::WindowsAndMessaging::SetWindowTextW(
-                                        hwnd,
-                                        windows::core::PCWSTR(wide_title.as_ptr()),
-                                    );
-                                } else if closed_id.is_some() {
-                                    let _ = SendMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0));
-                                }
-
-                                if let Some(ref chrome) = (*ptr).chrome {
-                                    let count = (*ptr).tab_manager.borrow().tab_count();
-                                    chrome.layout_controls(&(*ptr).layout, count);
-                                }
-                                let _ = InvalidateRect(hwnd, None, false);
+                                let active = (*ptr).tab_manager.borrow().active_tab_id();
+                                if let Some(id) = active { Self::close_tabs(hwnd,ptr,id,IDM_TAB_CLOSE_TAB); }
                                 return LRESULT(0);
                             }
                             'R' | 'r' => {
@@ -2119,13 +2031,11 @@ impl HostWindow {
                             if !title.is_empty() {
                                 tab.title = title.clone();
                             }
+                            tab.record_visit(&url);
                         }
                         drop(tabs);
                         if url_changed {
                             crate::storage::ZoomManager::restore(ptr,tab_id,&url);
-                            if let Some(BrowserEngine::Servo(sv)) = (*ptr).webview.as_deref() {
-                                sv.record_external_nav(tab_id);
-                            }
                         }
                         if is_active {
                             if url_changed {
@@ -2194,10 +2104,10 @@ impl HostWindow {
             let mut tabs = (*ptr).tab_manager.borrow_mut();
             let Some(active) = tabs.get_active_tab_mut() else { return };
             let active_id = active.id;
-            let prev_entry = active.go_back_with_engine();
+            let prev_url = active.request_traversal(false);
             drop(tabs);
 
-            let prev_url = prev_entry.as_ref().map(|(e, _)| e.url.clone());
+
             let used_native = if let Some(ref webview) = (*ptr).webview {
                 webview.go_back_tab(active_id).unwrap_or(false)
             } else {
@@ -2213,9 +2123,7 @@ impl HostWindow {
                 if !url.starts_with("nexora://") {
                     (*ptr).start_loader_timer(hwnd);
                 }
-                if let Some(ref chrome) = (*ptr).chrome {
-                    chrome.set_omnibox_text(url);
-                }
+
             }
             let _ = InvalidateRect(hwnd, None, false);
         }
@@ -2227,10 +2135,10 @@ impl HostWindow {
             let mut tabs = (*ptr).tab_manager.borrow_mut();
             let Some(active) = tabs.get_active_tab_mut() else { return };
             let active_id = active.id;
-            let next_entry = active.go_forward_with_engine();
+            let next_url = active.request_traversal(true);
             drop(tabs);
 
-            let next_url = next_entry.as_ref().map(|(e, _)| e.url.clone());
+
             let used_native = if let Some(ref webview) = (*ptr).webview {
                 webview.go_forward_tab(active_id).unwrap_or(false)
             } else {
@@ -2246,9 +2154,7 @@ impl HostWindow {
                 if !url.starts_with("nexora://") {
                     (*ptr).start_loader_timer(hwnd);
                 }
-                if let Some(ref chrome) = (*ptr).chrome {
-                    chrome.set_omnibox_text(url);
-                }
+
             }
             let _ = InvalidateRect(hwnd, None, false);
         }
@@ -2575,65 +2481,31 @@ impl HostWindow {
                     }
                     let _ = InvalidateRect(hwnd, None, false);
                 }
-                IDM_TAB_CLOSE_TAB => {
-                    let mut tabs = (*ptr).tab_manager.borrow_mut();
-                    let new_active = tabs.close_tab(tab_id);
-                    let maybe_tab_info = new_active.and_then(|new_id| tabs.get_tab(new_id).map(|t| (new_id, t.url.clone(), t.title.clone())));
-                    drop(tabs);
-
-                    let (x, y, w, h) = (*ptr).current_webview_rect();
-                    let bounds = RECT { left: x, top: y, right: x + w, bottom: y + h };
-
-                    if let Some(ref webview) = (*ptr).webview {
-                        webview.close_tab_view(tab_id);
-                    }
-
-                    if let Some((active_id, url, title)) = maybe_tab_info {
-                        if let Some(ref mut chrome) = (*ptr).chrome {
-                            chrome.set_omnibox_text(&url);
-                        }
-                        let full_title = format!("{} - Nexora", title);
-                        let wide_title: Vec<u16> = full_title.encode_utf16().chain(std::iter::once(0)).collect();
-                        let _ = windows::Win32::UI::WindowsAndMessaging::SetWindowTextW(
-                            hwnd,
-                            windows::core::PCWSTR(wide_title.as_ptr()),
-                        );
-                        if let Some(ref webview) = (*ptr).webview {
-                            Self::activate_tab(hwnd, webview, active_id, bounds);
-                        }
-                    }
-                    let _ = InvalidateRect(hwnd, None, false);
-                }
-                IDM_TAB_CLOSE_OTHERS => {
-                    let mut tabs = (*ptr).tab_manager.borrow_mut();
-                    let closed = tabs.close_other_tabs(tab_id);
-                    tabs.switch_tab(tab_id);
-                    drop(tabs);
-
-                    if let Some(ref webview) = (*ptr).webview {
-                        for cid in closed {
-                            webview.close_tab_view(cid);
-                        }
-                        let (x, y, w, h) = (*ptr).current_webview_rect();
-                        let bounds = RECT { left: x, top: y, right: x + w, bottom: y + h };
-                        Self::activate_tab(hwnd, webview, tab_id, bounds);
-                    }
-                    let _ = InvalidateRect(hwnd, None, false);
-                }
-                IDM_TAB_CLOSE_RIGHT => {
-                    let mut tabs = (*ptr).tab_manager.borrow_mut();
-                    let closed = tabs.close_tabs_to_right(tab_id);
-                    drop(tabs);
-
-                    if let Some(ref webview) = (*ptr).webview {
-                        for cid in closed {
-                            webview.close_tab_view(cid);
-                        }
-                    }
-                    let _ = InvalidateRect(hwnd, None, false);
-                }
+                action @ (IDM_TAB_CLOSE_TAB | IDM_TAB_CLOSE_OTHERS | IDM_TAB_CLOSE_RIGHT) =>
+                    Self::close_tabs(hwnd,ptr,tab_id,action),
                 _ => {}
             }
+        }
+    }
+
+    unsafe fn close_tabs(hwnd: HWND, ptr: *mut WindowContext, id: usize, action: usize) {
+        let (closed, next, count) = {
+            let mut tabs = (*ptr).tab_manager.borrow_mut();
+            let closed = match action {
+                IDM_TAB_CLOSE_RIGHT => tabs.close_tabs_to_right(id),
+                IDM_TAB_CLOSE_OTHERS => tabs.close_other_tabs(id),
+                _ => { tabs.close_tab(id); vec![id] }
+            };
+            (closed,tabs.active_tab_id(),tabs.tab_count())
+        };
+        if let Some(engine) = &(*ptr).webview {
+            for closed_id in closed { engine.close_tab_view(closed_id); }
+        }
+        if let Some(active) = next {
+            if let Some(chrome) = &(*ptr).chrome { chrome.layout_controls(&(*ptr).layout,count); }
+            Self::select_tab(hwnd,ptr,active);
+        } else if count == 0 {
+            let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(hwnd,WM_CLOSE,WPARAM(0),LPARAM(0));
         }
     }
 

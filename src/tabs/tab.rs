@@ -34,6 +34,8 @@ pub struct Tab {
     pub is_private: bool,
     pub is_loading: bool,
     pub private_zoom: std::collections::HashMap<String,f64>,
+    pub pending_history: Option<usize>,
+    pub last_visit: Option<String>,
     pub zoom_factor: f64,
     pub has_active_pip: bool,
     pub media_active: bool,
@@ -87,6 +89,8 @@ impl Tab {
             is_private: false,
             is_loading: false,
             private_zoom: Default::default(),
+            pending_history: None,
+            last_visit: None,
             zoom_factor: 1.0,
             has_active_pip: false,
             media_active: false,
@@ -124,9 +128,41 @@ impl Tab {
         self.push_history_for(new_url, current_engine);
     }
 
+    /// Prepare traversal without replacing the displayed URL or committing a cursor.
+    pub fn request_traversal(&mut self, forward: bool) -> Option<String> {
+        let current = self.pending_history.unwrap_or(self.history_index);
+        let next = if forward { current.checked_add(1)? } else { current.checked_sub(1)? };
+        let url = self.history.get(next)?.clone();
+        self.pending_history = Some(next);
+        self.pending_restore_scroll = self.history_entries.get(next)
+            .map(|entry|(entry.scroll_x,entry.scroll_y)).filter(|&pos|pos!=(0,0));
+        Some(url)
+    }
+
+    pub fn record_visit(&mut self, url: &str) {
+        if self.is_private || self.last_visit.as_deref()==Some(url) {return;}
+        self.last_visit=Some(url.to_string());
+        if url.starts_with("http://") || url.starts_with("https://") {
+            crate::storage::db::enqueue_history_visit(url,&self.title);
+        }
+    }
+
     pub fn push_history_for(&mut self, new_url: &str, engine: EngineKind) {
         if new_url.is_empty() || new_url == "about:blank" {
             return;
+        }
+        if let Some(target) = self.pending_history {
+            let step = if self.history_index > target { self.history_index.saturating_sub(1) } else { self.history_index+1 };
+            let confirmed = [target,step].into_iter().find(|&i|self.history.get(i).is_some_and(|u|u==new_url));
+            if let Some(index) = confirmed {
+                if let Some(cur) = self.history_entries.get_mut(self.history_index) {
+                    (cur.scroll_x,cur.scroll_y) = self.scroll_position;
+                }
+                self.history_index=index;
+                if index==target { self.pending_history=None; }
+                return;
+            }
+            if self.history.get(self.history_index).is_none_or(|u|u!=new_url) { self.pending_history=None; }
         }
         if !self.history.is_empty() && self.history_index < self.history.len() {
             if self.history[self.history_index] == new_url {
@@ -305,3 +341,16 @@ impl Tab {
 
 
 pub const RENDERER_STOPPED: &str = "Renderer unavailable · Reload to recreate tab";
+
+#[test]
+fn traversal_waits_for_commit() {
+    let mut tab=Tab::new(1,"https://a.test",None);
+    tab.push_history("https://a.test");
+    tab.push_history("https://b.test");
+    tab.url="https://b.test".into();
+    assert_eq!(tab.request_traversal(false).as_deref(),Some("https://a.test"));
+    assert_eq!(tab.url,"https://b.test");
+    assert!(!tab.can_go_forward());
+    tab.push_history("https://a.test");
+    assert!(tab.can_go_forward());
+}
