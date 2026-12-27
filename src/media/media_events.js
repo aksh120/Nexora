@@ -2,34 +2,55 @@
     if (window.__nexoraMediaEvents) return;
     window.__nexoraMediaEvents = true;
     const send = (action, value) => window.chrome?.webview?.postMessage(JSON.stringify({action, value}));
-    const samples = new WeakMap();
-    const playing = new Set();
-    let selected = null;
-    let active = false;
-    function activity() {
-        for (const p of playing) if (!p.isConnected || p.paused || p.ended) playing.delete(p);
-        if (active !== (playing.size > 0)) {
-            active = !active;
-            send('media_active', active);
+    const samples = new WeakMap(), playing = new Set(), children = new Map();
+    let selected, active, pip = false, lastStats, lastPip;
+    function publish() {
+        for (const p of playing) {
+            if (!p.isConnected || p.paused || p.ended || p.error) playing.delete(p);
         }
+        if (!playing.has(selected)) selected = [...playing].pop();
+        for (const [child] of children) {
+            if (![...document.querySelectorAll('iframe,frame')].some(f => f.contentWindow === child)) children.delete(child);
+        }
+        const live = !!selected || children.size > 0;
+        const state = samples.get(selected);
+        const q = selected?.getVideoPlaybackQuality?.();
+        const stats = q && state ? [q.totalVideoFrames,q.droppedVideoFrames,Math.round(state.buffered +
+            (state.since === null ? 0 : performance.now()-state.since))] :
+            (!selected && [...children.values()].pop()?.stats || null);
+        const inPip = pip || [...children.values()].some(c => c.pip);
+        if (window !== parent) {
+            // Forward numeric counters only. The parent validates the actual frame.
+            parent.postMessage({nexoraMedia:1, live, stats, pip:inPip}, '*');
+        } else {
+            if (active !== live) send('media_active',live);
+            if (lastPip !== inPip) send('pip_state',inPip);
+            if (lastStats !== stats) send('playback',stats);
+        }
+        active = live;
+        lastStats = stats;
+        lastPip = inPip;
     }
-    const removed = new MutationObserver(records => {
-        if (playing.size && records.some(record => record.removedNodes.length)) {
-            activity();
-            if (!selected?.isConnected) {
-                selected = null;
-                send('playback', null);
-            }
-        }
+    addEventListener('message', e => {
+        const data = e.data;
+        if (data?.nexoraMedia !== 1 ||
+            ![...document.querySelectorAll('iframe,frame')].some(f => f.contentWindow === e.source)) return;
+        if (data.live === true) {
+            const stats = Array.isArray(data.stats) && data.stats.length===3 &&
+                data.stats.every(n => Number.isSafeInteger(n) && n >= 0) ? data.stats : null;
+            children.set(e.source,{stats,pip:data.pip===true});
+        } else children.delete(e.source);
+        publish();
     });
-    removed.observe(document, {childList:true, subtree:true});
-    function sample(event) {
-        const p = event.target;
+    new MutationObserver(records => {
+        if ((playing.size || children.size) && records.some(r => r.removedNodes.length)) publish();
+    }).observe(document,{childList:true,subtree:true});
+    function sample({target:p,type}) {
         if (!(p instanceof HTMLMediaElement)) return;
-        const type = event.type, now = performance.now();
+        const now = performance.now();
         let s = samples.get(p);
         if (!s || s.src !== p.currentSrc || type === 'emptied') {
-            s = {src:p.currentSrc, last:-Infinity, since:null, buffered:0};
+            s = {src:p.currentSrc,last:-Infinity,since:null,buffered:0};
             samples.set(p,s);
         }
         if (type === 'timeupdate' && now - s.last < 3000) return;
@@ -39,28 +60,24 @@
             s.buffered += now - s.since;
             s.since = null;
         }
-        if (!p.paused && !p.ended && !p.error) playing.add(p);
+        if (!p.paused && !p.ended && !p.error && type !== 'emptied') playing.add(p);
         else playing.delete(p);
-        activity();
         if (type === 'playing') selected = p;
-        else if (!playing.has(selected)) selected = [...playing].pop() || p;
-        if (selected !== p && type === 'timeupdate') return;
-        const state = samples.get(selected);
-        const q = selected.getVideoPlaybackQuality?.();
-        send('playback', q && state && selected.isConnected && !selected.error && type !== 'emptied'
-            ? [q.totalVideoFrames, q.droppedVideoFrames, Math.round(state.buffered +
-                (state.since === null ? 0 : now - state.since))] : null);
+        publish();
     }
     for (const type of ['timeupdate','waiting','playing','pause','ended','emptied','error'])
         document.addEventListener(type,sample,true);
-    document.addEventListener('enterpictureinpicture', () => send('pip_state',true), true);
-    document.addEventListener('leavepictureinpicture', () => send('pip_state',false), true);
+    document.addEventListener('enterpictureinpicture', () => {pip=true; publish();}, true);
+    document.addEventListener('leavepictureinpicture', () => {pip=false; publish();}, true);
     window.addEventListener('pagehide', () => {
-        playing.clear();
-        active = false;
-        selected = null;
-        send('media_active',false);
-        send('pip_state',false);
-        send('playback',null);
+        playing.clear(); children.clear(); pip=false; publish();
     });
+    function scan() {
+        for (const p of document.querySelectorAll('audio,video')) {
+            if (!p.paused && !p.ended) sample({target:p,type:'playing'});
+        }
+        publish();
+    }
+    window.addEventListener('pageshow',scan);
+    scan();
 })();

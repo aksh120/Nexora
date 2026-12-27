@@ -211,8 +211,8 @@ impl HostWindow {
                 let t0 = std::time::Instant::now();
                 if let Some(ref webview) = (*ptr).webview {
                     Self::activate_tab(hwnd, webview, id, bounds);
-                    let _ = webview.set_tab_zoom(id, tab_zoom);
-                    webview.set_tab_muted(id, tab_muted);
+                    if (webview.get_tab_zoom(id)-tab_zoom).abs()>0.001 { let _ = webview.set_tab_zoom(id, tab_zoom); }
+                    if webview.is_tab_muted(id)!=tab_muted { webview.set_tab_muted(id,tab_muted); }
                 }
                 let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
                 log::info!(

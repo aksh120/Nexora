@@ -3,7 +3,7 @@ if (navigator.mediaSession?.playbackState === "playing" || document.pointerLockE
     document.querySelector('iframe,frame,object,embed,[contenteditable],input[type=file],a[download]') ||
     document.pictureInPictureElement || document.fullscreenElement) return false;
 for (const media of document.querySelectorAll('audio,video')) {
-    if (!media.paused || media.seeking || media.srcObject || (!media.ended && media.currentTime > 0)) return false;
+    if (!media.paused || media.seeking || media.srcObject) return false;
 }
 for (const field of document.querySelectorAll('input,textarea,option')) {
     if (field.tagName === 'OPTION') {

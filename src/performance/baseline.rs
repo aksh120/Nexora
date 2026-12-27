@@ -876,6 +876,43 @@ mod tests {
             ul.open_media(id,&article).unwrap();
             assert!(server.wait("ready-article",30).is_some());
         }
+        if std::env::var_os("NEXORA_TEST_AUDIO").is_some() {
+            engine.execute_script_tab(id,r#"
+                (() => {
+                    const wave = new Uint8Array(44+16000);
+                    const d = new DataView(wave.buffer);
+                    const ascii = (offset,text) => [...text].forEach((c,i)=>wave[offset+i]=c.charCodeAt(0));
+                    ascii(0,'RIFF');d.setUint32(4,wave.length-8,true);ascii(8,'WAVEfmt ');
+                    d.setUint32(16,16,true); d.setUint16(20,1,true);d.setUint16(22,1,true);
+                    d.setUint32(24,8000,true);d.setUint32(28,16000,true);d.setUint16(32,2,true);
+                    d.setUint16(34,16,true);ascii(36,'data'); d.setUint32(40,16000,true);
+                    for(let i=0;i<8000;i++)d.setInt16(44+i*2,1000*Math.sin(i*2*Math.PI*440/8000),true);
+                    const a = window.testTone = new Audio('data:audio/wav;base64,'+btoa(String.fromCharCode(...wave)));
+                    document.body.appendChild(a); a.loop = true; a.play().catch(()=>reportProbe('blocked',1));
+                })()"#).unwrap();
+            let mut peak: f32 = 0.0;
+            for _ in 0..40 {
+                pump_messages_for(Duration::from_millis(100));
+                peak=peak.max(crate::media::audio_mute::test_peak().unwrap_or_default().0);
+                if peak>0.0001 {break;}
+            }
+            engine.set_tab_muted(id,true);
+            pump_messages_for(Duration::from_millis(700));
+            let mut muted: f32=0.0;
+            let mut session_muted=true;
+            for _ in 0..8 {
+                pump_messages_for(Duration::from_millis(100));
+                if let Some((raw,flag))=crate::media::audio_mute::test_peak(){
+                    muted=muted.max(raw);
+                    session_muted &= flag;
+                } else {session_muted=false;}
+            }
+            engine.execute_script_tab(id,"window.testTone?.pause()").unwrap();
+            pump_messages_for(Duration::from_millis(200));
+            engine.set_tab_muted(id,false);
+            println!("WASAPI test tone peak {peak}, raw after mute {muted}, Windows mute {session_muted}");
+            assert!(peak>0.0001 && (muted<0.0001 || session_muted),"Missing test tone or failed mute");
+        }
         let load = format!(r#"if (!window.probeFrame) {{
             const f = window.probeFrame = document.createElement("iframe");
             f.width=500; f.height=300; f.allow="autoplay"; f.src="{}/soak";
@@ -889,6 +926,10 @@ mod tests {
         let start = Instant::now();
         let mut cycles = 0;
         loop {
+            if cycles>0 && cycles%20==0 {
+                engine.execute_script_tab(id,"window.probeFrame.src=window.probeFrame.src").unwrap();
+                assert!(frame.wait("ready-soak",25).is_some(),"same URL iframe reload");
+            }
             let js = format!("window.probeFrame.contentWindow.postMessage('check{cycles}', '{}')",frame.base_url);
             engine.execute_script_tab(id,&js).unwrap();
             let sample = frame.wait(&format!("check{cycles}"),15);

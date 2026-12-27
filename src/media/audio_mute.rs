@@ -162,3 +162,34 @@ pub fn mute_js_snippet(muted: bool) -> String {
 }})();"#
     )
 }
+
+/// Measure the browser test process tree only, without changing endpoint volume.
+#[cfg(test)]
+pub(crate) fn test_peak() -> Option<(f32,bool)> {
+    use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
+    let pids = collect_process_tree(std::process::id());
+    unsafe {
+        let initialized = CoInitializeEx(None,COINIT_APARTMENTTHREADED).is_ok();
+        let peak = (|| -> windows::core::Result<Option<(f32,bool)>> {
+            let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator,None,CLSCTX_ALL)?;
+            let device = devices.GetDefaultAudioEndpoint(eRender,eMultimedia)?;
+            let manager: IAudioSessionManager2 = device.Activate(CLSCTX_ALL,None)?;
+            let sessions = manager.GetSessionEnumerator()?;
+            let mut peak: Option<f32> = None;
+            let mut all_muted = true;
+            for i in 0..sessions.GetCount()? {
+                let Ok(session) = sessions.GetSession(i) else { continue };
+                let Ok(ctrl) = session.cast::<IAudioSessionControl2>() else {continue};
+                if !ctrl.GetProcessId().is_ok_and(|pid|pids.contains(&pid)) {continue;}
+                if let Ok(meter) = session.cast::<IAudioMeterInformation>() {
+                    let value = meter.GetPeakValue()?;
+                    all_muted &= session.cast::<ISimpleAudioVolume>()?.GetMute()?.as_bool();
+                    peak = Some(value.max(peak.unwrap_or_default()));
+                }
+            }
+            Ok(peak.map(|v|(v,all_muted)))
+        })();
+        if initialized { CoUninitialize(); }
+        peak.ok().flatten()
+    }
+}

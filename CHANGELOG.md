@@ -9,6 +9,13 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.3.3] — Playback state and background rendering
+
+- Track active media independently across players and embedded frames. Paused, removed and ended players no longer supply stale frame counts or hold the Streaming profile awake solely through old statistics.
+- Servo checks for missing media hooks after reloads and separates a hidden Option 1 player from the active view. Avoid redundant mute and zoom commands on switches.
+- Ultralight coalesces wheel events into an earlier render request. Servo checks for new renderer windows and control sessions sooner.
+- Extended the local cross-origin playback test with delayed controls, a second player, volume changes, periodic reloads and optional Windows audio metering.
+
 ## [0.3.2] — Navigation and tab recovery
 
 - Tab close buttons, keyboard close and group close actions share one activation path for the surviving page, title and address.

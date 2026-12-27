@@ -498,6 +498,8 @@ struct ViewportWndState {
     last_paused_update: Cell<Instant>,
     scroll_accum_x: Cell<f64>,
     scroll_accum_y: Cell<f64>,
+    last_frame: Cell<Instant>,
+    scroll_frame: Cell<bool>,
 }
 
 impl ViewportWndState {
@@ -627,6 +629,8 @@ impl UltralightBackend {
                 last_paused_update: Cell::new(Instant::now()),
                 scroll_accum_x: Cell::new(0.0),
                 scroll_accum_y: Cell::new(0.0),
+                last_frame: Cell::new(Instant::now()),
+                scroll_frame: Cell::new(false),
             });
             let viewport_state_ptr = Box::into_raw(vp_state);
             SetWindowLongPtrW(viewport_hwnd, GWLP_USERDATA, viewport_state_ptr as isize);
@@ -1988,6 +1992,9 @@ impl UltralightBackend {
             WM_ERASEBKGND => LRESULT(1),
             WM_TIMER => {
                 if wparam.0 == IDT_ULTRALIGHT_TICK {
+                    st.scroll_frame.set(false);
+                    if st.last_frame.get().elapsed()<Duration::from_millis(7) {return LRESULT(0);}
+                    st.last_frame.set(Instant::now());
                     let minimized = IsIconic(st.parent_hwnd).as_bool();
                     let visible = st.visible.get() && IsWindowVisible(hwnd).as_bool();
                     if minimized || !visible {
@@ -2146,6 +2153,10 @@ impl UltralightBackend {
                         if !evt.is_null() {
                             (st.api.ul_view_fire_scroll_event)(view, evt);
                             (st.api.ul_destroy_scroll_event)(evt);
+                            // Coalesce wheel bursts into one render request ahead of idle timers.
+                            if !st.scroll_frame.replace(true) {
+                                let _ = PostMessageW(hwnd,WM_TIMER,WPARAM(IDT_ULTRALIGHT_TICK),LPARAM(0));
+                            }
                         }
                     }
                 }
@@ -2165,6 +2176,10 @@ impl UltralightBackend {
                         if !evt.is_null() {
                             (st.api.ul_view_fire_scroll_event)(view, evt);
                             (st.api.ul_destroy_scroll_event)(evt);
+                            // Coalesce wheel bursts into one render request ahead of idle timers.
+                            if !st.scroll_frame.replace(true) {
+                                let _ = PostMessageW(hwnd,WM_TIMER,WPARAM(IDT_ULTRALIGHT_TICK),LPARAM(0));
+                            }
                         }
                     }
                 }

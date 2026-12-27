@@ -1818,7 +1818,7 @@ impl HostWindow {
                     if let Some(engine) = (*ptr).webview.as_ref() {
                         for tab in tabs.tabs_mut() {
                             tab.preserve_background_work = engine.protects_background_work(tab.id)
-                                || ((*ptr).profile == tools::Profile::Streaming && tab.playback.is_some());
+                                || ((*ptr).profile == tools::Profile::Streaming && (tab.media_active || tab.has_active_pip));
                         }
                     }
                     let enabled = (*ptr).suspension_engine.enabled;

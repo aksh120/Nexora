@@ -204,7 +204,7 @@ impl ServoTabShared {
             log::warn!("Servo {method} failed, rechecking displayed address");
             return false;
         }
-        let dec = |value:&AtomicUsize| { let _ = value.fetch_update(Ordering::SeqCst,Ordering::SeqCst,|n|n.checked_sub(1)); };
+        let dec = |value:&AtomicUsize| { let _ = value.try_update(Ordering::SeqCst,Ordering::SeqCst,|n|n.checked_sub(1)); };
         match command {
             Navigation::Visit(_) => {
                 self.nav_depth.fetch_add(1,Ordering::SeqCst);
@@ -263,11 +263,10 @@ impl ServoBackend {
 
         let scripts_dir = data_dir.join("ServoSiteScripts");
         let site_scripts = match std::fs::create_dir_all(&scripts_dir).and_then(|_| {
-            std::fs::write(scripts_dir.join("youtube.js"), include_str!("servo_youtube.js"))?;
-            std::fs::write(
-                scripts_dir.join("nexora_scroll_tracker.js"),
-                SCROLL_TRACKER_USERSCRIPT,
-            )
+            // Frame documents forward only playback state to their direct parent.
+            std::fs::write(scripts_dir.join("nexora_scroll_tracker.js"),
+                concat!("if(window!==parent){",include_str!("../media/media_events.js"),"}"))?;
+            std::fs::write(scripts_dir.join("youtube.js"), include_str!("servo_youtube.js"))
         }) {
             Ok(()) => Some(scripts_dir),
             Err(err) => {
@@ -703,7 +702,7 @@ impl ServoBackend {
                 crate::browser::HostWindow::post_attach_child(parent_raw, raw, tab_id);
                 break;
             }
-            std::thread::sleep(Duration::from_millis(60));
+            std::thread::sleep(Duration::from_millis(25));
         }
 
         // Wait for W3C WebDriver session
@@ -744,7 +743,7 @@ impl ServoBackend {
                 active_sess = Some(sess_id);
                 break;
             }
-            std::thread::sleep(Duration::from_millis(120));
+            std::thread::sleep(Duration::from_millis(50));
         }
 
         let mut last_url = String::new();
@@ -855,6 +854,13 @@ impl ServoBackend {
                     shared_bg.safe_idle_secs.store(if safe { started } else { 0 }, Ordering::Release);
                 }
             }
+            // Check document identity as well as URL, including same-address reloads.
+            let mut needs_hooks = commanded;
+            if is_active && (activated || poll_tick % 4 == 0) {
+                needs_hooks |= wd_exec(wd_port,sess_id,"return !!window.__nexoraMediaEvents")
+                    .ok().and_then(|r|serde_json::from_str::<serde_json::Value>(&r).ok())
+                    .is_some_and(|r|r["value"]==false);
+            }
             match wd_get_string(wd_port, &format!("/session/{}/url", sess_id)) {
                 Some(raw_u) => {
                     consecutive_wd_failures = 0;
@@ -883,8 +889,8 @@ impl ServoBackend {
                     };
                     let cur_zoom = f64::from_bits(shared_bg.zoom_bits.load(Ordering::Relaxed));
 
-                    if url_changed {
-                        if !commanded && !last_url.is_empty() && last_url != "about:blank" {
+                    if url_changed || needs_hooks {
+                        if url_changed && !commanded && !last_url.is_empty() && last_url != "about:blank" {
                             shared_bg.nav_depth.fetch_add(1,Ordering::SeqCst);
                             shared_bg.forward_depth.store(0,Ordering::SeqCst);
                         }
@@ -970,6 +976,19 @@ impl ServoBackend {
     }
 
     pub fn set_visible(&self, visible: bool) {
+        if !visible {
+            if let Some(id) = self.active_tab_id.take() {
+                if let Some(entry) = self.tabs.borrow().get(&id) {
+                    let s=&entry.shared;
+                    let child=s.child_hwnd.load(Ordering::Acquire);
+                    if child!=0 { unsafe { let _ = SetWindowPos(HWND(child as *mut _),None,0,0,0,0,SWP_ASYNCWINDOWPOS | SWP_NOZORDER | SWP_NOSIZE | SWP_NOMOVE | SWP_HIDEWINDOW | SWP_NOACTIVATE); } }
+                    s.last_active_secs.store(crate::storage::history::current_epoch_secs().max(0) as u64,Ordering::Release);
+                    s.safe_idle_secs.store(0, Ordering::Release);
+                    s.is_active.store(false,Ordering::Release);
+                    if let Some(worker)=s.monitor.get(){worker.unpark();}
+                }
+            }
+        }
         unsafe { let _ = ShowWindow(self.container_hwnd, if visible { SW_SHOW } else { SW_HIDE }); }
     }
 
@@ -1501,7 +1520,7 @@ impl ServoBackend {
 
     pub fn set_tab_muted(&self, tab_id: usize, muted: bool) {
         if let Some(entry) = self.tabs.borrow().get(&tab_id) {
-            entry.shared.muted.store(muted, Ordering::SeqCst);
+            if entry.shared.muted.swap(muted,Ordering::SeqCst)==muted { return; }
             let shared = entry.shared.clone();
             let pid = entry.shared.pid;
             let wd_port = entry.shared.wd_port;
@@ -1524,7 +1543,7 @@ impl ServoBackend {
     pub fn set_tab_zoom(&self, tab_id: usize, zoom: f64) -> Result<()> {
         let clamped = zoom.clamp(0.25, 5.0);
         if let Some(entry) = self.tabs.borrow().get(&tab_id) {
-            entry.shared.zoom_bits.store(clamped.to_bits(), Ordering::Relaxed);
+            if entry.shared.zoom_bits.swap(clamped.to_bits(), Ordering::AcqRel)==clamped.to_bits() {return Ok(());}
             let wd_port = entry.shared.wd_port;
             let sess_opt = entry.shared.wd_session.lock().ok().and_then(|g| g.clone());
             if let Some(sess_id) = sess_opt {
@@ -1822,15 +1841,6 @@ impl Drop for ServoBackend {
         }
     }
 }
-
-const SCROLL_TRACKER_USERSCRIPT: &str = r#"(function(){
-  if (window.__nexoraServoHooked) return;
-  window.__nexoraServoHooked = true;
-  window.addEventListener('scroll', function(){
-    window.__nexoraLastScrollX = window.scrollX | 0;
-    window.__nexoraLastScrollY = window.scrollY | 0;
-  }, { passive: true });
-})();"#;
 
 fn zoom_js_snippet(zoom: f64) -> String {
     format!(
