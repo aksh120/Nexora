@@ -1813,6 +1813,13 @@ impl WebViewEngine {
                                 fallback_adblock.clone()
                             };
 
+                            if !ptr.is_null()&&!(*ptr).filter_exceptions.is_empty(){
+                                if let Ok(tabs)=(*ptr).tab_manager.try_borrow(){
+                                    if let Some(t)=tabs.get_tab(tab_id).filter(|t|!t.is_private){
+                                        if crate::browser::host_window::tools::filter_origin(&t.url).is_some_and(|key|(*ptr).filter_exceptions.contains(&key)){return Ok(())}
+                                    }
+                                }
+                            }
                             let (should_block, _) = adblock.should_block(&url_str);
                             if should_block {
                                 let reason = windows::core::HSTRING::from("Blocked by Nexora AdBlock");
@@ -2156,9 +2163,7 @@ impl WebViewEngine {
                 "save_custom_adblock_rules" => {
                     let rules_str = payload.value.as_ref().and_then(|v| v.as_str()).unwrap_or("");
                     log::info!("[IPC Action] Saving {} bytes of custom AdBlock rules...", rules_str.len());
-                    if let Ok(paths) = crate::app::application::ApplicationPaths::resolve() {
-                        let _ = std::fs::write(paths.app_data_dir.join("custom_rules.txt"), rules_str);
-                    }
+
                     let ptr = unsafe {
                         windows::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(
                             hwnd,
@@ -2167,6 +2172,15 @@ impl WebViewEngine {
                     };
                     if !ptr.is_null() {
                         unsafe {
+                            if !(*ptr).tab_manager.borrow().get_tab(tab_id).is_some_and(|t|!t.is_private&&t.url.trim_end_matches('/')=="nexora://settings"){return}
+                            let ok=rules_str.len()<=1048576&&crate::app::application::ApplicationPaths::resolve().is_ok_and(|paths|{
+                                let temp=paths.app_data_dir.join(format!("rules-{}.tmp",std::process::id()));
+                                std::fs::write(&temp,rules_str).and_then(|_|std::fs::rename(temp,paths.app_data_dir.join("custom_rules.txt"))).is_ok()
+                            });
+                            if !ok{
+                                if let Some(e)=&(*ptr).webview{let _=e.execute_script_tab(tab_id,"showToast('Update failed. Previous rules retained.')");}
+                                return
+                            }
                             let previous = (*ptr).adblock_engine.request_filters();
                             let (doms, pths) = (*ptr).adblock_engine.reload_custom_rules(rules_str);
                             let filters = (*ptr).adblock_engine.request_filters();
@@ -2175,6 +2189,7 @@ impl WebViewEngine {
                                     Self::add_request_filters(&view.webview, filters.difference(&previous).cloned());
                                 }
                             }
+                            if let Some(e)=&(*ptr).webview{let _=e.execute_script_tab(tab_id,&format!("showToast('Saved {doms} domain and {pths} path rules. Filtering requires Standard.')"));}
                             log::info!("[IPC Action] Reloaded custom adblock rules into host: {} domains, {} paths", doms, pths);
                         }
                     }
@@ -2961,7 +2976,7 @@ mod tests {
 
         let temp_dir = std::env::temp_dir().join(format!("nexora_test_udf_{}", std::process::id()));
         let engine = WebViewEngine::new(window.hwnd(), &temp_dir, "https://www.google.com");
-        
+
         assert!(engine.is_ok(), "WebViewEngine creation should succeed: {:?}", engine.err());
         let engine = engine.unwrap();
 

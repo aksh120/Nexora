@@ -908,7 +908,7 @@ impl BrowserChrome {
                                 self.theme.tab_text_inactive
                             },
                         );
-                        let title = tab.strip_title();
+                        let title = if tab.is_private {format!("◆ Private · {}",tab.strip_title())}else{tab.strip_title().to_string()};
                         let right_text_limit = if tab.is_pinned {
                             if has_audio { tx + tw - 28 } else { tx + tw - 8 }
                         } else if has_audio {
@@ -1069,7 +1069,7 @@ impl BrowserChrome {
                         };
                         SetTextColor(mem_dc, text_color);
 
-                        let title = tab.strip_title();
+                        let title = if tab.is_private {format!("◆ Private · {}",tab.strip_title())}else{tab.strip_title().to_string()};
 
                         let has_audio = tab.is_playing_audio || tab.is_muted;
                         let right_text_limit = if has_audio { tx + tw - 44 } else { tx + tw - 24 };

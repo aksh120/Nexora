@@ -751,6 +751,39 @@ mod tests {
 
     #[test]
     #[ignore = "requires an unobstructed Windows desktop"]
+    fn local_filter_apply() {
+        let mode=match std::env::var("NEXORA_TEST_ENGINE").as_deref() {
+            Ok("ultralight")=>StreamingEngineMode::Ultralight,
+            Ok("servo")=>StreamingEngineMode::Servo,
+            _=>StreamingEngineMode::Standard,
+        };
+        let url="nexora://settings";
+        let tabs=Rc::new(RefCell::new(TabManager::new()));
+        let id=tabs.borrow_mut().create_tab(url,None);
+        let win=HostWindow::new("Nexora settings test",850,600,ThemePalette::dark(),url,"Google",tabs.clone(),true,10,mode).unwrap();
+        win.init_chrome().unwrap();
+        let paths=ApplicationPaths::resolve().unwrap();
+        let engine=Rc::new(BrowserEngine::new_for_mode(mode,win.hwnd(),&paths.engine_data_dir,url,RECT{left:0,top:80,right:850,bottom:600}).unwrap());
+        win.set_webview(engine.clone());
+        win.show();
+
+        let mut ok=false;
+        for _ in 0..45{
+            pump_messages_for(Duration::from_millis(400));
+            let _=engine.execute_script_tab(id,r#"if(window.saveCustomAdblockRules && !window.done){
+                window.done=true;
+                document.getElementById('custom-adblock-rules').value='||sample.test^';
+                saveCustomAdblockRules();
+            }"#);
+            if std::fs::read_to_string(paths.app_data_dir.join("custom_rules.txt")).is_ok_and(|v|v=="||sample.test^"){ok=true;break}
+        }
+        engine.close_tab_view(id);
+        unsafe{DestroyWindow(win.hwnd()).unwrap();}
+        assert!(ok,"in-page check failed for nexora://settings");
+    }
+
+    #[test]
+    #[ignore = "requires an unobstructed Windows desktop"]
     fn settings_acknowledged_in_page() {
         let mode=match std::env::var("NEXORA_TEST_ENGINE").as_deref() {
             Ok("ultralight")=>StreamingEngineMode::Ultralight,

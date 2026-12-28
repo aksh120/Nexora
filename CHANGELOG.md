@@ -9,6 +9,11 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.5.2] — Site controls and filter lists
+
+- Open the site panel from the address bar for zoom, a storage estimate where available, and engine selection. Standard also supports permissions and per-origin filtering exceptions. Private tabs have a distinct label and ignore public filtering exceptions.
+- In Privacy & Security, append local text lists, review them and apply. Changes are saved before filtering is refreshed. Private tabs cannot update shared lists. Native file selection depends on the runtime.
+
 ## [0.5.1] — Downloads and transfer history
 
 - Search downloads by name, size or status with Ctrl+J. Open the containing folder for completed Standard transfers. Ctrl+Shift+J opens the Standard download flyout.

@@ -497,6 +497,7 @@ impl SettingsUi {
                                 <div class="setting-title">Custom AdBlock Filter Rules</div>
                                 <div class="setting-desc">Import ABP/uBlock syntax rules, one per line (<code>||domain^</code>, <code>@@||whitelist^</code>, <code>/path/*</code>)</div>
                             </div>
+                            <label>Append filter lists (1 MiB combined, Standard only)<input type="file" multiple accept=".txt" onchange="appendFilters(this)"></label>
                             <textarea id="custom-adblock-rules" class="input-text" style="width: 100%; height: 112px; padding: 12px; font-family: var(--font-mono); font-size: 12px; resize: vertical;" placeholder="||ads.example.com^&#10;@@||safe-site.com^&#10;/tracking/pixel/*">{custom_rules_escaped}</textarea>
                             <div style="display: flex; justify-content: flex-end; gap: 8px;">
                                 <button class="btn btn-primary btn-sm" onclick="saveCustomAdblockRules()">Apply Rules</button>
@@ -1008,6 +1009,15 @@ impl SettingsUi {
             }}
         }}
 
+        async function appendFilters(input) {{
+            try {{
+                const files=Array.from(input.files);
+                if(files.reduce((n,f)=>n+f.size,0)>1048576) throw Error();
+                const extra=await Promise.all(files.map(f=>f.text()));
+                document.getElementById('custom-adblock-rules').value+='\n'+extra.join('\n');
+                showToast('Review the new rules and apply to save.');
+            }} catch(e) {{showToast('Cannot read lists. Check the 1 MiB limit.');}}
+        }}
         function saveCustomAdblockRules() {{
             const text = document.getElementById('custom-adblock-rules').value;
             if (window.chrome && window.chrome.webview) {{
@@ -1016,7 +1026,7 @@ impl SettingsUi {
                     value: text
                 }}));
             }}
-            showToast("Custom AdBlock rules applied");
+
         }}
 
         document.querySelectorAll('.setting-row').forEach((row, index) => {{

@@ -125,6 +125,7 @@ pub struct WindowContext {
     pub drag_tab_idx: Option<usize>,
     pub hovered_tab_id: Option<usize>,
     pub hover_timer_active: bool,
+    pub filter_exceptions: std::collections::BTreeSet<String>,
     site_modes: std::collections::BTreeMap<String,crate::app::config::StreamingEngineMode>,
     pub streaming_engine_mode: crate::app::config::StreamingEngineMode,
     pub is_interactive_resizing: bool,
@@ -467,7 +468,7 @@ impl HostWindow {
                 drag_tab_idx: None,
                 hovered_tab_id: None,
                 hover_timer_active: false,
-                site_modes: app_cfg.site_modes,
+                filter_exceptions:app_cfg.filter_exceptions,site_modes: app_cfg.site_modes,
                 streaming_engine_mode,
                 is_interactive_resizing: false,
                 last_resize_time: None,
@@ -1367,7 +1368,7 @@ impl HostWindow {
                             let _ = InvalidateRect(hwnd, None, false);
                         }
                         ChromeHitResult::BtnShield => {
-                            Self::show_permissions_menu(hwnd, ptr);
+                            Self::site_panel(hwnd, ptr);
                         }
                         ChromeHitResult::TabClose(id) => {
                             Self::close_tabs(hwnd,ptr,id,IDM_TAB_CLOSE_TAB);

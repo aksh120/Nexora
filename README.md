@@ -6,11 +6,11 @@
 
 **A Windows x64 browser built in Rust and Win32 with three rendering modes.**
 
-[![Release](https://img.shields.io/badge/release-v0.5.1-crimson.svg)](https://github.com/aksh120/Nexora/releases/tag/v0.5.1)
+[![Release](https://img.shields.io/badge/release-v0.5.2-crimson.svg)](https://github.com/aksh120/Nexora/releases/tag/v0.5.2)
 [![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078d4.svg)](#install-or-update)
 [![License](https://img.shields.io/badge/license-MIT-gray.svg)](LICENSE)
 
-[**Download v0.5.1 for Windows**](https://github.com/aksh120/Nexora/releases/download/v0.5.1/Nexora-Setup-v0.5.1.exe) · [Changelog](CHANGELOG.md) · [Benchmarks](#benchmarks) · [Build](#build-from-source) · [Roadmap](#roadmap)
+[**Download v0.5.2 for Windows**](https://github.com/aksh120/Nexora/releases/download/v0.5.2/Nexora-Setup-v0.5.2.exe) · [Changelog](CHANGELOG.md) · [Benchmarks](#benchmarks) · [Build](#build-from-source) · [Roadmap](#roadmap)
 
 </div>
 
@@ -18,20 +18,20 @@ Nexora combines a native tab bar, address bar and window controls with a choice 
 
 ## Install or update
 
-1. Download [Nexora-Setup-v0.5.1.exe](https://github.com/aksh120/Nexora/releases/download/v0.5.1/Nexora-Setup-v0.5.1.exe) from [GitHub Releases](https://github.com/aksh120/Nexora/releases). Setup includes both optional runtimes. Standard requires the Microsoft Edge WebView2 Runtime.
+1. Download [Nexora-Setup-v0.5.2.exe](https://github.com/aksh120/Nexora/releases/download/v0.5.2/Nexora-Setup-v0.5.2.exe) from [GitHub Releases](https://github.com/aksh120/Nexora/releases). Setup includes both optional runtimes. Standard requires the Microsoft Edge WebView2 Runtime.
 2. Close Nexora and run the installer. The default installation folder is `%LOCALAPPDATA%\Programs\Nexora`. If upgrading from v0.1.4 or earlier, use the downloaded installer directly and skip the old in-app updater.
 3. To switch engines, open `nexora://settings`, find **Browser Engine Architecture**, choose a mode and restart Nexora. The choice applies to the whole browser.
 
 <details>
-<summary>Verify the v0.5.1 installer with PowerShell</summary>
+<summary>Verify the v0.5.2 installer with PowerShell</summary>
 
 Run this in the folder containing the download.
 
 ```powershell
-(Get-FileHash .\Nexora-Setup-v0.5.1.exe -Algorithm SHA256).Hash
+(Get-FileHash .\Nexora-Setup-v0.5.2.exe -Algorithm SHA256).Hash
 ```
 
-Compare the output with the SHA-256 in the [release notes](https://github.com/aksh120/Nexora/releases/tag/v0.5.1).
+Compare the output with the SHA-256 in the [release notes](https://github.com/aksh120/Nexora/releases/tag/v0.5.2).
 
 </details>
 
@@ -45,7 +45,14 @@ Compare the output with the SHA-256 in the [release notes](https://github.com/ak
 
 The Rust host manages the Win32 interface, tab state, bookmarks, history and session recovery. SQLite stores browsing records. Nexora can release inactive views and recreate them when selected. A reloaded page may lose unsaved state.
 
-## What changed in v0.5.1 — Downloads and transfer history
+## What changed in v0.5.2 — Site controls and filter lists
+
+- Open the site panel from the address bar for zoom, a storage estimate where available, and engine selection. Standard also supports permissions and per-origin filtering exceptions. Private tabs have a distinct label and ignore public filtering exceptions.
+- In Privacy & Security, append local text lists, review them and apply. Changes are saved before filtering is refreshed. Private tabs cannot update shared lists. Native file selection depends on the runtime.
+
+Local five-tab test, Default / Option 1 / Option 2 · switch p95 93 / 51 / 295 ms. One test-profile run per engine, 5 / 5 / 5 samples. This small sample measures the local fixture, not live-site responsiveness. An isolated Servo repeat peaked at 206 ms over five switches.
+
+## Previous release (0.5.1) — Downloads and transfer history
 
 - Search downloads by name, size or status with Ctrl+J. Open the containing folder for completed Standard transfers. Ctrl+Shift+J opens the Standard download flyout.
 - The WebView2 runtime handles resuming and retrying eligible transfers. Private downloads stay in the runtime flyout. Optional engines show public history only. Per-transfer bandwidth and connection limits are unavailable.
@@ -225,10 +232,10 @@ Use Windows x64, PowerShell, Git and a current stable Rust toolchain with Cargo.
 ```powershell
 git clone https://github.com/aksh120/Nexora.git
 Set-Location Nexora
-git switch --detach v0.5.1
+git switch --detach v0.5.2
 ```
 
-The repository excludes the runtime binaries. Before building, supply the WebView2 loader and the runtime folders for the modes you plan to use. A matching v0.5.1 installation contains these files. Keep the DLLs and resource subfolders together.
+The repository excludes the runtime binaries. Before building, supply the WebView2 loader and the runtime folders for the modes you plan to use. A matching v0.5.2 installation contains these files. Keep the DLLs and resource subfolders together.
 
 | Project path | Required for |
 | --- | --- |
@@ -241,7 +248,7 @@ The repository excludes the runtime binaries. Before building, supply the WebVie
 .\target\release\Nexora.exe
 ```
 
-To package both optional engines, close the browser and run `.\build_installer.ps1 -SkipAppBuild` after the release build. The script stamps the icon and version resources and writes `dist/Nexora-Setup-v0.5.1.exe`.
+To package both optional engines, close the browser and run `.\build_installer.ps1 -SkipAppBuild` after the release build. The script stamps the icon and version resources and writes `dist/Nexora-Setup-v0.5.2.exe`.
 
 ## Tests and reproduction
 
