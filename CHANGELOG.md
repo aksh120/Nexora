@@ -9,6 +9,11 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.6.1] — Media center
+
+- Use Ctrl+Shift+M to choose a regular tab, switch profiles or open its player selector. Play, pause and seek the selected player, adjust volume across accessible players in the tab and inspect resolution and dropped frames.
+- The panel checks picture-in-picture availability and explains limitations. Cross-origin frames retain their own controls. Streaming keeps background playback under the existing media protection policy.
+
 ## [0.6.0] — Site engine handoff
 
 - Active tabs identify their renderer. The site panel shows the current engine, remembered choice and an option to reopen a public URL in another engine after confirmation.

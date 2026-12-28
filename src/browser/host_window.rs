@@ -1253,7 +1253,7 @@ impl HostWindow {
                                 let _ = AppendMenuW(hmenu, MF_STRING, 5025, w!("Recently closed…"));
                                 let _ = AppendMenuW(hmenu, MF_STRING, 5024, w!("Website permissions"));
                                 let _ = AppendMenuW(hmenu, MF_STRING, 5023, w!("Website engine"));
-                                let _ = AppendMenuW(hmenu, MF_STRING, 5022, w!("Media controls\tCtrl+Shift+M"));
+                                let _ = AppendMenuW(hmenu, MF_STRING, 5022, w!("Media center\tCtrl+Shift+M"));
                                 let _ = AppendMenuW(hmenu, MF_STRING, 5021, w!("Performance profile"));
                                 let _ = AppendMenuW(hmenu, MF_STRING, 5020, w!("Task manager\tShift+Esc"));
                                 let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, PCWSTR::null());

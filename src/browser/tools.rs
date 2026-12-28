@@ -321,7 +321,10 @@ impl HostWindow {
                 if *muted { " · Muted" } else { "" }
             ));
         }
-        let choice = Self::choose(hwnd, "Media controls", &items);
+        let profile=items.len()+1;
+        items.push(format!("Performance profile · {:?} (Streaming available)",(*ptr).profile));
+        let choice = Self::choose(hwnd, "Media center · Regular tabs", &items);
+        if choice==profile{Self::profiles(hwnd,ptr);return;}
         let Some(engine) = (*ptr).webview.clone() else {
             return;
         };
@@ -341,6 +344,7 @@ impl HostWindow {
                 "Forward 10 seconds",
                 "Mute / unmute",
                 "Switch to tab",
+                "Open player selector, volume and quality",
             ]
             .map(String::from);
             match Self::choose(hwnd, title, &actions) {
@@ -350,6 +354,13 @@ impl HostWindow {
                 4 => send(*id, "forward"),
                 5 => Self::mute_id(hwnd, ptr, *id),
                 6 => Self::select_tab(hwnd, ptr, *id),
+                7 => {
+                    if (*ptr).tab_manager.borrow().get_tab(*id).is_none_or(|t|t.is_private||t.is_suspended()){return}
+                    Self::select_tab(hwnd,ptr,*id);
+                    if engine.execute_script_tab(*id,include_str!("media_center.js")).is_err(){
+                        Self::choose(hwnd,"Player not ready. Retry once the page loads.",&[]);
+                    }
+                }
                 _ => {}
             }
         }

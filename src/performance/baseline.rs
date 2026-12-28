@@ -1169,6 +1169,75 @@ mod tests {
 
     #[test]
     #[ignore = "requires a Windows desktop and engine runtimes"]
+    fn player_selection() {
+        let mode = match std::env::var("NEXORA_TEST_ENGINE").as_deref() {
+            Ok("ultralight") => StreamingEngineMode::Ultralight,
+            Ok("servo") => StreamingEngineMode::Servo,
+            _ => StreamingEngineMode::Standard,
+        };
+        let server = BenchmarkFixtureServer::start().unwrap();
+
+        let article = format!("{}/article",server.base_url);
+        let tabs = Rc::new(RefCell::new(TabManager::new()));
+        let id = tabs.borrow_mut().create_tab(&article,None);
+        let window = HostWindow::new("Nexora embedded playback test", 710,520,ThemePalette::dark(),
+            &article,"Google",tabs.clone(),false,10,mode).unwrap();
+        window.init_chrome().unwrap();
+        let bounds = RECT { left:0, top:80,right:710,bottom:520 };
+        let data = ApplicationPaths::resolve().unwrap().engine_data_dir;
+        let engine = Rc::new(BrowserEngine::new_for_mode(mode,window.hwnd(),&data,&article,bounds).unwrap());
+        window.set_webview(engine.clone());
+        window.show();
+        // Keep video areas visible when the three desktop tests run together.
+        use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOSIZE, SWP_NOZORDER, SWP_NOACTIVATE};
+        let x = match mode { StreamingEngineMode::Standard => 0, StreamingEngineMode::Ultralight => 580, _ => 1160 };
+        unsafe { let _ = SetWindowPos(window.hwnd(), None, x, 40, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE); }
+        assert!(server.wait("ready-article",30).is_some());
+        if let BrowserEngine::Ultralight(ul) = engine.as_ref() {
+            ul.open_media(id,&article).unwrap();
+            assert!(server.wait("ready-article",30).is_some());
+        }
+        let deadline=Instant::now()+Duration::from_secs(10);
+        while engine.execute_script_tab(id,"void 0").is_err(){
+            assert!(Instant::now()<deadline,"Media renderer command session did not start");
+            pump_messages_for(Duration::from_millis(30));
+        }
+
+        // A command session can attach before the media document finishes its initial navigation.
+        let mut ready=false;
+        for _ in 0..10 {
+            engine.execute_script_tab(id,"if(window.reportProbe) setTimeout(()=>window.reportProbe('panel-ready',1),700)").unwrap();
+            if server.wait("panel-ready",2).is_some(){ready=true;break;}
+        }
+        assert!(ready,"Media document did not acknowledge the player command");
+        let panel=include_str!("../browser/media_center.js");
+        let script=format!(r#"
+            try{{
+            const a=document.createElement('video'), b=document.createElement('video');
+            for(const el of [a,b]){{el.muted=true;document.body.prepend(el)}}
+            let hits=0;
+            a.play=()=>{{hits+=1}}; b.play=()=>{{hits+=10}};
+            {panel}
+            const ui=document.getElementById('nexora-media-panel').shadowRoot;
+            const pick=ui.getElementById('players');
+            pick.selectedIndex=1; pick.onchange();
+            ui.getElementById('toggle').click();
+            const slider=ui.getElementById('volume');
+            slider.value=30;slider.oninput();
+            const good=hits===1 && a.volume===0.3 && b.volume===0.3;
+            ui.getElementById('close').click();
+            window.reportProbe('player-check',Number(good&&!document.getElementById('nexora-media-panel')));
+            }}catch(e){{window.reportProbe('player-check', ...Array.from(String(e),c=>c.charCodeAt(0)))}}
+        "#);
+        engine.execute_script_tab(id,&script).unwrap();
+        let measured=server.wait("player-check",12);
+        engine.close_tab_view(id);
+        unsafe{DestroyWindow(window.hwnd()).unwrap();}
+        assert_eq!(measured,Some(vec![1.0]));
+    }
+
+    #[test]
+    #[ignore = "requires a Windows desktop and engine runtimes"]
     fn sustained_iframe_controls() {
         let mode = match std::env::var("NEXORA_TEST_ENGINE").as_deref() {
             Ok("ultralight") => StreamingEngineMode::Ultralight,
