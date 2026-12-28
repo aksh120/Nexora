@@ -500,8 +500,21 @@ pub fn measure_engine_baseline(mode: StreamingEngineMode, server: &BenchmarkFixt
     let mut checks = BaselineWorkloadChecks::default();
     engine.close_tab_view(_cold_tab);
     tabs.borrow_mut().close_tab(_cold_tab);
-    let _ = engine.execute_script("window.measureScroll && window.measureScroll()");
-    let samples = server.wait("scroll", 6);
+    if let BrowserEngine::Servo(servo)=engine.as_ref(){
+        let deadline=Instant::now()+Duration::from_secs(10);
+        while !servo.script_ready(tab_article)&&Instant::now()<deadline{
+            pump_messages_for(Duration::from_millis(20));
+        }
+    }
+    let mut samples=None;
+    for _ in 0..4{
+        engine.execute_script_tab(tab_article,"if(window.measureScroll && !window.measuring){window.measuring=true; window.measureScroll()}")?;
+        samples=server.wait("scroll",3);
+        if samples.is_some(){break}
+    }
+    if samples.is_none(){if let BrowserEngine::Servo(s)=engine.as_ref(){
+        eprintln!("Article state {:?}",s.eval_tab_json(tab_article,"return [location.href,window.measuring,scrollY,document.visibilityState,innerHeight,document.body.scrollHeight]"));
+    }}
     checks.article_scroll_preserved = samples.as_ref().is_some_and(|s| s.len() >= 2 && s[0] > 500.);
     let scroll_frames = samples.filter(|s| s.len()>1).map(|s| ScrollFrameStats::from_samples(s[1..].to_vec()));
     let video_url = format!("{base_url}/video");
@@ -582,7 +595,7 @@ pub fn measure_engine_baseline(mode: StreamingEngineMode, server: &BenchmarkFixt
                 scrollTo(0,600);
                 function observe() {
                     if (scrollY > 0 || performance.now() - started > 5000) {
-                        window.reportProbe('before',scrollY);
+                        requestAnimationFrame(()=>requestAnimationFrame(()=>window.reportProbe('before',scrollY)));
                     } else requestAnimationFrame(observe);
                 }
                 requestAnimationFrame(observe);
@@ -596,9 +609,28 @@ pub fn measure_engine_baseline(mode: StreamingEngineMode, server: &BenchmarkFixt
     engine.navigate_tab(issues_tab, &format!("{base_url}/issues/42"))?;
     // The pageshow probe already carries the actual scroll position after two
     // animation frames. Avoid racing another command against the restored view.
-    let after = if server.wait("ready-issues-42",10).is_some() && engine.go_back_tab(issues_tab)? {
+    let detail_ready=server.wait("ready-issues-42",10).is_some();
+    let deadline=Instant::now()+Duration::from_secs(4);
+    while detail_ready&&!engine.can_go_back_tab(issues_tab)&&Instant::now()<deadline{
+        pump_messages_for(Duration::from_millis(16));
+    }
+    let mut after = if detail_ready && engine.go_back_tab(issues_tab)? {
         server.wait("ready-issues",10).and_then(|v|v.first().copied())
     } else { None };
+    // Allow asynchronous native restoration to settle. Never set the offset here.
+    if after==Some(0.) && matches!(engine.as_ref(),BrowserEngine::Servo(_)){
+        if let BrowserEngine::Servo(servo)=engine.as_ref(){
+            for _ in 0..10{
+                pump_messages_for(Duration::from_millis(120));
+                after=servo.eval_tab_json(issues_tab,"return location.pathname==='/issues'?scrollY:null")
+                    .and_then(|s|serde_json::from_str::<serde_json::Value>(&s).ok()).and_then(|v|v["value"].as_f64());
+                if after.is_some_and(|n|n>0.){break}
+            }
+        }
+    }else if after==Some(0.){
+        engine.execute_script_tab(issues_tab,"if(location.pathname==='/issues')setTimeout(()=>window.reportProbe('settled-back',scrollY),500)")?;
+        after=server.wait("settled-back",3).and_then(|v|v.first().copied());
+    }
     checks.issues_back_restored_scroll = before.zip(after).map(|(a,b)| a>0. && (a-b).abs() < 3.);
     if checks.issues_back_restored_scroll != Some(true) {
         checks.notes.push(format!("Back scroll samples before={before:?}, restored={after:?}"));
@@ -750,6 +782,77 @@ mod tests {
     }
 
     #[test]
+    #[ignore="Requires a desktop with installed browser runtimes"]
+    fn local_search_and_bar() {
+        use windows::Win32::Foundation::{WPARAM,LPARAM};
+        use windows::Win32::UI::WindowsAndMessaging::*;
+        use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+        use crate::browser::host_window::WindowContext;
+        let mode=match std::env::var("NEXORA_TEST_ENGINE").as_deref() {
+            Ok("ultralight")=>StreamingEngineMode::Ultralight,
+            Ok("servo")=>StreamingEngineMode::Servo,
+            _=>StreamingEngineMode::Standard,
+        };
+        let fixture=BenchmarkFixtureServer::start().unwrap();
+        let url=format!("{}/article",fixture.base_url);
+        let tabs=Rc::new(RefCell::new(TabManager::new()));
+        let id=tabs.borrow_mut().create_tab(&url,None);
+        let win=HostWindow::new("Nexora keyboard test",850,600,ThemePalette::dark(),&url,"Google",tabs.clone(),true,10,mode).unwrap();
+        win.init_chrome().unwrap();
+        let hwnd=win.hwnd();
+        let bounds=RECT{left:0,top:80,right:850,bottom:600};
+        let paths=ApplicationPaths::resolve().unwrap();
+        let db=crate::storage::db::shared_db().unwrap();
+        crate::storage::BookmarkManager::new(db.clone()).add_bookmark("Keyboard","https://local-keyboard.test/",None).unwrap();
+        crate::storage::HistoryManager::new(db).add_visit("https://old-keyboard.test/","Old").unwrap();
+        let engine=Rc::new(BrowserEngine::new_for_mode(mode,hwnd,&paths.engine_data_dir,&url,bounds).unwrap());
+        win.set_webview(engine.clone());
+        win.show();
+        assert!(fixture.wait("ready-article",20).is_some());
+        unsafe {
+            let p=GetWindowLongPtrW(hwnd,GWLP_USERDATA) as *mut WindowContext;
+            assert!(!p.is_null());
+            (*p).bookmark_bar=Some(vec![]);
+            (*p).refresh_bar(hwnd);
+            (*p).relayout(hwnd,false);
+            assert_eq!((*p).current_webview_rect().1,110);
+            let edit=(*p).chrome.as_ref().unwrap().hwnd_omnibox;
+            let read=||{
+                let mut text=[0u16;256];
+                let len=GetWindowTextW(edit,&mut text);
+                String::from_utf16_lossy(&text[..len as usize])
+            };
+            let type_text=|s:&str|{
+                let _=SetFocus(edit);
+                let _=SetWindowTextW(edit,windows::core::w!(""));
+                for ch in s.encode_utf16(){
+                    SendMessageW(edit,WM_KEYDOWN,WPARAM(ch as usize),LPARAM(0));
+                    SendMessageW(edit,WM_CHAR,WPARAM(ch as usize),LPARAM(0));
+                }
+            };
+            type_text("local-k");
+            assert_eq!(read(),"local-keyboard.test/");
+            SendMessageW(edit,WM_KEYDOWN,WPARAM(8),LPARAM(0));
+            SendMessageW(edit,WM_CHAR,WPARAM(8),LPARAM(0));
+            assert_eq!(read(),"local-k");
+            type_text("old-k");
+            assert_eq!(read(),"old-keyboard.test/");
+            crate::storage::db::clear_history().unwrap();
+            type_text("old-k");
+            assert_eq!(read(),"old-k");
+            let private=tabs.borrow_mut().create_private_tab(&url,None);
+            engine.set_tab_private(private,true);
+            engine.create_tab_view(private,&url,bounds,true).unwrap();
+            assert!(fixture.wait("ready-article",20).is_some());
+            type_text("local-k");
+            assert_eq!(read(),"local-k");
+            engine.close_tab_view(private);
+            engine.close_tab_view(id);
+            DestroyWindow(hwnd).unwrap();
+        }
+    }
+
+    #[test]
     #[ignore = "requires an unobstructed Windows desktop"]
     fn local_filter_apply() {
         let mode=match std::env::var("NEXORA_TEST_ENGINE").as_deref() {
@@ -780,6 +883,39 @@ mod tests {
         engine.close_tab_view(id);
         unsafe{DestroyWindow(win.hwnd()).unwrap();}
         assert!(ok,"in-page check failed for nexora://settings");
+    }
+
+    #[test]
+    #[ignore = "requires an unobstructed Windows desktop"]
+    fn bookmark_folder_apply() {
+        let mode=match std::env::var("NEXORA_TEST_ENGINE").as_deref() {
+            Ok("ultralight")=>StreamingEngineMode::Ultralight,
+            Ok("servo")=>StreamingEngineMode::Servo,
+            _=>StreamingEngineMode::Standard,
+        };
+        let url="nexora://bookmarks";
+        let tabs=Rc::new(RefCell::new(TabManager::new()));
+        let id=tabs.borrow_mut().create_tab(url,None);
+        let win=HostWindow::new("Nexora settings test",850,600,ThemePalette::dark(),url,"Google",tabs.clone(),true,10,mode).unwrap();
+        win.init_chrome().unwrap();
+        let paths=ApplicationPaths::resolve().unwrap();
+        let engine=Rc::new(BrowserEngine::new_for_mode(mode,win.hwnd(),&paths.engine_data_dir,url,RECT{left:0,top:80,right:850,bottom:600}).unwrap());
+        win.set_webview(engine.clone());
+        win.show();
+
+        let mut ok=false;
+        for _ in 0..45{
+            pump_messages_for(Duration::from_millis(400));
+            let _=engine.execute_script_tab(id,r#"if(window.createFolder && window.chrome?.webview && !window.done){
+                window.done=true;
+                document.getElementById('folder-name').value='Phase 3';
+                createFolder();
+            }"#);
+            if crate::storage::db::shared_db().is_ok_and(|db|crate::storage::BookmarkManager::new(db).get_all().unwrap().iter().any(|b|b.is_folder&&b.title=="Phase 3")){ok=true;break}
+        }
+        engine.close_tab_view(id);
+        unsafe{DestroyWindow(win.hwnd()).unwrap();}
+        assert!(ok,"in-page check failed for nexora://bookmarks");
     }
 
     #[test]
@@ -957,6 +1093,11 @@ mod tests {
         if let BrowserEngine::Ultralight(ul) = engine.as_ref() {
             ul.open_media(id,&article).unwrap();
             assert!(server.wait("ready-article",30).is_some());
+        }
+        let deadline=Instant::now()+Duration::from_secs(10);
+        while engine.execute_script_tab(id,"void 0").is_err(){
+            assert!(Instant::now()<deadline,"Media renderer command session did not start");
+            pump_messages_for(Duration::from_millis(30));
         }
         if std::env::var_os("NEXORA_TEST_AUDIO").is_some() {
             engine.execute_script_tab(id,r#"

@@ -4,7 +4,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::core::error::Result;
 use crate::storage::db::{SqliteConnection, SqliteValue};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq,serde::Serialize,serde::Deserialize)]
 pub struct BookmarkEntry {
     pub id: i64,
     pub parent_id: Option<i64>,

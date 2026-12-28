@@ -1,7 +1,14 @@
 use crate::browser::host_window::WindowContext;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::*};
+static REV: AtomicUsize = AtomicUsize::new(1);
+pub fn invalidate() {
+    REV.fetch_add(1, Ordering::Relaxed);
+}
 #[derive(Default)]
 pub struct Local {
+    revision: usize,
+    owner: Option<usize>,
     rows: Vec<(String, String, Option<usize>, i32)>,
     matches: Vec<(String, Option<usize>)>,
     index: Option<usize>,
@@ -9,6 +16,20 @@ pub struct Local {
     pub composing: bool,
 }
 impl Local {
+    pub unsafe fn ensure_current(&mut self, edit: HWND) {
+        let p = GetWindowLongPtrW(GetAncestor(edit, GA_ROOT), GWLP_USERDATA) as *mut WindowContext;
+        let id = if p.is_null() {
+            None
+        } else {
+            (*p).tab_manager
+                .try_borrow()
+                .ok()
+                .and_then(|tabs| tabs.active_tab_id())
+        };
+        if id.is_none() || id != self.owner || self.revision != REV.load(Ordering::Relaxed) {
+            self.load(edit);
+        }
+    }
     pub unsafe fn load(&mut self, edit: HWND) {
         *self = Self::default();
         let p = GetWindowLongPtrW(GetAncestor(edit, GA_ROOT), GWLP_USERDATA) as *mut WindowContext;
@@ -21,6 +42,8 @@ impl Local {
         let Some(active) = tabs.get_active_tab() else {
             return;
         };
+        self.owner = Some(active.id);
+        self.revision = REV.load(Ordering::Relaxed);
         for t in tabs
             .tabs()
             .iter()
@@ -160,7 +183,10 @@ fn local_ranking() {
     ];
     assert_eq!(s.search("exa").as_deref(), Some("example.com"));
     assert_eq!(s.cycle(false).as_deref(), Some("https://example.org"));
-    assert_eq!(s.search("%lib").as_deref(), Some("%lib → https://example.com"));
+    assert_eq!(
+        s.search("%lib").as_deref(),
+        Some("%lib → https://example.com")
+    );
     s.dismiss();
     assert!(s.selected().is_none());
     assert_eq!(s.search("世界"), None);

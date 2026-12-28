@@ -2053,24 +2053,36 @@ impl WebViewEngine {
                         }
                     }
                 }
-                "delete_bookmark" => {
-                    if let Some(id) = payload.id {
-                        log::info!("[IPC Action] Deleting bookmark #{}", id);
-                        if let Ok(conn) = crate::storage::db::shared_db() {
-                            let bm_mgr = crate::storage::BookmarkManager::new(conn);
-                            let _ = bm_mgr.delete_bookmark(id);
+                "delete_bookmark"|"create_folder"|"edit_bookmark"|"add_bookmark" => unsafe{
+                    use windows::Win32::UI::WindowsAndMessaging::*;
+                    let p=GetWindowLongPtrW(hwnd,GWLP_USERDATA) as *mut crate::browser::host_window::WindowContext;
+                    if p.is_null(){return}
+                    let Some(engine)=(*p).webview.clone()else{return};
+                    let Some((page,private))=(*p).tab_manager.borrow().get_tab(tab_id).map(|t|(t.url.clone(),t.is_private))else{return};
+                    if page.trim_end_matches('/')!="nexora://bookmarks"{return}
+                    if private{let _=engine.execute_script_tab(tab_id,"showToast('Manage bookmarks in a regular tab')");return}
+                    let ok=crate::storage::db::shared_db().is_ok_and(|db|{
+                        use crate::storage::SqliteValue::*;
+                        let manager=crate::storage::BookmarkManager::new(db.clone());
+                        let title=payload.title.unwrap_or_default();
+                        let url=payload.url.unwrap_or_default();
+                        let id=payload.id.unwrap_or_default();
+                        if payload.action=="delete_bookmark"{
+                            return db.execute_with_params("DELETE FROM bookmarks WHERE id=? AND is_folder=0",&[Integer(id)]).is_ok()
                         }
-                    }
-                }
-                "add_bookmark" => {
-                    if let (Some(title), Some(url)) = (payload.title, payload.url) {
-                        log::info!("[IPC Action] Adding bookmark '{}' ({})", title, url);
-                        if let Ok(conn) = crate::storage::db::shared_db() {
-                            let bm_mgr = crate::storage::BookmarkManager::new(conn);
-                            let _ = bm_mgr.add_bookmark(&title, &url, None);
-                        }
-                    }
-                }
+                        if title.trim().is_empty()||title.len()>4096{return false}
+                        if payload.action=="create_folder"{return manager.add_folder(&title,None).is_ok()}
+                        if !crate::app::application::valid_launch_url(&url)||url::Url::parse(&url).is_err(){return false}
+                        let parent=(id>0).then_some(id);
+                        if id>0&&!manager.get_all().is_ok_and(|rows|rows.iter().any(|b|b.is_folder&&b.id==id)){return false}
+                        if payload.action=="edit_bookmark"{
+                            let Some(key)=payload.value.and_then(|v|v.as_i64())else{return false};
+                            db.execute_with_params("UPDATE bookmarks SET parent_id=?,title=?,url=? WHERE is_folder=0 AND id=?",&[parent.map(Integer).unwrap_or(Null),Text(title),Text(url),Integer(key)]).is_ok()
+                        }else{manager.add_bookmark(&title,&url,parent).is_ok()}
+                    });
+                    if ok{(*p).refresh_bar(hwnd);let _=engine.navigate_tab(tab_id,"nexora://bookmarks");}
+                    else{let _=engine.execute_script_tab(tab_id,"showToast('Unable to update. Check the website and try again.')");}
+                },
                 "delete_history_entry" => {
                     if let Some(id) = payload.id {
                         log::info!("[IPC Action] Deleting history entry #{}", id);

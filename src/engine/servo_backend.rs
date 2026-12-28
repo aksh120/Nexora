@@ -136,6 +136,7 @@ pub struct ServoTabShared {
     pub wd_port: u16,
     pub child_hwnd: AtomicIsize,
     pub wd_session: Mutex<Option<String>>,
+    scroll_anchor:Mutex<Option<(usize,String,f64,f64)>>,
     commands: Mutex<std::collections::VecDeque<Navigation>>,
     pub closed: AtomicBool,
     pub is_active: AtomicBool,
@@ -198,6 +199,16 @@ impl ServoTabShared {
             Navigation::Forward => ("forward","{}".into()),
             Navigation::Refresh => ("refresh","{}".into()),
         };
+        // Sample on the tab worker, never on the window thread. Keep one entry
+        // only and apply it solely to the matching document on browser Back.
+        let anchor=if matches!(command,Navigation::Visit(_)){
+            wd_exec(self.wd_port,session,"return [location.href,scrollX,scrollY]").ok()
+                .and_then(|s|serde_json::from_str::<serde_json::Value>(&s).ok())
+                .and_then(|v|{
+                    let (url,x,y)=serde_json::from_value::<(String,f64,f64)>(v.get("value")?.clone()).ok()?;
+                    ((x!=0.||y!=0.)&&url.len()<8192).then_some((self.nav_depth.load(Ordering::SeqCst),url,x,y))
+                })
+        }else{None};
         let reply = wd_post(self.wd_port,&format!("/session/{session}/{method}"),&body)
             .ok().and_then(|body| serde_json::from_str::<serde_json::Value>(&body).ok());
         if !reply.is_some_and(|r|r.get("value").is_some_and(|v|v.get("error").is_none())) {
@@ -207,13 +218,18 @@ impl ServoTabShared {
         let dec = |value:&AtomicUsize| { let _ = value.try_update(Ordering::SeqCst,Ordering::SeqCst,|n|n.checked_sub(1)); };
         match command {
             Navigation::Visit(_) => {
+                if let Ok(mut saved)=self.scroll_anchor.lock(){*saved=anchor;}
                 self.nav_depth.fetch_add(1,Ordering::SeqCst);
                 self.forward_depth.store(0,Ordering::SeqCst);
             }
             Navigation::Back(scroll) => {
                 dec(&self.nav_depth);
                 self.forward_depth.fetch_add(1, Ordering::SeqCst);
-                if let Some((x,y)) = scroll {
+                let saved=self.scroll_anchor.lock().ok().and_then(|mut slot|slot.take());
+                if let Some((_,url,x,y))=saved.filter(|a|a.0==self.nav_depth.load(Ordering::SeqCst)){
+                    let exact=serde_json::to_string(&url).unwrap();
+                    let _=wd_exec(self.wd_port,session,&format!("if(location.href==={exact} && !scrollX && !scrollY && history.scrollRestoration!=='manual')scrollTo({x},{y});"));
+                }else if let Some((x,y)) = scroll {
                     let _ = wd_exec(self.wd_port,session,&format!("if(!window.scrollY)window.scrollTo({x},{y});"));
                 }
             }
@@ -265,7 +281,7 @@ impl ServoBackend {
         let site_scripts = match std::fs::create_dir_all(&scripts_dir).and_then(|_| {
             // Frame documents forward only playback state to their direct parent.
             std::fs::write(scripts_dir.join("nexora_scroll_tracker.js"),
-                concat!("if(window!==parent){",include_str!("../media/media_events.js"),"}"))?;
+                concat!(include_str!("servo_scroll.js"),"if(window!==parent){",include_str!("../media/media_events.js"),"}"))?;
             std::fs::write(scripts_dir.join("youtube.js"), include_str!("servo_youtube.js"))
         }) {
             Ok(()) => Some(scripts_dir),
@@ -549,7 +565,7 @@ impl ServoBackend {
         if let Some(path) = &self.site_scripts {
             args.push(format!("--userscripts={}", path.display()));
         }
-        args.push(mapped_url);
+        args.push(mapped_url.clone());
 
         let spawn_res = Command::new(&self.servo_exe)
             .current_dir(servo_dir)
@@ -566,7 +582,7 @@ impl ServoBackend {
                     wd_port,
                     child_hwnd: AtomicIsize::new(0),
                     wd_session: Mutex::new(None),
-                    commands: Mutex::new(Default::default()),
+                    scroll_anchor:Mutex::new(None),commands: Mutex::new(Default::default()),
                     closed: AtomicBool::new(true),
                     is_active: AtomicBool::new(make_active),
             monitor: Default::default(),
@@ -606,7 +622,7 @@ impl ServoBackend {
             wd_port,
             child_hwnd: AtomicIsize::new(0),
             wd_session: Mutex::new(None),
-            commands: Mutex::new(Default::default()),
+            scroll_anchor:Mutex::new(None),commands: Mutex::new(Default::default()),
             closed: AtomicBool::new(false),
             is_active: AtomicBool::new(make_active),
             monitor: Default::default(),
@@ -651,7 +667,7 @@ impl ServoBackend {
         let bridge_port = self.bridge_port;
         std::thread::Builder::new()
             .name(format!("servo-attach-{}", tab_id))
-            .spawn(move || Self::monitor_tab_thread(tab_id, shared_bg, parent_raw, container_raw, bridge_port))
+            .spawn(move || Self::monitor_tab_thread(tab_id, shared_bg, parent_raw, container_raw, bridge_port,mapped_url))
             .ok();
 
         log::info!(
@@ -671,6 +687,7 @@ impl ServoBackend {
         parent_raw: isize,
         container_raw: isize,
         bridge_port: Option<u16>,
+        startup_url:String,
     ) {
         let pid = shared_bg.pid;
         let wd_port = shared_bg.wd_port;
@@ -730,8 +747,10 @@ impl ServoBackend {
                 }
                 if let Some(cur_u) = wd_get_string(wd_port, &format!("/session/{}/url", sess_id)) {
                     if cur_u.is_empty() || cur_u == "about:blank" {
-                        let initial = shared_bg.last_url.lock().map(|g| g.clone()).unwrap_or_default();
-                        if !initial.is_empty() && initial != "about:blank" && !initial.starts_with("nexora://") {
+                        // Starting WebDriver can replace a fast internal page with about:blank.
+                        // Use the original mapped route, unless a newer visit is waiting.
+                        let initial=&startup_url;
+                        if !shared_bg.queued() && !initial.is_empty() && initial != "about:blank" && !initial.starts_with("nexora://") {
                             let _ = wd_post(
                                 wd_port,
                                 &format!("/session/{}/url", sess_id),

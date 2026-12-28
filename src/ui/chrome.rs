@@ -1446,6 +1446,7 @@ impl BrowserChrome {
             0x302 | 0x300 | 0x303 | 0x201 => (*ptr).local.dismiss(),
             WM_KEYDOWN => {
                 if (*ptr).local.composing{return CallWindowProcW((*ptr).orig_proc,hwnd,msg,wparam,lparam)}
+                (*ptr).local.ensure_current(hwnd);
                 if matches!(wparam.0,38|40){
                     if let Some(value)=(*ptr).local.cycle(wparam.0==38){(*ptr).local.show(hwnd,&value);return LRESULT(0)}
                 }
@@ -1471,7 +1472,7 @@ impl BrowserChrome {
                                     }
                                 }
                                 ((*ptr).on_enter)(url);
-                            }else{((*ptr).on_enter)(text);}
+                            }else if !text.starts_with('%'){((*ptr).on_enter)(text);}
                         }
                     }
                     return LRESULT(0);

@@ -125,6 +125,7 @@ pub struct WindowContext {
     pub drag_tab_idx: Option<usize>,
     pub hovered_tab_id: Option<usize>,
     pub hover_timer_active: bool,
+    pub bookmark_bar:Option<Vec<crate::storage::BookmarkEntry>>,
     pub filter_exceptions: std::collections::BTreeSet<String>,
     site_modes: std::collections::BTreeMap<String,crate::app::config::StreamingEngineMode>,
     pub streaming_engine_mode: crate::app::config::StreamingEngineMode,
@@ -136,7 +137,16 @@ pub struct WindowContext {
 
 impl WindowContext {
     pub fn current_webview_rect(&self) -> (i32, i32, i32, i32) {
-        self.layout.webview_rect_for(self.fullscreen.is_fullscreen())
+        let fs=self.fullscreen.is_fullscreen();
+        let (x,y,w,h)=self.layout.webview_rect_for(fs);
+        if self.bookmark_bar.is_some()&&!fs{(x,y+30,w,(h-30).max(0))}else{(x,y,w,h)}
+    }
+    pub fn refresh_bar(&mut self,hwnd:HWND){
+        crate::navigation::local::invalidate();
+        if self.bookmark_bar.is_some(){
+            self.bookmark_bar=Some(crate::storage::db::shared_db().ok().and_then(|db|crate::storage::BookmarkManager::new(db).get_bookmarks(None).ok()).unwrap_or_default().into_iter().filter(|b|!b.is_folder&&crate::app::application::valid_launch_url(&b.url)).collect());
+            self.invalidate_chrome(hwnd);
+        }
     }
 
     fn invalidate_chrome(&self, hwnd: HWND) {
@@ -468,7 +478,7 @@ impl HostWindow {
                 drag_tab_idx: None,
                 hovered_tab_id: None,
                 hover_timer_active: false,
-                filter_exceptions:app_cfg.filter_exceptions,site_modes: app_cfg.site_modes,
+                bookmark_bar:None,filter_exceptions:app_cfg.filter_exceptions,site_modes: app_cfg.site_modes,
                 streaming_engine_mode,
                 is_interactive_resizing: false,
                 last_resize_time: None,
@@ -845,6 +855,26 @@ impl HostWindow {
                         }
                     }
                 }
+                if !ptr.is_null()&&!(*ptr).fullscreen.is_fullscreen(){
+                    use windows::Win32::Graphics::Gdi::*;
+                    let ctx=&*ptr;
+                    if let Some(items)=&ctx.bookmark_bar{
+                        let (left,bottom,w,_)=ctx.current_webview_rect();
+                        let mut r=RECT{left,top:bottom-30,right:left+w,bottom};
+                        let brush=CreateSolidBrush(ctx.theme.omnibox_bg);
+                        FillRect(hdc,&r,brush);let _=DeleteObject(brush);
+                        SetTextColor(hdc,ctx.theme.omnibox_text);SetBkMode(hdc,TRANSPARENT);
+                        let old=SelectObject(hdc,GetStockObject(DEFAULT_GUI_FONT));
+                        for i in 0..(w/140).max(1) as usize{
+                            let title=items.get(i).map(|b|b.title.as_str()).unwrap_or("All bookmarks…");
+                            let mut label:Vec<_>=title.encode_utf16().collect();
+                            r.left=left+i as i32*140+8;r.right=(r.left+124).min(left+w);
+                            DrawTextW(hdc,&mut label,&mut r,DT_VCENTER|DT_LEFT|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX);
+                            if i>=items.len(){break}
+                        }
+                        SelectObject(hdc,old);
+                    }
+                }
                 let _ = EndPaint(hwnd, &ps);
                 LRESULT(0)
             }
@@ -1045,6 +1075,16 @@ impl HostWindow {
                     let x = (lparam.0 & 0xffff) as i16 as i32;
                     let y = ((lparam.0 >> 16) & 0xffff) as i16 as i32;
 
+                    if let Some(items)=&(*ptr).bookmark_bar{
+                        let (left,bottom,w,_)=(*ptr).current_webview_rect();
+                        if x>=left&&y>=bottom-30&&y<bottom{
+                            let i=((x-left)/140)as usize;
+                            let url=items.get(i).filter(|_|i<(w/140).max(1) as usize).map(|b|b.url.clone()).unwrap_or_else(||"nexora://bookmarks".into());
+                            let private=(*ptr).tab_manager.borrow().get_active_tab().is_some_and(|t|t.is_private);
+                            Self::open_tab_at(hwnd,ptr,private,url);
+                            return LRESULT(0)
+                        }
+                    }
                     let hit = if let Some(ref chrome) = (*ptr).chrome {
                         let tabs = (*ptr).tab_manager.borrow();
                         chrome.hit_test(x, y, &(*ptr).layout, tabs.tabs())
@@ -1161,7 +1201,7 @@ impl HostWindow {
                         }
                         ChromeHitResult::BtnBookmark => {
                             let tabs = (*ptr).tab_manager.borrow();
-                            let (current_url, current_title) = if let Some(active) = tabs.get_active_tab() {
+                            let (current_url, current_title) = if let Some(active) = tabs.get_active_tab().filter(|t|!t.is_private) {
                                 (active.url.clone(), active.title.clone())
                             } else {
                                 (String::new(), String::new())
@@ -1174,13 +1214,13 @@ impl HostWindow {
                                     BOOKMARK_REV.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                                     let is_bm = bm_mgr.is_bookmarked(&current_url).unwrap_or(false);
                                     if is_bm {
-                                        let _ = bm_mgr.delete_bookmark_by_url(&current_url);
+                                        let _ = bm_mgr.delete_bookmark_by_url(&current_url); (*ptr).refresh_bar(hwnd);
                                         if let Some(ref mut chrome) = (*ptr).chrome {
                                             chrome.set_is_bookmarked(false);
                                         }
                                         log::info!("Toggled bookmark OFF: {}", current_url);
                                     } else {
-                                        let _ = bm_mgr.add_bookmark(&current_title, &current_url, None);
+                                        let _ = bm_mgr.add_bookmark(&current_title, &current_url, None); (*ptr).refresh_bar(hwnd);
                                         if let Some(ref mut chrome) = (*ptr).chrome {
                                             chrome.set_is_bookmarked(true);
                                         }
@@ -1673,6 +1713,25 @@ impl HostWindow {
                                 return LRESULT(0);
                             }
                             'B' | 'b' => {
+                                if shift_pressed {
+                                    if (*ptr).tab_manager.borrow().get_active_tab().is_none_or(|t|t.is_private){return LRESULT(0)}
+                                    let mut rows=vec!["Open Exchange folder".into(),"Export public bookmarks, history, theme and search".into(),"Preview import.json".into(),if (*ptr).bookmark_bar.is_some(){"Hide bookmarks bar"}else{"Show bookmarks bar"}.into()];
+                                    let links=crate::storage::db::shared_db().ok().and_then(|db|crate::storage::BookmarkManager::new(db).get_all().ok()).unwrap_or_default().into_iter().filter(|b|!b.is_folder&&crate::app::application::valid_launch_url(&b.url)).collect::<Vec<_>>();
+                                    rows.extend(links.iter().map(|b|b.title.replace('&',"&&")));
+                                    let n=Self::choose(hwnd,"Bookmarks and profile transfer",&rows);
+                                    if (1..=3).contains(&n){
+                                        let message=crate::storage::exchange::exchange(hwnd,n).unwrap_or_else(|e|format!("Transfer failed · {e}"));
+                                        Self::choose(hwnd,&message,&[]);
+                                        (*ptr).refresh_bar(hwnd);
+                                    }else if n==4{
+                                        (*ptr).bookmark_bar=if (*ptr).bookmark_bar.is_some(){None}else{Some(vec![])};
+                                        (*ptr).refresh_bar(hwnd);
+                                        (*ptr).relayout(hwnd,false);
+                                    }else if let Some(link)=links.get(n.wrapping_sub(5)){
+                                        Self::open_tab_at(hwnd,ptr,false,link.url.clone());
+                                    }
+                                    return LRESULT(0)
+                                }
                                 if let Some(ref webview) = (*ptr).webview {
                                     let _ = webview.navigate("nexora://bookmarks");
                                 }
@@ -1689,7 +1748,7 @@ impl HostWindow {
                             }
                             'D' | 'd' => {
                                 let tabs = (*ptr).tab_manager.borrow();
-                                let (current_url, current_title) = if let Some(active) = tabs.get_active_tab() {
+                                let (current_url, current_title) = if let Some(active) = tabs.get_active_tab().filter(|t|!t.is_private) {
                                     (active.url.clone(), active.title.clone())
                                 } else {
                                     (String::new(), String::new())
@@ -1702,13 +1761,13 @@ impl HostWindow {
                                         BOOKMARK_REV.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                                     let is_bm = bm_mgr.is_bookmarked(&current_url).unwrap_or(false);
                                         if is_bm {
-                                            let _ = bm_mgr.delete_bookmark_by_url(&current_url);
+                                            let _ = bm_mgr.delete_bookmark_by_url(&current_url); (*ptr).refresh_bar(hwnd);
                                             if let Some(ref mut chrome) = (*ptr).chrome {
                                                 chrome.set_is_bookmarked(false);
                                             }
                                             log::info!("Ctrl+D toggled bookmark OFF: {}", current_url);
                                         } else {
-                                            let _ = bm_mgr.add_bookmark(&current_title, &current_url, None);
+                                            let _ = bm_mgr.add_bookmark(&current_title, &current_url, None); (*ptr).refresh_bar(hwnd);
                                             if let Some(ref mut chrome) = (*ptr).chrome {
                                                 chrome.set_is_bookmarked(true);
                                             }

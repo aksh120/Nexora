@@ -64,7 +64,7 @@ impl HomeUi {
             ));
         } else {
             bookmarks_html.push_str("<div class=\"bookmarks-grid\">");
-            for bm in bookmarks.iter().take(8) {
+            for bm in bookmarks.iter().filter(|b|!b.is_folder).take(8) {
                 let esc_title = html_escape(&bm.title);
                 let esc_url = html_escape(&bm.url);
                 let domain = extract_domain(&bm.url);

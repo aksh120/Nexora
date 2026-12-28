@@ -616,5 +616,7 @@ mod tests {
 pub fn clear_history() -> Result<()> {
     shared_db()?;
     let lock = SHARED_DB_RUNTIME.get().unwrap().lock().map_err(|_| NexoraError::Storage("History unavailable".into()))?;
-    lock.as_ref().unwrap().writer.clear_sync()
+    lock.as_ref().unwrap().writer.clear_sync()?;
+    crate::navigation::local::invalidate();
+    Ok(())
 }

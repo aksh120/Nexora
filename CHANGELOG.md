@@ -9,6 +9,13 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.5.4] — Bookmarks and profile transfer
+
+- Servo restores the requested internal page if startup lands on a blank document.
+- Servo keeps a single in-memory scroll fallback for Back navigation. It checks the exact URL and respects manual scroll restoration. The test now waits for command readiness and measures the restored page.
+- Ctrl+B opens bookmark search, folders and editing. Ctrl+Shift+B shows bookmark shortcuts, a window-level bookmarks bar toggle and transfer commands in regular tabs.
+- Export a Nexora JSON archive in Exchange. To import, place it there as import.json and preview the merge. Existing URLs win. Public HTTP(S) bookmarks and visits, folders, theme and search provider are supported. Archives are plain text, limited to 32 MiB and exclude private activity. Keep them somewhere safe.
+
 ## [0.5.3] — Page errors and recovery
 
 - The site panel offers an on-demand host lookup, reload and renderer recovery. Standard shows a per-tab count of requests blocked by filter rules.

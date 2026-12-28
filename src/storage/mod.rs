@@ -1,6 +1,7 @@
 // SQLite Persistence and Storage Layer
 #![allow(unused_imports)]
 
+pub mod exchange;
 pub mod bookmarks;
 pub mod bookmarks_ui;
 

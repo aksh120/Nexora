@@ -40,14 +40,14 @@ impl HistoryUi {
                         <div class="time-col num">{time_str}</div>
                         <div class="icon-col">{globe_icon}</div>
                         <div class="info-col">
-                            <div class="title-text" onclick="openHistoryUrl('{escaped_url}')" title="{escaped_title}">{escaped_title}</div>
+                            <div class="title-text" data-url="{escaped_url}" onclick="openHistoryUrl(this.dataset.url)" title="{escaped_title}">{escaped_title}</div>
                             <div class="meta-row">
                                 <span class="domain-text">{escaped_domain}</span>
                                 <span class="visit-count num">{visits} visit{plural}</span>
                             </div>
                         </div>
                         <div class="actions-col">
-                            <button class="btn btn-sm" onclick="openHistoryUrl('{escaped_url}')" title="Open page">
+                            <button class="btn btn-sm" data-url="{escaped_url}" onclick="openHistoryUrl(this.dataset.url)" title="Open page">
                                 Open
                             </button>
                             <button class="btn-icon btn-del" onclick="deleteHistoryEntry({id})" title="Delete entry">

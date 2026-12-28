@@ -12,6 +12,16 @@ impl BookmarksUi {
         let trash_icon = LucideIcon::Trash2.to_svg(16, 1.5, "currentColor");
         let search_icon = LucideIcon::Search.to_svg(16, 1.5, "currentColor");
         let empty_icon = LucideIcon::Bookmark.to_svg(16, 1.5, "currentColor");
+        let mut folders=String::new();
+        let mut bar=String::new();
+        for b in bookmarks{
+            let name=escape_html(&b.title);
+            if b.is_folder{
+                folders.push_str(&format!(r#"<option value="{}">{name}</option>"#,b.id));
+            }else if b.parent_id.is_none(){
+                bar.push_str(&format!(r#"<button class="btn btn-sm" data-url="{}" onclick="openBookmark(this.dataset.url)">{name}</button>"#,escape_html(&b.url)));
+            }
+        }
         let mut bookmark_cards = String::new();
         let total_count = bookmarks.len();
 
@@ -26,7 +36,7 @@ impl BookmarksUi {
             "###
             ));
         } else {
-            for bm in bookmarks {
+            for bm in bookmarks.iter().filter(|b|!b.is_folder) {
                 let escaped_title = escape_html(&bm.title);
                 let escaped_url = escape_html(&bm.url);
                 let domain = extract_domain(&bm.url);
@@ -34,23 +44,24 @@ impl BookmarksUi {
 
                 bookmark_cards.push_str(&format!(
                     r###"
-                    <div class="bookmark-row" data-id="{id}" data-search="{search_term}">
+                    <div class="bookmark-row" data-parent="{parent}" data-id="{id}" data-search="{search_term}">
                         <div class="icon-col">{globe_icon}</div>
                         <div class="info-col">
-                            <div class="title-text" onclick="openBookmark('{escaped_url}')" title="{escaped_title}">{escaped_title}</div>
+                            <div class="title-text" data-url="{escaped_url}" onclick="openBookmark(this.dataset.url)" title="{escaped_title}">{escaped_title}</div>
                             <div class="url-text">{escaped_domain}</div>
                         </div>
                         <div class="actions-col">
-                            <button class="btn btn-sm" onclick="openBookmark('{escaped_url}')" title="Open in active tab">
+                            <button class="btn btn-sm" data-url="{escaped_url}" onclick="openBookmark(this.dataset.url)" title="Open in active tab">
                                 Open
                             </button>
+                            <button class="btn btn-sm" onclick="editBookmark({id})">Edit</button>
                             <button class="btn-icon btn-del" onclick="deleteBookmark({id})" title="Delete bookmark">
                                 {trash_icon}
                             </button>
                         </div>
                     </div>
                     "###,
-                    id = bm.id,
+                    parent=bm.parent_id.unwrap_or(0),id = bm.id,
                     escaped_title = escaped_title,
                     escaped_url = escaped_url,
                     escaped_domain = escaped_domain,
@@ -283,6 +294,11 @@ impl BookmarksUi {
     </div>
 
     <div class="content-container">
+        <nav aria-label="Bookmarks bar" style="display:flex;overflow:auto;gap:6px;margin-bottom:16px">{bar}</nav>
+        <select class="input-text" id="folder" onchange="filterBookmarks(document.getElementById('bm-search').value)"><option value="">All folders</option><option value="0">Top level</option>{folders}</select>
+        <input id="folder-name" maxlength="100" class="input-text" placeholder="New folder">
+        <button class="btn" onclick="createFolder()">Create folder</button>
+        <p>New bookmarks go into the selected folder. Ctrl+Shift+B opens bookmark shortcuts and profile transfer.</p>
         <!-- Add Bookmark Form -->
         <div class="add-card" id="add-form">
             <h3>Add bookmark</h3>
@@ -331,14 +347,23 @@ impl BookmarksUi {
                     id: id
                 }}));
             }}
-            const row = document.querySelector(`.bookmark-row[data-id="${{id}}"]`);
-            if (row) {{
-                row.remove();
-            }}
-            showToast("Bookmark deleted");
         }}
 
+        let editId=0;
+        function editBookmark(id) {{
+            const row=document.querySelector('.bookmark-row[data-id="'+id+'"]');
+            const title=row.querySelector('.title-text');
+            editId=id;
+            document.getElementById('new-title').value=title.textContent;
+            document.getElementById('new-url').value=title.dataset.url;
+            document.getElementById('folder').value=row.dataset.parent;
+            document.getElementById('add-form').classList.add('active');
+            document.getElementById('new-title').focus();
+        }}
         function toggleAddForm() {{
+            editId=0;
+            document.getElementById('new-title').value='';
+            document.getElementById('new-url').value='';
             const form = document.getElementById('add-form');
             form.classList.toggle('active');
             if (form.classList.contains('active')) {{
@@ -346,6 +371,10 @@ impl BookmarksUi {
             }}
         }}
 
+        function createFolder() {{
+            const name=document.getElementById('folder-name').value.trim();
+            if(name) window.chrome.webview.postMessage(JSON.stringify({{action:"create_folder",title:name}}));
+        }}
         function submitBookmark() {{
             const title = document.getElementById('new-title').value.trim();
             let url = document.getElementById('new-url').value.trim();
@@ -361,16 +390,14 @@ impl BookmarksUi {
 
             if (window.chrome && window.chrome.webview) {{
                 window.chrome.webview.postMessage(JSON.stringify({{
-                    action: "add_bookmark",
+                    action: editId?"edit_bookmark":"add_bookmark", value:editId,id:Number(document.getElementById("folder").value),
                     title: title,
                     url: url
                 }}));
             }}
 
-            showToast("Bookmark added");
-            setTimeout(() => {{
-                window.location.reload();
-            }}, 400);
+
+
         }}
 
         function filterBookmarks(query) {{
@@ -378,7 +405,7 @@ impl BookmarksUi {
             const rows = document.querySelectorAll('.bookmark-row');
             rows.forEach(r => {{
                 const text = r.getAttribute('data-search') || '';
-                if (!q || text.includes(q)) {{
+                const folder=document.getElementById("folder").value; if ((!folder||r.dataset.parent===folder)&&(!q||text.includes(q))) {{
                     r.style.display = 'flex';
                 }} else {{
                     r.style.display = 'none';
