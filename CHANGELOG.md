@@ -9,6 +9,11 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.5.1] — Downloads and transfer history
+
+- Search downloads by name, size or status with Ctrl+J. Open the containing folder for completed Standard transfers. Ctrl+Shift+J opens the Standard download flyout.
+- The WebView2 runtime handles resuming and retrying eligible transfers. Private downloads stay in the runtime flyout. Optional engines show public history only. Per-transfer bandwidth and connection limits are unavailable.
+
 ## [0.5.0] — Local address and tab search
 
 - Type a website prefix in the address bar for inline completion. Use Up and Down to cycle local matches, Enter to accept and Backspace to dismiss. Paste and IME composition stay literal.

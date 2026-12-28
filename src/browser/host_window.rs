@@ -1637,6 +1637,11 @@ impl HostWindow {
                                 return LRESULT(0);
                             }
                             'J' | 'j' => {
+                                if windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x10)<0 {
+                                    if let Some(BrowserEngine::WebView2(engine))=(*ptr).webview.as_deref(){
+                                        if engine.download_popover(){return LRESULT(0)}
+                                    }
+                                }
                                 if let Some(ref webview) = (*ptr).webview {
                                     let _ = webview.navigate("nexora://downloads");
                                 }

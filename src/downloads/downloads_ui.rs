@@ -64,7 +64,8 @@ impl DownloadsUi {
                     button("pause","Pause") + &button("cancel","Cancel")
                 } else if item.resumable {
                     button("resume", if item.state == DownloadState::Paused { "Resume" } else { "Retry" }) + &button("cancel","Cancel")
-                } else { String::new() };
+                } else if item.state==DownloadState::Completed { button("folder","Open folder") }
+                else { String::new() };
                 let escaped_name = html_escape(&item.file_name);
                 let escaped_path = html_escape(&item.file_path.to_string_lossy());
 
@@ -237,24 +238,34 @@ impl DownloadsUi {
         <div class="title">{download_icon} Downloads</div>
         {controls}
     </div>
+    <div style="padding:12px 24px">
+        <input type="search" aria-label="Search downloads" placeholder="Search downloads" oninput="filterTransfers()" style="padding:10px;width:100%;background:transparent;color:inherit;border:1px solid #777;border-radius:8px">
+        <p>{support}</p>
+    </div>
     <div class="download-list">
         {rows}
     </div>
     <script>
+        function filterTransfers() {{
+            const query=document.querySelector('input').value.toLowerCase();
+            document.querySelectorAll('.download-card').forEach(card=>{{
+                card.style.display=card.textContent.toLowerCase().includes(query)?'':'none';
+            }});
+        }}
         function transfer(id,command) {{
             window.chrome?.webview?.postMessage(JSON.stringify({{ action: "download_action",id,command }}));
         }}
         function clearCompleted() {{ transfer(0,'clear'); }}
         window.updateTransfers = html => {{
             const list = document.querySelector('.download-list');
-            if (list.innerHTML !== html) list.innerHTML = html;
+            if (list.innerHTML !== html) {{ list.innerHTML = html; filterTransfers(); }}
         }};
         if ({live}) setInterval(() => {{
             if (!document.hidden && !document.querySelector('.card-actions:hover')) transfer(0,'refresh');
         }},1000);
     </script>
 </body>
-</html>"###
+</html>"###, support=if live {"Standard · Ctrl+Shift+J opens the download flyout. Resume depends on server support. The runtime manages transfer speed and connections."}else{"History only · Live controls require Standard. Private transfers are excluded."}
         )
     }
 }
@@ -265,4 +276,11 @@ fn html_escape(s: &str) -> String {
         .replace('>', "&gt;")
         .replace('"', "&quot;")
         .replace('\'', "&#39;")
+}
+
+#[test]
+fn download_capabilities(){
+ let page=DownloadsUi::history(&[]);
+ assert!(page.contains("History only")&&page.contains("filterTransfers()"));
+ assert!(DownloadsUi::render_html(&[]).contains("Ctrl+Shift+J"));
 }

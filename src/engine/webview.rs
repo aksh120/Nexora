@@ -521,6 +521,12 @@ impl WebViewEngine {
         self.tab_views.borrow().contains_key(&tab_id)
     }
 
+    pub fn download_popover(&self)->bool{
+        use windows::core::Interface;
+        self.active_tab_id().and_then(|id|self.tab_views.borrow().get(&id)?.webview.cast::<ICoreWebView2_9>().ok())
+            .is_some_and(|v|unsafe{v.OpenDefaultDownloadDialog().is_ok()})
+    }
+
     pub fn active_tab_id(&self) -> Option<usize> {
         self.active_tab_id.get()
     }
@@ -1938,7 +1944,13 @@ impl WebViewEngine {
                     if !allowed { return; }
                     let transfers = &engine.transfers;
                     let cmd = payload.command.as_deref().unwrap_or("");
-                    if cmd == "clear" { transfers.manager.clear_completed(); }
+                    if cmd=="folder" {
+                        if let Some(item)=transfers.manager.get_all().into_iter().find(|i|Some(i.id as i64)==payload.id && i.state==crate::downloads::DownloadState::Completed){
+                            if let Some(dir)=item.file_path.parent().filter(|p|matches!(p.components().next(),Some(std::path::Component::Prefix(prefix)) if matches!(prefix.kind(),std::path::Prefix::Disk(_)))&&p.is_absolute()&&p.is_dir()){
+                                let _=std::process::Command::new("explorer.exe").arg(dir).spawn();
+                            }
+                        }
+                    } else if cmd == "clear" { transfers.manager.clear_completed(); }
                     else if cmd != "refresh" { transfers.action(payload.id.unwrap_or(0) as u64,cmd); }
                     let rows = crate::downloads::downloads_ui::DownloadsUi::rows(&transfers.manager.get_all());
                     let script = format!("window.updateTransfers?.({})",serde_json::to_string(&rows).unwrap());
