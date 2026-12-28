@@ -1,6 +1,7 @@
 // Omnibox and Navigation Logic
 #![allow(unused_imports)]
 
+pub mod local;
 pub mod omnibox;
 pub mod search;
 pub mod find_in_page;

@@ -272,6 +272,7 @@ pub struct BrowserChrome {
 }
 
 struct OmniboxSubclassContext {
+    local:crate::navigation::local::Local,
     orig_proc: WNDPROC,
     on_enter: Box<dyn Fn(String) + 'static>,
     just_got_focus: bool,
@@ -334,7 +335,7 @@ impl BrowserChrome {
             let context = Box::new(OmniboxSubclassContext {
                 orig_proc: std::mem::transmute(GetWindowLongPtrW(hwnd_omnibox, GWLP_WNDPROC)),
                 on_enter: Box::new(on_navigate),
-                just_got_focus: false,
+                local:Default::default(),just_got_focus: false,
             });
             SetWindowLongPtrW(hwnd_omnibox, GWLP_USERDATA, Box::into_raw(context) as isize);
             SetWindowLongPtrW(hwnd_omnibox, GWLP_WNDPROC, Self::omnibox_subclass_proc as *const () as isize);
@@ -451,6 +452,8 @@ impl BrowserChrome {
 
     pub fn set_omnibox_text(&self, text: &str) {
         unsafe {
+            let ctx=GetWindowLongPtrW(self.hwnd_omnibox,GWLP_USERDATA) as *mut OmniboxSubclassContext;
+            if !ctx.is_null(){(*ctx).local.dismiss();}
             let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
             let _ = SetWindowTextW(self.hwnd_omnibox, PCWSTR(wide.as_ptr()));
         }
@@ -1424,9 +1427,10 @@ impl BrowserChrome {
         }
         match msg {
             WM_SETFOCUS => {
-                (*ptr).just_got_focus = true;
+                (*ptr).local.load(hwnd); (*ptr).just_got_focus = true;
             }
             WM_KILLFOCUS => {
+                (*ptr).local=Default::default();
                 (*ptr).just_got_focus = false;
             }
             WM_LBUTTONUP => {
@@ -1437,7 +1441,16 @@ impl BrowserChrome {
                 }
                 return res;
             }
+            0x10d => {(*ptr).local.dismiss();(*ptr).local.composing=true;}
+            0x10e => (*ptr).local.composing=false,
+            0x302 | 0x300 | 0x303 | 0x201 => (*ptr).local.dismiss(),
             WM_KEYDOWN => {
+                if (*ptr).local.composing{return CallWindowProcW((*ptr).orig_proc,hwnd,msg,wparam,lparam)}
+                if matches!(wparam.0,38|40){
+                    if let Some(value)=(*ptr).local.cycle(wparam.0==38){(*ptr).local.show(hwnd,&value);return LRESULT(0)}
+                }
+                if wparam.0!=13 {(*ptr).local.dismiss()}
+
                 if wparam.0 == VK_RETURN.0 as usize {
                     let len = GetWindowTextLengthW(hwnd);
                     if len > 0 {
@@ -1445,7 +1458,20 @@ impl BrowserChrome {
                         let read = GetWindowTextW(hwnd, &mut buf);
                         if read > 0 {
                             let text = String::from_utf16_lossy(&buf[..read as usize]);
-                            ((*ptr).on_enter)(text);
+                            let selection=(*ptr).local.selected().cloned();
+                            (*ptr).local.dismiss();
+                            if let Some((url,id))=selection{
+                                if let Some(id)=id {
+                                    use windows::Win32::UI::WindowsAndMessaging::*;
+                                    let root=GetAncestor(hwnd,GA_ROOT);
+                                    let p=GetWindowLongPtrW(root,GWLP_USERDATA) as *mut crate::browser::host_window::WindowContext;
+                                    if !p.is_null(){
+                                        let valid={let tabs=(*p).tab_manager.borrow();tabs.get_tab(id).is_some_and(|t|t.url==url&&tabs.get_active_tab().is_some_and(|a|a.is_private==t.is_private))};
+                                        if valid{crate::browser::HostWindow::select_tab(root,p,id);return LRESULT(0)}
+                                    }
+                                }
+                                ((*ptr).on_enter)(url);
+                            }else{((*ptr).on_enter)(text);}
                         }
                     }
                     return LRESULT(0);
@@ -1461,6 +1487,17 @@ impl BrowserChrome {
                 }
             }
             WM_CHAR => {
+                if wparam.0>=32 && !(*ptr).local.composing {
+                    let result=CallWindowProcW((*ptr).orig_proc,hwnd,msg,wparam,lparam);
+                    let len=GetWindowTextLengthW(hwnd);
+                    if (1..512).contains(&len)&&SendMessageW(hwnd,0xb0,WPARAM(0),LPARAM(0)).0&65535==len as isize{
+                        let mut buf=vec![0u16;len as usize+1];GetWindowTextW(hwnd,&mut buf);
+                        if let Ok(text)=String::from_utf16(&buf[..len as usize]){
+                            if let Some(value)=(*ptr).local.search(&text){(*ptr).local.show(hwnd,&value)}
+                        }
+                    }
+                    return result
+                }
                 if wparam.0 == VK_RETURN.0 as usize {
                     // Suppress ding sound on Enter
                     return LRESULT(0);

@@ -2053,6 +2053,16 @@ impl WebViewEngine {
                         }
                     }
                 }
+                "local_search" => unsafe {
+                    use windows::Win32::UI::WindowsAndMessaging::*;
+                    let p=GetWindowLongPtrW(hwnd,GWLP_USERDATA) as *mut crate::browser::host_window::WindowContext;
+                    if !p.is_null()&&(*p).tab_manager.borrow().active_tab_id()==Some(tab_id){
+                        if let Some(c)=&(*p).chrome{
+                            let _=windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(c.hwnd_omnibox);
+                            c.set_omnibox_text("");
+                        }
+                    }
+                },
                 "settings_status" => Self::settings_result(hwnd,tab_id,"",true),
                 "save_setting" => {
                     if let (Some(key), Some(val)) = (payload.key, payload.value) {

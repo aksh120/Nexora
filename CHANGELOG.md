@@ -9,6 +9,11 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.5.0] — Local address and tab search
+
+- Type a website prefix in the address bar for inline completion. Use Up and Down to cycle local matches, Enter to accept and Backspace to dismiss. Paste and IME composition stay literal.
+- Type % followed by a title to find a tab, or start local search from Home. Private tabs only search themselves and other private tabs in the same window.
+
 ## [0.3.4] — Settings and session recovery
 
 - Settings now replace the saved configuration atomically. The page waits for confirmation before reporting a save or asking for a restart, with a retry option on failure.

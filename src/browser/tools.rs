@@ -162,7 +162,7 @@ impl HostWindow {
 }
 
 impl HostWindow {
-    pub(super) unsafe fn select_tab(hwnd: HWND, ptr: *mut WindowContext, id: usize) {
+    pub(crate) unsafe fn select_tab(hwnd: HWND, ptr: *mut WindowContext, id: usize) {
         let mut tabs = (*ptr).tab_manager.borrow_mut();
         let was_suspended = tabs.get_tab(id).map(|t| t.is_suspended()).unwrap_or(false);
         if tabs.switch_tab(id) {

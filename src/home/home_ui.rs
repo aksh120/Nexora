@@ -164,6 +164,7 @@ impl HomeUi {
             <div class="start">
                 <div class="clock" id="home-clock"></div>
                 <div class="home-date" id="home-date"></div>
+                <button class="btn btn-ghost" type="button" onclick="window.chrome.webview.postMessage(JSON.stringify({{action:'local_search'}}))">Search tabs, bookmarks and history</button>
                 <form class="search-box" onsubmit="event.preventDefault(); performSearch()" role="search">
                     {search_icon_svg}
                     <input id="search-input" class="search-input" aria-label="Search the web or type a URL"
