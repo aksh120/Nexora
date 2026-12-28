@@ -29,7 +29,7 @@ impl Transfers {
                     args.ResultFilePath(&mut original)?;
                     let original = take_pwstr(original);
                     let name = if private { "private.txt" } else if original.contains("interrupted") { "interrupted.txt" } else { "public.txt" };
-                    let path = std::env::temp_dir().join(format!("nexora-tests-{}",std::process::id())).join(name);
+                    let path = crate::app::application::test_root().join(name);
                     let file = windows::core::HSTRING::from(path.to_string_lossy().as_ref());
                     args.SetResultFilePath(&file)?;
                     args.SetHandled(true)?;

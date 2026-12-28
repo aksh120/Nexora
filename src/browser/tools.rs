@@ -391,36 +391,23 @@ fn routing_uses_exact_authority_only() {
 }
 
 impl HostWindow {
-    pub(super) unsafe fn route_site(ptr: *mut WindowContext, url: &str) -> bool {
-        if crate::app::application::site_mode().is_some()
-            || !crate::app::application::valid_launch_url(url)
-            || (*ptr)
-                .tab_manager
-                .borrow()
-                .get_active_tab()
-                .is_none_or(|t| t.is_private)
-        {
-            return false;
+
+    pub(super) unsafe fn route_site(hwnd:HWND,ptr: *mut WindowContext, url: &str) -> bool {
+        if crate::app::application::site_mode().is_some(){return false}
+        let private=(*ptr).tab_manager.borrow().get_active_tab().is_none_or(|t|t.is_private);
+        let Some(mode)=(*ptr).suggested(url,private) else{return false};
+        Self::handoff(hwnd,ptr,url,mode,true)
+    }
+    unsafe fn handoff(hwnd:HWND,ptr:*mut WindowContext,url:&str,mode:Mode,stay:bool)->bool{
+        if !eligible((*ptr).streaming_engine_mode,mode,(*ptr).tab_manager.borrow().get_active_tab().is_none_or(|t|t.is_private),url){return false}
+        let heading=format!("{} · Separate profile. Only the URL is sent. Cookies and forms stay here.",site_key(url).unwrap().chars().take(64).collect::<String>());
+        let answer=Self::choose(hwnd,&heading,&[format!("Open in {}",mode.display_name()),if stay{"Open here instead"}else{"Keep current page"}.into(),"Cancel".into()]);
+        if answer!=1{return answer!=2}
+        let arg=match mode{Mode::Standard=>"--site-standard",Mode::Ultralight=>"--site-ultralight",Mode::Servo=>"--site-servo"};
+        if std::env::current_exe().and_then(|exe|std::process::Command::new(exe).arg(arg).arg(url).spawn()).is_err(){
+            Self::choose(hwnd,"Could not start that engine. Original tab kept.",&[]);
         }
-        let Some(key) = site_key(url) else {
-            return false;
-        };
-        let Some(&mode) = (*ptr).site_modes.get(&key) else {
-            return false;
-        };
-        if mode == (*ptr).streaming_engine_mode
-            || (mode == Mode::Standard && (*ptr).streaming_engine_mode == Mode::Ultralight)
-        {
-            return false;
-        }
-        let arg = match mode {
-            Mode::Standard => "--site-standard",
-            Mode::Ultralight => "--site-ultralight",
-            Mode::Servo => "--site-servo",
-        };
-        std::env::current_exe()
-            .and_then(|exe| std::process::Command::new(exe).arg(arg).arg(url).spawn())
-            .is_ok()
+        true
     }
 
     pub(super) unsafe fn engines(hwnd: HWND, ptr: *mut WindowContext) {
@@ -469,7 +456,7 @@ impl HostWindow {
             }
             if cfg.save(&paths.app_data_dir).is_ok() {
                 (*ptr).site_modes = cfg.site_modes;
-                Self::route_site(ptr, &url);
+                Self::route_site(hwnd,ptr, &url);
             }
         }
     }
@@ -921,7 +908,17 @@ impl HostWindow {
         if standard {
             rows.push(format!("Blocked in this tab · {count}"));
         }
-        let choice = Self::choose(hwnd, issue.unwrap_or(&origin), &rows);
+        let fallback=rows.len()+1;
+        let mut options=vec![];
+        if !private{
+           options=[Mode::Standard,Mode::Ultralight,Mode::Servo].into_iter().filter(|&mode|eligible((*ptr).streaming_engine_mode,mode,false,&url)).collect();
+           for m in &options{
+             let preferred=(*ptr).suggested(&url,private)==Some(*m);
+             rows.push(format!("{} in {}{}",if issue.is_some(){"Retry address"}else{"Reopen address"},m.display_name(),if preferred{" · remembered"}else{""}));
+           }
+        }
+        let heading=format!("{} · {}",(*ptr).engine_label(id),issue.unwrap_or(&origin));
+        let choice=Self::choose(hwnd,&heading,&rows);
         if !(*ptr)
             .tab_manager
             .borrow()
@@ -929,6 +926,10 @@ impl HostWindow {
             .is_some_and(|t| t.id == id && t.url == url)
         {
             return;
+        }
+        if let Some(&mode)=options.get(choice.wrapping_sub(fallback)){
+            Self::handoff(hwnd,ptr,&url,mode,false);
+            return
         }
         if choice == check {
             if let Ok(u) = url::Url::parse(&url) {
@@ -1011,4 +1012,73 @@ fn exact_filter_origin() {
         filter_origin("https://example.org")
     );
     assert!(filter_origin("file:///x").is_none())
+}
+fn eligible(current: Mode, target: Mode, private: bool, url: &str) -> bool {
+    !private
+        && current != target
+        && !(current == Mode::Ultralight && target == Mode::Standard)
+        && crate::app::application::valid_launch_url(url)
+        && site_key(url).is_some()
+        && url::Url::parse(url).is_ok_and(|u| u.username().is_empty() && u.password().is_none())
+}
+fn brief(mode: Mode) -> &'static str {
+    match mode {
+        Mode::Standard => "WebView2",
+        Mode::Ultralight => "Ultralight",
+        Mode::Servo => "Servo",
+    }
+}
+impl WindowContext {
+    fn suggested(&self, url: &str, private: bool) -> Option<Mode> {
+        if private || self.site_modes.is_empty() {
+            return None;
+        }
+        let m = *self.site_modes.get(&site_key(url)?)?;
+        eligible(self.streaming_engine_mode, m, private, url).then_some(m)
+    }
+    pub(super) fn engine_label(&self, id: usize) -> &'static str {
+        if matches!(self.webview.as_deref(),Some(BrowserEngine::Ultralight(e)) if e.is_media_tab(id))
+        {
+            "Servo"
+        } else {
+            brief(self.streaming_engine_mode)
+        }
+    }
+    pub(super) fn tab_badge(&self, t: &crate::tabs::Tab) -> String {
+        let now = self.engine_label(t.id);
+        if t.page_issue.is_some() && !t.is_private {
+            return format!("{now} · Retry via site panel");
+        }
+        if let Some(next) = self.suggested(&t.url, t.is_private) {
+            if brief(next) != now {
+                return format!("{now} → {}", brief(next));
+            }
+        }
+        now.into()
+    }
+}
+#[test]
+fn safe_handoff() {
+    for (a, b) in [
+        (Mode::Standard, Mode::Servo),
+        (Mode::Ultralight, Mode::Servo),
+        (Mode::Servo, Mode::Standard),
+    ] {
+        assert!(eligible(a, b, false, "https://a.test/a?q=1#x"));
+        for u in [
+            "file:///x",
+            "javascript:test",
+            "https://name@a.test",
+            "https://host:bad/",
+        ] {
+            assert!(!eligible(a, b, false, u))
+        }
+        assert!(!eligible(a, b, true, "https://a.test"));
+    }
+    assert!(!eligible(
+        Mode::Ultralight,
+        Mode::Standard,
+        false,
+        "https://a.test"
+    ));
 }

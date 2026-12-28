@@ -692,6 +692,7 @@ impl BrowserChrome {
         layout: &BrowserLayout,
         tabs: &[Tab],
         active_tab_id: Option<usize>,
+        engine_badge:&str,
         is_maximized: bool,
         dirty: RECT,
     ) {
@@ -908,7 +909,7 @@ impl BrowserChrome {
                                 self.theme.tab_text_inactive
                             },
                         );
-                        let title = if tab.is_private {format!("◆ Private · {}",tab.strip_title())}else{tab.strip_title().to_string()};
+                        let title=format!("{}{}{}",if tab.is_private{"◆ Private · "}else{""},if Some(tab.id)==active_tab_id{format!("{engine_badge} · ")}else{String::new()},tab.strip_title());
                         let right_text_limit = if tab.is_pinned {
                             if has_audio { tx + tw - 28 } else { tx + tw - 8 }
                         } else if has_audio {
@@ -1069,7 +1070,7 @@ impl BrowserChrome {
                         };
                         SetTextColor(mem_dc, text_color);
 
-                        let title = if tab.is_private {format!("◆ Private · {}",tab.strip_title())}else{tab.strip_title().to_string()};
+                        let title=format!("{}{}{}",if tab.is_private{"◆ Private · "}else{""},if Some(tab.id)==active_tab_id{format!("{engine_badge} · ")}else{String::new()},tab.strip_title());
 
                         let has_audio = tab.is_playing_audio || tab.is_muted;
                         let right_text_limit = if has_audio { tx + tw - 44 } else { tx + tw - 24 };

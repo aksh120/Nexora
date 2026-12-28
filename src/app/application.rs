@@ -47,7 +47,7 @@ impl ApplicationPaths {
         // Engine and settings tests navigate, save preferences and reset defaults.
         #[cfg(test)]
         let (app_data_dir, engine_data_dir) = {
-            let root = std::env::temp_dir().join(format!("nexora-tests-{}", std::process::id()));
+            let root = test_root();
             (root.join("config"), root.join("EngineData"))
         };
         let (app_data_dir,engine_data_dir) = if let Some(mode) = site_mode() {
@@ -218,4 +218,10 @@ impl Drop for Application {
             }
         }
     }
+}
+
+#[cfg(test)]
+pub(crate) fn test_root()->PathBuf{
+    static ROOT:std::sync::OnceLock<PathBuf>=std::sync::OnceLock::new();
+    ROOT.get_or_init(||std::env::temp_dir().join(format!("nexora-tests-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()))).clone()
 }

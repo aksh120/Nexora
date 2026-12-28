@@ -635,7 +635,7 @@ impl HostWindow {
 
                         let Some(active_id) = (*ptr).tab_manager.borrow().active_tab_id() else { return };
                         let Some(webview) = (*ptr).webview.clone() else { return };
-                        if Self::route_site(ptr, &dest_url) {
+                        if Self::route_site(hwnd_parent,ptr, &dest_url) {
                             if let (Some(chrome),Some(tab)) = (&(*ptr).chrome,(*ptr).tab_manager.borrow().get_active_tab()) { chrome.set_omnibox_text(&tab.url); }
                             return;
                         }
@@ -851,7 +851,8 @@ impl HostWindow {
                     if ps.rcPaint.top < top || ps.rcPaint.left < left {
                         if let Some(ref chrome) = ctx.chrome {
                             let tabs = ctx.tab_manager.borrow();
-                            chrome.render(hdc, &ctx.layout, tabs.tabs(), tabs.active_tab_id(), IsZoomed(hwnd).as_bool(), ps.rcPaint);
+                            let badge=tabs.get_active_tab().map(|t|ctx.tab_badge(t)).unwrap_or_default();
+                            chrome.render(hdc, &ctx.layout, tabs.tabs(), tabs.active_tab_id(),&badge, IsZoomed(hwnd).as_bool(), ps.rcPaint);
                         }
                     }
                 }
@@ -2019,7 +2020,8 @@ impl HostWindow {
                     if let Some((source_id, url)) = (*ptr).pending_links.pop_front() {
                         let private = if source_id == 0 { Some(false) } else { (*ptr).tab_manager.borrow().get_tab(source_id).map(|tab| tab.is_private) };
                         if let Some(private) = private {
-                            Self::open_tab_at(hwnd, ptr, private, url);
+                            let foreground=(*ptr).tab_manager.borrow().active_tab_id()==Some(source_id);
+                            if private||!foreground||!Self::route_site(hwnd,ptr,&url){Self::open_tab_at(hwnd, ptr, private, url);}
                         }
                     }
                 }
@@ -2238,6 +2240,7 @@ impl HostWindow {
             let ptr = GetWindowLongPtrW(hwnd,GWLP_USERDATA) as *mut WindowContext;
             if ptr.is_null() { return; }
             (*ptr).reset_loader(hwnd);
+            if let Some(t)=(*ptr).tab_manager.borrow_mut().get_tab_mut(tab){t.page_issue=Some(crate::tabs::tab::RENDERER_STOPPED);}
             (*ptr).tab_manager.borrow_mut().update_title(tab,"Could not open tab — Reload to retry");
             let _ = InvalidateRect(hwnd,None,false);
         }

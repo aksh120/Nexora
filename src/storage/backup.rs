@@ -144,7 +144,7 @@ mod tests {
 
     #[test]
     fn busy_profile_is_never_replaced() {
-        let root = std::env::temp_dir().join(format!("nexora-lock-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("nexora-lock-{}-{}", std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
         fs::create_dir_all(&root).unwrap();
         let db = root.join("profile.db");
         let bak = root.join("profile.db.bak");

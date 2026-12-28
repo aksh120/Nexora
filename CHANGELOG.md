@@ -9,6 +9,11 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.6.0] — Site engine handoff
+
+- Active tabs identify their renderer. The site panel shows the current engine, remembered choice and an option to reopen a public URL in another engine after confirmation.
+- Address entry and new-window links offer the remembered engine. In-page links and redirects stay in place and show the suggested renderer in the tab. Original tabs retain history and scroll. Only the address crosses profiles. Private tabs skip handoff and Option 1 excludes Standard.
+
 ## [0.5.5] — First launch and local statistics
 
 - Silent uninstall now honors --no-shortcuts and --no-reg for isolated installations.
