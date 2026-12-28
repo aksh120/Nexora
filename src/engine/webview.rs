@@ -9,6 +9,25 @@ use windows::Win32::System::WinRT::EventRegistrationToken;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::*;
 
+fn error_cause(code:&str)->&'static str{
+ let c=code.to_ascii_lowercase();
+ if ["certificate","cert_","tls","ssl"].iter().any(|v|c.contains(v)){"Certificate check failed. Verify the address and clock before retrying."}
+ else if ["dns","resolve","name_not"].iter().any(|v|c.contains(v)){"The site name could not be resolved."}
+ else if c.contains("block"){"The request was blocked. Check site protection."}
+ else if c.contains("offline")||c.contains("disconnected"){"Network disconnected."}
+ else if c.contains("crash")||c.contains("process"){"The renderer stopped. Reload to restart it."}
+ else{"Unable to connect"}
+}
+#[test]fn safe_error_links(){
+ let page=WebViewEngine::render_error_page("javascript:alert(1)","TLS<script>");
+ assert!(!page.contains("href=\"javascript:")&&!page.contains("TLS<script>"));
+ assert!(page.contains("Certificate check failed"));
+ let page=WebViewEngine::render_error_page("https://example.org/a?one=1&two=2","DNS");
+ assert!(page.contains("href=\"https://example.org/a?one=1&amp;two=2")&&page.contains("could not be resolved"));
+ assert!(error_cause("offline").contains("disconnected"));
+ assert!(error_cause("blocked").contains("blocked"));
+ assert!(error_cause("crash").contains("renderer"));
+}
 fn navigation_issue(code: COREWEBVIEW2_WEB_ERROR_STATUS) -> Option<&'static str> {
     match code {
         COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED => None,
@@ -1037,12 +1056,17 @@ impl WebViewEngine {
     /// replacing Microsoft Edge's built-in error UI.
     pub fn render_error_page(failed_url: &str, error_code: &str) -> String {
         let clean_url = failed_url.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
-        let clean_code = if error_code.is_empty() { "ERR_CONNECTION_FAILED" } else { error_code };
+        let raw=if error_code.is_empty(){"ERR_CONNECTION_FAILED"}else{error_code};
+        let clean_code=raw.replace('&',"&amp;").replace('<',"&lt;").replace('>',"&gt;");
+        let cause=error_cause(raw);
+        let retry=if url::Url::parse(failed_url).is_ok_and(|u|matches!(u.scheme(),"https"|"http")&&u.username().is_empty()&&u.password().is_none()){
+            format!(r#"<a class="btn btn-primary" href="{}">Try again</a>"#,clean_url.replace('"',"&quot;"))
+        }else{String::new()};
         let shared_css = crate::ui::design_system::DesignTokens::shared_css(
             crate::ui::design_system::DesignTokens::current_is_dark(),
         );
         let offline_icon = crate::ui::icons::LucideIcon::WifiOff.to_svg(16, 1.5, "currentColor");
-        let retry_icon = crate::ui::icons::LucideIcon::RotateCw.to_svg(16, 1.5, "currentColor");
+
 
         format!(
             r#"<!DOCTYPE html>
@@ -1145,7 +1169,7 @@ impl WebViewEngine {
         <div class="error-header">
             <div class="icon-wrap">{offline_icon}</div>
             <div>
-                <div class="title">Unable to Connect</div>
+                <div class="title">{cause}</div>
                 <div class="badge num" style="margin-top: 6px; font-family: var(--font-mono);">{clean_code}</div>
             </div>
         </div>
@@ -1161,14 +1185,11 @@ impl WebViewEngine {
             </div>
             <div class="checklist-item">
                 <div class="bullet"></div>
-                <div>Ensure your local firewall or proxy permits outbound traffic</div>
+                <div>Open the address bar site panel for DNS diagnostics and filtering details.</div>
             </div>
         </div>
         <div class="actions">
-            <button class="btn btn-primary" onclick="window.location.reload()">
-                {retry_icon}
-                Try Again
-            </button>
+            {retry}
             <button class="btn btn-ghost" onclick="window.location.href='nexora://home'">
                 Nexora Home
             </button>
@@ -1822,6 +1843,9 @@ impl WebViewEngine {
                             }
                             let (should_block, _) = adblock.should_block(&url_str);
                             if should_block {
+                                if !ptr.is_null(){if let Ok(mut tabs)=(*ptr).tab_manager.try_borrow_mut(){
+                                    if let Some(t)=tabs.get_tab_mut(tab_id){t.blocked_count=t.blocked_count.saturating_add(1);}
+                                }}
                                 let reason = windows::core::HSTRING::from("Blocked by Nexora AdBlock");
                                 let headers = windows::core::HSTRING::from("Content-Type: text/plain\r\n");
                                 if let Ok(resp) = env_for_adblock.CreateWebResourceResponse(

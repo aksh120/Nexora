@@ -439,7 +439,7 @@ pub fn pump_messages_for(duration: Duration) {
 }
 
 impl BenchmarkFixtureServer {
-    fn wait(&self, name: &str, seconds: u64) -> Option<Vec<f64>> {
+    pub(super) fn wait(&self, name: &str, seconds: u64) -> Option<Vec<f64>> {
         let deadline = Instant::now() + Duration::from_secs(seconds);
         loop {
             if let Some(v) = self.events.lock().unwrap().remove(name) { return Some(v); }

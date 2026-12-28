@@ -171,7 +171,9 @@ pub fn run_acceptance_suite(out_path: &Path) -> Result<AcceptanceReport> {
     )?);
     win1.set_webview(eng1.clone());
     win1.show();
-    pump_messages_for(Duration::from_millis(800));
+    win1.show();
+    let ready=srv.wait("ready-article",20);
+    notes.push(format!("Article ready {ready:?}"));
 
     // Phase 3: fine trackpad delta (delta = 10 x 6) + WM_MOUSEHWHEEL + play-intent gating
     if let Some(vp) = find_ul_vp(win1.hwnd()) {
@@ -251,20 +253,16 @@ pub fn run_acceptance_suite(out_path: &Path) -> Result<AcceptanceReport> {
     let _ = eng1.create_tab_view(t_iss, &format!("{}/issues", base), bounds, true);
     let _ = eng1.switch_to_tab(t_iss, bounds);
     let _ = tabs1.borrow_mut().switch_tab(t_iss);
-    pump_messages_for(Duration::from_millis(500));
-    let _ = eng1.execute_script_tab(t_iss, "window.scrollTo(0, 620);");
-    if let Some(t) = tabs1.borrow_mut().get_tab_mut(t_iss) {
-        t.push_history(&format!("{}/issues", base));
-        t.update_scroll(0, 620);
-    }
-    let _ = eng1.navigate_tab(t_iss, &format!("{}/issues/42", base));
-    if let Some(t) = tabs1.borrow_mut().get_tab_mut(t_iss) {
-        t.push_history(&format!("{}/issues/42", base));
-    }
-    pump_messages_for(Duration::from_millis(400));
-    let back_ok1 = eng1.go_back_tab(t_iss).unwrap_or(false);
-    pump_messages_for(Duration::from_millis(450));
-    let phase2_option1_issues_back_scroll = back_ok1;
+
+    let list=srv.wait("ready-issues",15);
+    eng1.execute_script_tab(t_iss,"window.scrollTo(0,620); requestAnimationFrame(()=>reportProbe('scrolled',scrollY));")?;
+    let before=srv.wait("scrolled",5).and_then(|v|v.first().copied());
+    eng1.navigate_tab(t_iss,&format!("{base}/issues/42"))?;
+    let detail=srv.wait("ready-issues-42",15);
+    let back_ok1=eng1.go_back_tab(t_iss)?;
+    let after=srv.wait("ready-issues",15).and_then(|v|v.first().copied());
+    let phase2_option1_issues_back_scroll=list.is_some()&&detail.is_some()&&back_ok1&&before.zip(after).is_some_and(|(a,b)|a>0.&&(a-b).abs()<3.);
+    notes.push(format!("List {list:?} detail {detail:?} back {back_ok1} scroll {before:?} -> {after:?}"));
 
     // Wait > 1200ms idle threshold so Ultralight drops render cadence from 16ms -> 100ms
     pump_messages_for(Duration::from_millis(1600));
@@ -289,6 +287,9 @@ pub fn run_acceptance_suite(out_path: &Path) -> Result<AcceptanceReport> {
     // =========================================================================
     // Option 2 (Servo): Phases 2, 4, and 5
     // =========================================================================
+    // Separate the two engines' identically named readiness events.
+    let srv = BenchmarkFixtureServer::start()?;
+    let base = srv.base_url.clone();
     let tabs2 = Rc::new(RefCell::new(TabManager::new()));
     let s1 = tabs2.borrow_mut().create_tab(&format!("{}/shorts/1", base), Some("Servo Video"));
     let s2_slow = tabs2.borrow_mut().create_tab(&format!("{}/slow", base), Some("Slow Site"));
@@ -322,16 +323,30 @@ pub fn run_acceptance_suite(out_path: &Path) -> Result<AcceptanceReport> {
     pump_messages_for(Duration::from_millis(2200));
 
     // Phase 2 Servo: mute + zoom + reload + back/forward
-    eng2.set_tab_muted(s1, true);
-    let _ = eng2.set_tab_zoom(s1, 1.4);
-    let _ = eng2.reload_tab(s1);
-    pump_messages_for(Duration::from_millis(1000));
-    let _ = eng2.navigate_tab(s1, &format!("{}/shorts/2", base));
-    pump_messages_for(Duration::from_millis(900));
-    let servo_back_ok = eng2.go_back_tab(s1).unwrap_or(false);
-    pump_messages_for(Duration::from_millis(600));
-    let phase2_option2_mute_zoom_back_forward =
-        eng2.is_tab_muted(s1) && (eng2.get_tab_zoom(s1) - 1.4).abs() < 0.05 && servo_back_ok;
+
+    let _=srv.wait("ready-shorts-1",15);
+    eng2.set_tab_muted(s1,true);
+    if let Some(t)=tabs2.borrow_mut().get_tab_mut(s1){
+        t.is_muted=true;t.set_zoom(1.4);
+        crate::storage::ZoomManager::remember(t,1.4);
+    }
+    eng2.set_tab_zoom(s1,1.4)?;
+    eng2.reload_tab(s1)?;
+    let reload=srv.wait("ready-shorts-1",15);
+    eng2.navigate_tab(s1,&format!("{base}/shorts/2"))?;
+    let next=srv.wait("ready-shorts-2",15);
+    let wait_until=|predicate:&dyn Fn()->bool|{
+        let start=Instant::now();
+        while !predicate()&&start.elapsed()<Duration::from_secs(6){pump_messages_for(Duration::from_millis(16));}
+    };
+    wait_until(&||eng2.can_go_back_tab(s1));
+    let back=eng2.go_back_tab(s1)?&&srv.wait("ready-shorts-1",15).is_some();
+    wait_until(&||eng2.can_go_forward_tab(s1));
+    let forward=eng2.go_forward_tab(s1)?&&srv.wait("ready-shorts-2",15).is_some();
+    let muted=eng2.is_tab_muted(s1);
+    let zoom=eng2.get_tab_zoom(s1);
+    notes.push(format!("Servo reload {reload:?} next {next:?} back {back} forward {forward} mute {muted} zoom {zoom}"));
+    let phase2_option2_mute_zoom_back_forward=reload.is_some()&&next.is_some()&&back&&forward&&muted&&(zoom-1.4).abs()<0.05;
 
     // Phase 4 Servo: shared profile vs private tab + Phase 5 slow site + crash recovery
     let _ = eng2.create_tab_view(s2_slow, &format!("{}/slow", base), bounds, false);
@@ -366,9 +381,15 @@ pub fn run_acceptance_suite(out_path: &Path) -> Result<AcceptanceReport> {
             let _ = sv.create_tab_view_with_privacy(s3_reopen, &format!("{}/storage_test", base), bounds, false, false);
             let s3_reopen_loaded = wait_for_storage_ready(s3_reopen);
             let reopened_val = sv.eval_tab_json(s3_reopen, "return localStorage.getItem('nexora_phase4');").unwrap_or_default();
-            let priv_val = sv.eval_tab_json(s4_priv, "return localStorage.getItem('nexora_phase4');").unwrap_or_default();
+            let mut priv_val=String::new();
+            for _ in 0..15 {
+                if let Some(value)=sv.eval_tab_json(s4_priv,"return localStorage.getItem('nexora_phase4');"){
+                    if !value.is_empty(){priv_val=value;break}
+                }
+                pump_messages_for(Duration::from_millis(200));
+            }
             let storage_persisted = s3_loaded && s3_reopen_loaded && reopened_val.contains("persisted_ok");
-            let priv_isolated = s4_loaded && !priv_val.contains("persisted_ok");
+            let priv_isolated = s4_loaded && serde_json::from_str::<serde_json::Value>(&priv_val).is_ok_and(|v|v.get("value").is_some_and(|v|v.is_null()));
             let reopen_href = sv.eval_tab_json(s3_reopen, "return location.href;").unwrap_or_default();
             notes.push(format!(
                 "Option2 Phase4 profile persistence: s3_loaded={}, s3_reopen={}, s4_loaded={}, persisted={} ({}), priv_isolated={} ({}) [reopen_health={:?}, reopen_pid={:?}, reopen_href={}]",
@@ -540,4 +561,10 @@ pub fn run_acceptance_suite(out_path: &Path) -> Result<AcceptanceReport> {
         .map_err(|e| crate::core::error::NexoraError::Other(format!("JSON error: {}", e)))?;
     std::fs::write(out_path, json)?;
     Ok(report)
+}
+
+#[test]
+#[ignore="Runs real test renderers and terminates its own fixture process"]
+fn phase3_recovery(){
+ assert!(run_acceptance_suite(std::path::Path::new("target/check53.json")).unwrap().all_passed)
 }

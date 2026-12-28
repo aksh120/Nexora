@@ -864,48 +864,151 @@ fn restore_consumes_matching_window_only() {
     save_collection(WINDOWS,&[]);
 }
 
-pub(crate) fn filter_origin(url:&str)->Option<String>{
- let u=url::Url::parse(url).ok()?;
- matches!(u.scheme(),"https"|"http").then(||u.origin().ascii_serialization())
+pub(crate) fn filter_origin(url: &str) -> Option<String> {
+    let u = url::Url::parse(url).ok()?;
+    matches!(u.scheme(), "https" | "http").then(|| u.origin().ascii_serialization())
 }
 
-impl HostWindow{
- pub(super) unsafe fn site_panel(hwnd:HWND,ptr:*mut WindowContext){
- let Some((url,private,zoom,id))=(*ptr).tab_manager.borrow().get_active_tab().map(|t|(t.url.clone(),t.is_private,t.zoom_factor,t.id))else{return};
- let Some(origin)=filter_origin(&url) else{Self::choose(hwnd,"Open a website for site controls",&[]);return};
- let standard=matches!((*ptr).webview.as_deref(),Some(BrowserEngine::WebView2(_)));
- let excluded=(*ptr).filter_exceptions.contains(&origin);
- let mut rows=vec![format!("Zoom in · {:.0}%",zoom*100.),"Zoom out".into(),"Reset zoom".into(),"Stored data · Show storage estimate".into()];
- if !private{
- rows.push("Compatibility · Choose engine".into());
- if standard{
- rows.push("Permissions".into());
- rows.push(if excluded{"Restore filtering"}else{"Disable filtering for this origin"}.into());
- }else{rows.push("Permissions and filtering require Standard".into())}
- }else{rows.push("Private · Site changes are not saved".into())}
- let choice=Self::choose(hwnd,&origin,&rows);
- if !(*ptr).tab_manager.borrow().get_active_tab().is_some_and(|t|t.id==id&&t.url==url){return}
- match choice{
- 1|2=>Self::apply_zoom_step(hwnd,ptr,choice==1),
- 3=>Self::reset_zoom(hwnd,ptr),
- 4=>if let Some(engine)=&(*ptr).webview{
- let _=engine.execute_script("void(async()=>{try{const s=await navigator.storage.estimate();alert(location.origin+' uses approximately '+Math.ceil(s.usage/1024)+' KiB of site storage.')}catch(e){alert('Site storage estimates are unavailable.')}})()");
- },
- 5 if !private=>Self::engines(hwnd,ptr),
- 6 if !private&&standard=>Self::show_permissions_menu(hwnd,ptr),
- 7 if !private&&standard=>{
- if let Ok(paths)=crate::app::application::ApplicationPaths::resolve(){
- let mut cfg=crate::app::config::NexoraConfig::load_or_default(&paths.app_data_dir);
- if excluded{cfg.filter_exceptions.remove(&origin);}else{cfg.filter_exceptions.insert(origin);}
- if cfg.save(&paths.app_data_dir).is_ok(){(*ptr).filter_exceptions=cfg.filter_exceptions;Self::choose(hwnd,"Reload to apply filtering changes",&[]);}else{Self::choose(hwnd,"Unable to save site exception",&[]);}
- }
- },
- _=>{}
- }
- }
+impl HostWindow {
+    pub(super) unsafe fn site_panel(hwnd: HWND, ptr: *mut WindowContext) {
+        let Some((url, private, zoom, id)) = (*ptr)
+            .tab_manager
+            .borrow()
+            .get_active_tab()
+            .map(|t| (t.url.clone(), t.is_private, t.zoom_factor, t.id))
+        else {
+            return;
+        };
+        let Some(origin) = filter_origin(&url) else {
+            Self::choose(hwnd, "Open a website for site controls", &[]);
+            return;
+        };
+        let standard = matches!((*ptr).webview.as_deref(), Some(BrowserEngine::WebView2(_)));
+        let excluded = (*ptr).filter_exceptions.contains(&origin);
+        let mut rows = vec![
+            format!("Zoom in · {:.0}%", zoom * 100.),
+            "Zoom out".into(),
+            "Reset zoom".into(),
+            "Stored data · Show storage estimate".into(),
+        ];
+        if !private {
+            rows.push("Compatibility · Choose engine".into());
+            if standard {
+                rows.push("Permissions".into());
+                rows.push(
+                    if excluded {
+                        "Restore filtering"
+                    } else {
+                        "Disable filtering for this origin"
+                    }
+                    .into(),
+                );
+            } else {
+                rows.push("Permissions and filtering require Standard".into())
+            }
+        } else {
+            rows.push("Private · Site changes are not saved".into())
+        }
+        let check = rows.len() + 1;
+        let (issue, count) = (*ptr)
+            .tab_manager
+            .borrow()
+            .get_tab(id)
+            .map(|t| (t.page_issue, t.blocked_count))
+            .unwrap_or_default();
+        rows.push("Check DNS for this host".into());
+        rows.push("Reload / recover tab".into());
+        if standard {
+            rows.push(format!("Blocked in this tab · {count}"));
+        }
+        let choice = Self::choose(hwnd, issue.unwrap_or(&origin), &rows);
+        if !(*ptr)
+            .tab_manager
+            .borrow()
+            .get_active_tab()
+            .is_some_and(|t| t.id == id && t.url == url)
+        {
+            return;
+        }
+        if choice == check {
+            if let Ok(u) = url::Url::parse(&url) {
+                if let Some(host) = u.host_str().map(str::to_owned) {
+                    std::thread::spawn(move || {
+                        use std::net::ToSocketAddrs;
+                        use windows::Win32::UI::WindowsAndMessaging::*;
+                        let result = if (host.as_str(), 443)
+                            .to_socket_addrs()
+                            .is_ok_and(|mut a| a.next().is_some())
+                        {
+                            "The host resolves. This does not confirm connectivity or certificate trust."
+                        } else {
+                            "Name lookup failed. Check spelling, the network and DNS settings."
+                        };
+                        MessageBoxW(
+                            HWND::default(),
+                            &windows::core::HSTRING::from(result),
+                            &windows::core::HSTRING::from(format!("DNS · {host}")),
+                            MB_OK,
+                        );
+                    });
+                }
+            }
+            return;
+        }
+        if choice == check + 1 {
+            if let Some(e) = &(*ptr).webview {
+                let _ = e.reload_tab(id);
+            }
+            return;
+        }
+        if standard && choice == check + 2 {
+            Self::choose(
+                hwnd,
+                "Ad or tracker rules matched. Use site filtering controls to troubleshoot.",
+                &[],
+            );
+            return;
+        }
+        match choice {
+            1 | 2 => Self::apply_zoom_step(hwnd, ptr, choice == 1),
+            3 => Self::reset_zoom(hwnd, ptr),
+            4 => {
+                if let Some(engine) = &(*ptr).webview {
+                    let _=engine.execute_script("void(async()=>{try{const s=await navigator.storage.estimate();alert(location.origin+' uses approximately '+Math.ceil(s.usage/1024)+' KiB of site storage.')}catch(e){alert('Site storage estimates are unavailable.')}})()");
+                }
+            }
+            5 if !private => Self::engines(hwnd, ptr),
+            6 if !private && standard => Self::show_permissions_menu(hwnd, ptr),
+            7 if !private && standard => {
+                if let Ok(paths) = crate::app::application::ApplicationPaths::resolve() {
+                    let mut cfg =
+                        crate::app::config::NexoraConfig::load_or_default(&paths.app_data_dir);
+                    if excluded {
+                        cfg.filter_exceptions.remove(&origin);
+                    } else {
+                        cfg.filter_exceptions.insert(origin);
+                    }
+                    if cfg.save(&paths.app_data_dir).is_ok() {
+                        (*ptr).filter_exceptions = cfg.filter_exceptions;
+                        Self::choose(hwnd, "Reload to apply filtering changes", &[]);
+                    } else {
+                        Self::choose(hwnd, "Unable to save site exception", &[]);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
 }
-#[test]fn exact_filter_origin(){
- assert_eq!(filter_origin("https://Example.org:443/p").as_deref(),Some("https://example.org"));
- assert_ne!(filter_origin("https://example.org:444"),filter_origin("https://example.org"));
- assert!(filter_origin("file:///x").is_none())
+#[test]
+fn exact_filter_origin() {
+    assert_eq!(
+        filter_origin("https://Example.org:443/p").as_deref(),
+        Some("https://example.org")
+    );
+    assert_ne!(
+        filter_origin("https://example.org:444"),
+        filter_origin("https://example.org")
+    );
+    assert!(filter_origin("file:///x").is_none())
 }

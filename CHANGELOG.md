@@ -9,6 +9,11 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.5.3] — Page errors and recovery
+
+- The site panel offers an on-demand host lookup, reload and renderer recovery. Standard shows a per-tab count of requests blocked by filter rules.
+- Nexora error pages explain common network and certificate failures and link back to valid web destinations. Standard and Servo retain runtime error pages and trust warnings for network failures.
+
 ## [0.5.2] — Site controls and filter lists
 
 - Open the site panel from the address bar for zoom, a storage estimate where available, and engine selection. Standard also supports permissions and per-origin filtering exceptions. Private tabs have a distinct label and ignore public filtering exceptions.
