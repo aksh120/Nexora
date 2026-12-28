@@ -544,6 +544,7 @@ pub fn enqueue_history_visit(url: &str, title: &str) {
     if trimmed.is_empty() || trimmed == "about:blank" || trimmed.starts_with("nexora://") {
         return;
     }
+    crate::diagnostics::stats::visit();
     let task = crate::storage::batch_writer::DbWriteTask::AddVisit {
         url: trimmed.to_string(),
         title: title.to_string(),

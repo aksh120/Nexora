@@ -144,6 +144,10 @@ pub struct NexoraConfig {
     pub ad_block_enabled: bool,
     pub tracker_protection_enabled: bool,
     #[serde(default)]
+    pub setup_pending:bool,
+    #[serde(default)]
+    pub local_statistics:bool,
+    #[serde(default)]
     pub filter_exceptions: std::collections::BTreeSet<String>,
     #[serde(default)]
     pub site_modes: std::collections::BTreeMap<String,StreamingEngineMode>,
@@ -175,6 +179,7 @@ impl Default for NexoraConfig {
             media_cache_limit_mb: 128,
             ad_block_enabled: true,
             tracker_protection_enabled: true,
+            setup_pending:false,local_statistics:false,
             filter_exceptions: Default::default(),
             site_modes: Default::default(),
             streaming_engine_mode: StreamingEngineMode::Standard,
@@ -204,7 +209,8 @@ impl NexoraConfig {
                 }
             }
         }
-        let config = Self::default();
+        let mut config = Self::default();
+        config.setup_pending=!config_file.exists();
         let _ = config.save(config_dir);
         log::info!("Initialized default configuration at {:?}", config_file);
         config
@@ -283,4 +289,15 @@ fn config_retries_after_replace_failure() {
     let _:NexoraConfig=serde_json::from_slice(&fs::read(dir.join("config.json")).unwrap()).unwrap();
     fs::remove_file(dir.join("config.json")).unwrap();
     fs::remove_dir(dir).unwrap();
+}
+
+#[test]
+fn existing_profiles_skip_setup(){
+ let mut settings=serde_json::to_value(NexoraConfig::default()).unwrap();
+ let o=settings.as_object_mut().unwrap();
+ o.remove("local_statistics");o.remove("setup_pending");
+ o.insert("default_search_engine".into(),"Bing".into());
+ let cfg:NexoraConfig=serde_json::from_value(settings).unwrap();
+ assert!(!cfg.setup_pending&&!cfg.local_statistics);
+ assert_eq!(cfg.default_search_engine,"Bing");
 }

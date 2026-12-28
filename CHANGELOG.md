@@ -9,6 +9,12 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.5.5] — First launch and local statistics
+
+- Silent uninstall now honors --no-shortcuts and --no-reg for isolated installations.
+- New profiles get skippable Home setup for appearance, engine, tracking protection and optional session counters, with directions for importing a backup. Existing profiles keep their choices.
+- In Settings → Privacy & Security, turn on local statistics, show or clear counts for visits, blocked resources and download starts. Counts exclude private records, stay in memory and reset on exit or disable. The current memory reading includes the entire process tree. Filtering and download counts require Standard.
+
 ## [0.5.4] — Bookmarks and profile transfer
 
 - Servo restores the requested internal page if startup lands on a blank document.

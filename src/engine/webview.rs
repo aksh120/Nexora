@@ -1844,7 +1844,7 @@ impl WebViewEngine {
                             let (should_block, _) = adblock.should_block(&url_str);
                             if should_block {
                                 if !ptr.is_null(){if let Ok(mut tabs)=(*ptr).tab_manager.try_borrow_mut(){
-                                    if let Some(t)=tabs.get_tab_mut(tab_id){t.blocked_count=t.blocked_count.saturating_add(1);}
+                                    if let Some(t)=tabs.get_tab_mut(tab_id){if !t.is_private{crate::diagnostics::stats::block();}t.blocked_count=t.blocked_count.saturating_add(1);}
                                 }}
                                 let reason = windows::core::HSTRING::from("Blocked by Nexora AdBlock");
                                 let headers = windows::core::HSTRING::from("Content-Type: text/plain\r\n");
@@ -2108,6 +2108,34 @@ impl WebViewEngine {
                         }
                     }
                 }
+                "session_statistics"|"welcome" => unsafe{
+                    use windows::Win32::UI::WindowsAndMessaging::*;
+                    let p=GetWindowLongPtrW(hwnd,GWLP_USERDATA) as *mut crate::browser::host_window::WindowContext;
+                    if p.is_null(){return}
+                    let Some(e)=&(*p).webview else{return};
+                    let setup=payload.action=="welcome";
+                    if !(*p).tab_manager.borrow().get_tab(tab_id).is_some_and(|t|!t.is_private&&if setup{matches!(t.url.trim_end_matches('/'),"nexora://home"|"nexora://newtab")}else{t.url.trim_end_matches('/')=="nexora://settings"}){return}
+                    if setup{
+                        let Ok(paths)=crate::app::application::ApplicationPaths::resolve()else{return};
+                        let mut cfg=crate::app::config::NexoraConfig::load_or_default(&paths.app_data_dir);
+                        if !cfg.setup_pending{return}
+                        if let Some(v)=payload.value{
+                            cfg.theme=match v["theme"].as_str(){Some("Dark")=>crate::app::config::ThemeMode::Dark,Some("Light")=>crate::app::config::ThemeMode::Light,_=>crate::app::config::ThemeMode::System};
+                            if let Ok(mode)=serde_json::from_value(v["engine"].clone()){cfg.streaming_engine_mode=mode}
+                            cfg.tracker_protection_enabled=v["tracking"].as_bool().unwrap_or(true);
+                            cfg.local_statistics=v["stats"].as_bool().unwrap_or(false);
+                        }
+                        cfg.setup_pending=false;
+                        if cfg.save(&paths.app_data_dir).is_ok(){
+                            crate::diagnostics::stats::enable(cfg.local_statistics);
+                            let _=e.execute_script_tab(tab_id,"document.getElementById('welcome').remove()");
+                        }else{let _=e.execute_script_tab(tab_id,"alert('Setup could not be saved. Retry or close this tab.')");}
+                    }else{
+                        if payload.command.as_deref()==Some("clear"){crate::diagnostics::stats::clear()}
+                        let report=serde_json::to_string(&crate::diagnostics::stats::report()).unwrap();
+                        let _=e.execute_script_tab(tab_id,&format!("document.getElementById('counts').textContent={report}"));
+                    }
+                },
                 "local_search" => unsafe {
                     use windows::Win32::UI::WindowsAndMessaging::*;
                     let p=GetWindowLongPtrW(hwnd,GWLP_USERDATA) as *mut crate::browser::host_window::WindowContext;
@@ -2567,6 +2595,7 @@ impl WebViewEngine {
                     config.suspension_timeout_minutes = (n as u32).clamp(1, 120);
                 }
             }
+            "local_statistics"=>config.local_statistics=val.as_bool().unwrap_or(false),
             "ad_block_enabled" => {
                 if let Some(b) = val.as_bool() {
                     config.ad_block_enabled = b;
@@ -2648,6 +2677,7 @@ impl WebViewEngine {
             log::info!("[Settings IPC] Successfully persisted '{}' = {:?} to config.json", key, val);
         }
 
+        if key=="local_statistics"{crate::diagnostics::stats::enable(config.local_statistics);}
         // Dynamically update live WindowContext
         let ptr = unsafe {
             windows::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(

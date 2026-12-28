@@ -21,6 +21,7 @@ impl SettingsUi {
 
         let hw_accel_checked = if config.hardware_acceleration { "checked" } else { "" };
         let smart_susp_checked = if config.smart_suspension { "checked" } else { "" };
+        let stats_checked=if config.local_statistics{"checked"}else{""};
         let adblock_checked = if config.ad_block_enabled { "checked" } else { "" };
         let tracker_checked = if config.tracker_protection_enabled { "checked" } else { "" };
         let vertical_tabs_checked = if config.vertical_tabs { "checked" } else { "" };
@@ -454,6 +455,16 @@ impl SettingsUi {
                     <p class="category-desc">Manage ad blocking, tracker protection, and local browsing data</p>
 
                     <div class="card">
+                        <div class="setting-row">
+                            <div class="setting-info">
+                                <div class="setting-title">Local session statistics</div>
+                                <div class="setting-desc">Regular browsing only. Turning off or exiting clears the counts. Filtering and downloads require Standard.</div>
+                                <input aria-label="Enable session statistics" type="checkbox" {stats_checked} onchange="saveSetting('local_statistics',this.checked)">
+                                <button class="btn" onclick="stats('refresh')">Show</button>
+                                <button class="btn" onclick="stats('clear')">Clear</button>
+                                <p id="counts" role="status"></p>
+                            </div>
+                        </div>
                         <div class="setting-row">
                             <div class="setting-info">
                                 <div class="setting-title">Ad Blocker</div>
@@ -1018,6 +1029,7 @@ impl SettingsUi {
                 showToast('Review the new rules and apply to save.');
             }} catch(e) {{showToast('Cannot read lists. Check the 1 MiB limit.');}}
         }}
+        function stats(command) {{window.chrome.webview.postMessage(JSON.stringify({{action:'session_statistics',command}}));}}
         function saveCustomAdblockRules() {{
             const text = document.getElementById('custom-adblock-rules').value;
             if (window.chrome && window.chrome.webview) {{

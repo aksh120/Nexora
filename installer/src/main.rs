@@ -515,8 +515,9 @@ fn install_engine(
     Ok(())
 }
 
-fn perform_uninstall(install_dir: &Path, progress_callback: &mut dyn FnMut(i32, &str)) {
+fn perform_uninstall(install_dir: &Path, shortcuts: bool, registry: bool, progress_callback: &mut dyn FnMut(i32, &str)) {
     progress_callback(15, "Closing running Nexora processes");
+    if shortcuts {
     progress_callback(40, "Removing shortcuts");
     if let Some(desktop_lnk) = get_desktop_shortcut_path() {
         let _ = fs::remove_file(desktop_lnk);
@@ -525,11 +526,14 @@ fn perform_uninstall(install_dir: &Path, progress_callback: &mut dyn FnMut(i32, 
         let _ = fs::remove_file(start_lnk);
     }
 
+    }
+    if registry {
     progress_callback(68, "Removing Windows registry entries");
     reg_delete("HKCU", "Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\Nexora.exe");
     reg_delete("HKCU", "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Nexora");
     reg_delete("HKCU", "Software\\Classes\\nexora");
 
+    }
     progress_callback(90, "Scheduling installation folder cleanup");
     // Only remove packaged paths. Never recursively delete a chosen install folder.
     let Ok(mut archive) = zip::ZipArchive::new(Cursor::new(PAYLOAD_ZIP)) else { return };
@@ -1153,7 +1157,7 @@ unsafe extern "system" fn uninstaller_wnd_proc(
                         let _ = EnableWindow(st.btn_cancel, BOOL(1));
                         return LRESULT(0);
                     }
-                    perform_uninstall(&st.install_dir, &mut cb);
+                    perform_uninstall(&st.install_dir, true, true, &mut cb);
                     IS_BUSY.store(false, Ordering::SeqCst);
                     IS_FINISHED.store(true, Ordering::SeqCst);
                     let _ = EnableWindow(st.btn_primary, BOOL(1));
@@ -1548,7 +1552,7 @@ fn main() {
             let mut silent_cb = |pct: i32, text: &str| {
                 println!("[{:>3}%] {}", pct, text);
             };
-            perform_uninstall(&dir, &mut silent_cb);
+            perform_uninstall(&dir, !no_shortcuts, !no_reg, &mut silent_cb);
         } else {
             let _ = run_uninstaller_gui(dir, None, false);
         }

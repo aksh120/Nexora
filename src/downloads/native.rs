@@ -41,6 +41,7 @@ impl Transfers {
                 let path = PathBuf::from(take_pwstr(path));
                 let mut total = -1;
                 let _ = op.TotalBytesToReceive(&mut total);
+                crate::diagnostics::stats::download();
                 let id = owner.manager.start_download("",path,total);
                 owner.live.borrow_mut().insert(id,op.clone());
                 let changed = Rc::downgrade(&owner);

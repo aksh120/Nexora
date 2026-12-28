@@ -920,6 +920,109 @@ mod tests {
 
     #[test]
     #[ignore = "requires an unobstructed Windows desktop"]
+    fn home_first_run() {
+        let mode=match std::env::var("NEXORA_TEST_ENGINE").as_deref() {
+            Ok("ultralight")=>StreamingEngineMode::Ultralight,
+            Ok("servo")=>StreamingEngineMode::Servo,
+            _=>StreamingEngineMode::Standard,
+        };
+        let url="nexora://home";
+        let tabs=Rc::new(RefCell::new(TabManager::new()));
+        let id=tabs.borrow_mut().create_tab(url,None);
+        let win=HostWindow::new("Nexora settings test",850,600,ThemePalette::dark(),url,"Google",tabs.clone(),true,10,mode).unwrap();
+        win.init_chrome().unwrap();
+        let paths=ApplicationPaths::resolve().unwrap();
+        let engine=Rc::new(BrowserEngine::new_for_mode(mode,win.hwnd(),&paths.engine_data_dir,url,RECT{left:0,top:80,right:850,bottom:600}).unwrap());
+        win.set_webview(engine.clone());
+        win.show();
+
+        let mut ok=false;
+        for _ in 0..45{
+            pump_messages_for(Duration::from_millis(400));
+            let _=engine.execute_script_tab(id,r#"if(window.finishSetup && !window.done){
+                window.done=true;
+                document.getElementById('stats').checked=true;
+                finishSetup(true);
+            }"#);
+            if {let cfg=crate::app::config::NexoraConfig::load_or_default(&paths.app_data_dir);!cfg.setup_pending&&cfg.local_statistics}{ok=true;break}
+        }
+        engine.close_tab_view(id);
+        unsafe{DestroyWindow(win.hwnd()).unwrap();}
+        assert!(ok,"in-page check failed for nexora://home");
+    }
+
+    #[test]
+    #[ignore = "requires an unobstructed Windows desktop"]
+    fn home_skip_setup() {
+        let mode=match std::env::var("NEXORA_TEST_ENGINE").as_deref() {
+            Ok("ultralight")=>StreamingEngineMode::Ultralight,
+            Ok("servo")=>StreamingEngineMode::Servo,
+            _=>StreamingEngineMode::Standard,
+        };
+        let url="nexora://home";
+        let tabs=Rc::new(RefCell::new(TabManager::new()));
+        let id=tabs.borrow_mut().create_tab(url,None);
+        let win=HostWindow::new("Nexora settings test",850,600,ThemePalette::dark(),url,"Google",tabs.clone(),true,10,mode).unwrap();
+        win.init_chrome().unwrap();
+        let paths=ApplicationPaths::resolve().unwrap();
+        let engine=Rc::new(BrowserEngine::new_for_mode(mode,win.hwnd(),&paths.engine_data_dir,url,RECT{left:0,top:80,right:850,bottom:600}).unwrap());
+        win.set_webview(engine.clone());
+        win.show();
+
+        let mut ok=false;
+        for _ in 0..45{
+            pump_messages_for(Duration::from_millis(400));
+            let _=engine.execute_script_tab(id,r#"if(window.finishSetup && !window.done){window.done=true;finishSetup(false)}"#);
+            if {let cfg=crate::app::config::NexoraConfig::load_or_default(&paths.app_data_dir);!cfg.setup_pending&&!cfg.local_statistics}{ok=true;break}
+        }
+        engine.close_tab_view(id);
+        unsafe{DestroyWindow(win.hwnd()).unwrap();}
+        assert!(ok,"in-page check failed for nexora://home");
+    }
+
+    #[test]
+    #[ignore = "requires an unobstructed Windows desktop"]
+    fn settings_session_counts() {
+        let mode=match std::env::var("NEXORA_TEST_ENGINE").as_deref() {
+            Ok("ultralight")=>StreamingEngineMode::Ultralight,
+            Ok("servo")=>StreamingEngineMode::Servo,
+            _=>StreamingEngineMode::Standard,
+        };
+        let url="nexora://settings";
+        let tabs=Rc::new(RefCell::new(TabManager::new()));
+        let id=tabs.borrow_mut().create_tab(url,None);
+        let win=HostWindow::new("Nexora settings test",850,600,ThemePalette::dark(),url,"Google",tabs.clone(),true,10,mode).unwrap();
+        win.init_chrome().unwrap();
+        let paths=ApplicationPaths::resolve().unwrap();
+        let engine=Rc::new(BrowserEngine::new_for_mode(mode,win.hwnd(),&paths.engine_data_dir,url,RECT{left:0,top:80,right:850,bottom:600}).unwrap());
+        win.set_webview(engine.clone());
+        win.show();
+
+        let mut ok=false;
+        for _ in 0..45{
+            pump_messages_for(Duration::from_millis(400));
+            let _=engine.execute_script_tab(id,r#"if(window.stats&&window.settingResult&&window.saveSetting&&!window.done){
+                 window.done=true;
+                 const orig=window.settingResult;
+                 window.settingResult=state=>{
+                     orig(state);
+                     if(state.saved&&state.key==='local_statistics')stats('refresh');
+                 };
+                 const display=document.getElementById("counts");
+                 new MutationObserver(()=>{
+                     if(display.textContent.includes("visits"))saveSetting("homepage","https://counter.test/");
+                 }).observe(display,{childList:true});
+                 saveSetting("local_statistics",true);
+             }"#);
+            if crate::app::config::NexoraConfig::load_or_default(&paths.app_data_dir).homepage=="https://counter.test/"{ok=true;break}
+        }
+        engine.close_tab_view(id);
+        unsafe{DestroyWindow(win.hwnd()).unwrap();}
+        assert!(ok,"in-page check failed for nexora://settings");
+    }
+
+    #[test]
+    #[ignore = "requires an unobstructed Windows desktop"]
     fn settings_acknowledged_in_page() {
         let mode=match std::env::var("NEXORA_TEST_ENGINE").as_deref() {
             Ok("ultralight")=>StreamingEngineMode::Ultralight,

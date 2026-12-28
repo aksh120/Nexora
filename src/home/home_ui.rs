@@ -50,6 +50,8 @@ impl HomeUi {
             "Suspend: Off".to_string()
         };
 
+        let autofocus=if config.setup_pending{""}else{"autofocus"};
+        let welcome=if config.setup_pending{include_str!("welcome.html")}else{""};
         // Pre-render up to 8 user bookmarks
         let mut bookmarks_html = String::new();
         if bookmarks.is_empty() {
@@ -150,6 +152,7 @@ impl HomeUi {
     </style>
 </head>
 <body>
+    {welcome}
     <header class="sky">
         <img class="sky-photo" src="data:image/jpeg;base64,{wallpaper}" alt="" />
         <div class="sky-shade"></div>
@@ -168,7 +171,7 @@ impl HomeUi {
                 <form class="search-box" onsubmit="event.preventDefault(); performSearch()" role="search">
                     {search_icon_svg}
                     <input id="search-input" class="search-input" aria-label="Search the web or type a URL"
-                        placeholder="Search the web or type a URL" autocomplete="off" autofocus />
+                        placeholder="Search the web or type a URL" autocomplete="off" {autofocus} />
                     <select id="engine-select" class="engine-select" aria-label="Search engine">
                         <option value="Google" {google_sel}>Google</option>
                         <option value="DuckDuckGo" {ddg_sel}>DuckDuckGo</option>

@@ -1,0 +1,29 @@
+<section id="welcome" aria-label="First launch" style="position:fixed;inset:0;z-index:999;overflow:auto;background:#111216f5;color:#eee;padding:8vh 20px">
+<form style="max-width:460px;margin:auto;display:grid;gap:18px;font-size:15px" onsubmit="event.preventDefault();finishSetup(true)">
+<style>
+#welcome {color-scheme:dark;font:15px/1.5 "Segoe UI",sans-serif}
+#welcome select {display:block;margin-top:6px;width:100%;background:#212328;color:#f6f6f7;border:1px solid #50535b;padding:9px;border-radius:6px}
+#welcome label {display:block;text-align:left}
+#welcome input{accent-color:#e43055}
+#welcome button{color:#fff;border:1px solid #50535b;background:#26272c;min-height:40px}
+#welcome button[type=submit]{background:#b51039;border-color:#b51039}
+#welcome :focus-visible{outline:2px solid white;outline-offset:3px}
+#welcome p{color:#c5c7ce;text-align:left}
+</style>
+<h1>Set up Nexora</h1>
+<label>Appearance <select id="look" autofocus class="input-text"><option>System</option><option>Light</option><option>Dark</option></select></label>
+<label>Browser engine <select id="runtime" class="input-text"><option value="standard">Standard · WebView2</option><option value="ultralight">Option 1 · Ultralight + Servo</option><option value="servo">Option 2 · Servo</option></select></label>
+<label><input type="checkbox" id="tracking" checked> Block trackers in Standard</label>
+<label><input type="checkbox" id="stats"> Count activity locally until exit</label>
+<p>To import a Nexora backup, press Ctrl+Shift+B and open Exchange. Copy your archive as import.json, then choose Preview import. Import after setup to keep imported preferences.</p>
+<p>Changes take effect next launch.</p>
+<button class="btn btn-primary" type="submit">Save and continue</button>
+<button class="btn btn-ghost" type="button" onclick="finishSetup(false)">Skip setup</button>
+</form>
+<script>
+function finishSetup(save){
+ const field=id=>document.getElementById(id);
+ if(!save)field('welcome').hidden=true;
+ window.chrome.webview.postMessage(JSON.stringify({action:'welcome',value:save?{theme:field('look').value,engine:field('runtime').value,tracking:field('tracking').checked,stats:field('stats').checked}:null}));
+}
+</script></section>
