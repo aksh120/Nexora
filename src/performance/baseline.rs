@@ -812,6 +812,25 @@ mod tests {
         unsafe {
             let p=GetWindowLongPtrW(hwnd,GWLP_USERDATA) as *mut WindowContext;
             assert!(!p.is_null());
+            use crate::browser::host_window::tools::workspace;
+            let second=format!("{}/docs",fixture.base_url);
+            assert!(workspace::split(hwnd,p,&second));
+            assert!(fixture.wait("ready-docs",25).is_some());
+            let side=(*p).side.unwrap();
+            let q=GetWindowLongPtrW(side,GWLP_USERDATA) as *mut WindowContext;
+            for (ctx,letter) in [(q,65),(p,66)]{
+                let field=(*ctx).chrome.as_ref().unwrap().hwnd_omnibox;
+                let _=SetFocus(field);
+                let _=SetWindowTextW(field,windows::core::w!(""));
+                SendMessageW(field,WM_CHAR,WPARAM(letter),LPARAM(0));
+                assert!(GetWindowTextLengthW(field)>0);
+            }
+            workspace::checkpoint(p);
+            DestroyWindow(side).unwrap();
+            assert!((*p).side.is_none());
+            workspace::restore(hwnd);
+            assert!(fixture.wait("ready-docs",25).is_some());
+            DestroyWindow((*p).side.unwrap()).unwrap();
             let monitor=crate::browser::host_window::tools::task_window::open(hwnd).unwrap();
             let sample=Instant::now();
             for _ in 0..5{SendMessageW(monitor,WM_TIMER,WPARAM(1),LPARAM(0));}

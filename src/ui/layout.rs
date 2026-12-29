@@ -194,8 +194,9 @@ impl BrowserLayout {
         if tabs.is_empty() {
             return Vec::new();
         }
+        let hidden=|tab:&Tab|tab.collapsed&&!tab.is_active()&&!tab.is_pinned;
         let pinned_count = tabs.iter().filter(|t| t.is_pinned).count();
-        let normal_count = tabs.len() - pinned_count;
+        let normal_count = tabs.iter().filter(|t|!t.is_pinned&&!hidden(t)).count();
 
         let pinned_total_width = (pinned_count as i32) * (PINNED_TAB_WIDTH + 4);
         let available_width = (self.window_width - 152 - 48 - 40 - pinned_total_width).max(112);
@@ -212,6 +213,7 @@ impl BrowserLayout {
         let mut current_x = 40;
 
         for tab in tabs {
+            if hidden(tab){rects.push((-500,-500,0,0));continue;}
             let width = if tab.is_pinned {
                 PINNED_TAB_WIDTH
             } else {
@@ -226,7 +228,7 @@ impl BrowserLayout {
 
     pub fn new_tab_button_rect_for_tabs(&self, tabs: &[Tab]) -> (i32, i32, i32, i32) {
         let rects = self.calculate_tab_rects_for_tabs(tabs);
-        let x = if let Some(last) = rects.last() {
+        let x = if let Some(last) = rects.iter().rev().find(|r|r.2>0) {
             last.0 + last.2 + 4
         } else {
             40

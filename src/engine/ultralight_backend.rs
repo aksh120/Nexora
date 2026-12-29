@@ -521,6 +521,7 @@ impl ViewportWndState {
 }
 
 pub struct UltralightBackend {
+    lifetime: Rc<()>,
     api: Rc<UltralightApi>,
     renderer: ULRenderer,
     parent_hwnd: HWND,
@@ -588,6 +589,17 @@ impl UltralightBackend {
                 return Err(NexoraError::Engine("ulCreateRenderer returned NULL".into()));
             }
 
+
+            Self::viewport(api,renderer,Rc::new(()),parent_hwnd,initial_bounds,user_data_dir)
+        }
+    }
+    pub(crate) fn sibling(&self,parent:HWND,bounds:RECT,url:&str)->Result<Self>{
+        let peer=Self::viewport(self.api.clone(),self.renderer,self.lifetime.clone(),parent,bounds,&self.data_dir)?;
+        peer.create_tab_view(1,url,bounds,true)?;
+        Ok(peer)
+    }
+    fn viewport(api:Rc<UltralightApi>,renderer:ULRenderer,lifetime:Rc<()>,parent_hwnd:HWND,initial_bounds:RECT,user_data_dir:&PathBuf)->Result<Self>{
+        unsafe {
             let hinstance = GetModuleHandleW(None)
                 .map_err(|e| NexoraError::Win32(format!("GetModuleHandleW failed: {}", e)))?;
             let class_name = w!("NexoraUltralightViewportClass");
@@ -641,6 +653,7 @@ impl UltralightBackend {
             log::info!("[Ultralight] Native Renderer + Viewport HWND initialized cleanly.");
 
             Ok(Self {
+                lifetime,
                 api,
                 renderer,
                 parent_hwnd,
@@ -699,7 +712,7 @@ impl UltralightBackend {
             (self.api.ul_destroy_string)(ua);
 
             let private_session = if tab_private {
-                let sname = self.api.make_ul_string(&format!("nexora-private-{}", tab_id));
+                let sname = self.api.make_ul_string(&format!("nexora-private-{:p}-{}", self.parent_hwnd.0, tab_id));
                 let sess = (self.api.ul_create_session)(self.renderer, false, sname);
                 (self.api.ul_destroy_string)(sname);
                 match require_private_session(sess) {
@@ -2246,7 +2259,7 @@ impl Drop for UltralightBackend {
         unsafe {
             let _ = KillTimer(self.viewport_hwnd, IDT_ULTRALIGHT_TICK);
             let _ = DestroyWindow(self.viewport_hwnd);
-            if !self.renderer.is_null() {
+            if Rc::strong_count(&self.lifetime)==1 && !self.renderer.is_null() {
                 (self.api.ul_destroy_renderer)(self.renderer);
             }
         }

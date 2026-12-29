@@ -3,19 +3,18 @@ use std::{collections::HashMap, time::Instant};
 use windows::core::{w, HSTRING};
 use windows::Win32::UI::WindowsAndMessaging::*;
 struct TreeSample {
+    renderers: HashMap<u32, String>,
     memory: (usize, usize, usize, Option<usize>),
     cpu: String,
 }
 struct Monitor {
-    request: std::sync::mpsc::SyncSender<()>,
+    request: std::sync::mpsc::SyncSender<Vec<u32>>,
     response: std::sync::mpsc::Receiver<TreeSample>,
     sample: Option<TreeSample>,
     owner: HWND,
     list: HWND,
     info: HWND,
     ids: Vec<usize>,
-    last: Instant,
-    ticks: HashMap<u32, u64>,
 }
 fn percent(old: Option<u64>, new: u64, seconds: f64) -> String {
     match old.and_then(|o| new.checked_sub(o)) {
@@ -37,17 +36,10 @@ impl Monitor {
     }
     unsafe fn refresh(&mut self, ptr: *mut WindowContext) {
         let now = Instant::now();
-        let secs = now.duration_since(self.last).as_secs_f64();
-        self.last = now;
-        let mut prev = std::mem::take(&mut self.ticks);
-        let mut cpu = |id, u| {
-            self.ticks.insert(id, u);
-            percent(prev.remove(&id), u, secs)
-        };
         while let Ok(sample) = self.response.try_recv() {
             self.sample = Some(sample);
         }
-        let _ = self.request.try_send(());
+        let mut pids = vec![];
         let (host, child, num, p) = self.sample.as_ref().map(|s| s.memory).unwrap_or_default();
         let total = self.sample.as_ref().map(|s| s.cpu.as_str()).unwrap_or("…");
         let private = p
@@ -65,10 +57,13 @@ impl Monitor {
                 _ => None,
             };
             let cost = pid
-                .and_then(|pid| {
-                    let (ws, p) = crate::performance::memory::renderer_mib(pid)?;
-                    let c = ticks(pid).map(|x| cpu(pid, x)).unwrap_or("—".into());
-                    Some(format!("PID {pid}   {c}   {ws} / {p} MiB"))
+                .map(|pid| {
+                    pids.push(pid);
+                    self.sample
+                        .as_ref()
+                        .and_then(|s| s.renderers.get(&pid))
+                        .cloned()
+                        .unwrap_or_else(|| format!("PID {pid} · measuring"))
                 })
                 .unwrap_or_else(|| {
                     if engine.is_some_and(|e| e.has_tab_view(n)) {
@@ -114,6 +109,7 @@ impl Monitor {
                 ),
             ));
         }
+        let _ = self.request.try_send(pids);
         let (budget, idle) = budget((*ptr).profile);
         let label=format!("{} processes     CPU {total} (100% per core)     Working set {} MiB     Private {private}\r\n{:?}   •   Warm budget {budget}, idle {idle}s   •   Sample {:.1} ms   •   Rows show working / private memory",num+1,(host+child)>>20,(*ptr).profile,now.elapsed().as_secs_f64()*1000.);
         if self.sample.is_some() {
@@ -290,18 +286,38 @@ pub(crate) unsafe fn open(owner: HWND) -> windows::core::Result<HWND> {
         )?;
     }
     // No HWND or browser state crosses threads. Closing the window disconnects the worker.
-    let (request, rx) = std::sync::mpsc::sync_channel(1);
+    let (request, rx) = std::sync::mpsc::sync_channel::<Vec<u32>>(1);
     let (tx, response) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let mut previous = None;
         let mut last = Instant::now();
-        while rx.recv().is_ok() {
+        let mut samples = HashMap::new();
+        while let Ok(pids) = rx.recv() {
+            let mut renderers = HashMap::new();
+            let mut current = HashMap::new();
+            for pid in pids {
+                if let (Some((ws, p)), Some(u)) =
+                    (crate::performance::memory::renderer_mib(pid), ticks(pid))
+                {
+                    let c = percent(samples.get(&pid).copied(), u, last.elapsed().as_secs_f64());
+                    current.insert(pid, u);
+                    renderers.insert(pid, format!("PID {pid}   {c}   {ws} / {p} MiB"));
+                }
+            }
+            samples = current;
             let memory = crate::performance::memory::sample_tree_memory();
             let ticks = crate::performance::baseline::get_tree_cpu_ticks();
             let cpu = percent(previous, ticks, last.elapsed().as_secs_f64());
             previous = Some(ticks);
             last = Instant::now();
-            if tx.send(TreeSample { memory, cpu }).is_err() {
+            if tx
+                .send(TreeSample {
+                    memory,
+                    cpu,
+                    renderers,
+                })
+                .is_err()
+            {
                 break;
             }
         }
@@ -313,9 +329,8 @@ pub(crate) unsafe fn open(owner: HWND) -> windows::core::Result<HWND> {
         owner,
         list,
         info,
-        last: Instant::now(),
+
         ids: vec![],
-        ticks: HashMap::new(),
     };
     SetWindowLongPtrW(h, GWLP_USERDATA, Box::into_raw(Box::new(state)) as isize);
     SendMessageW(h, WM_TIMER, WPARAM(1), LPARAM(0));

@@ -189,6 +189,7 @@ fn main() {
 
     // 5. Initialize Multi-Tab State Machine via Lazy Session Restoration / Crash Recovery Pipeline
     let tab_manager = Rc::new(RefCell::new(TabManager::new()));
+    let mut resume_layout=false;
     let restored_url = if should_restore_crash {
         if let Ok(Some(checkpoint)) = recovery_mgr.load_checkpoint() {
             log::info!("Auto-recovering {} tabs from crash checkpoint...", checkpoint.tabs.len());
@@ -225,6 +226,7 @@ fn main() {
         app.config.homepage.clone()
     } else if let Ok(saved_session) = session_mgr.load_session() {
         if !saved_session.tabs.is_empty() {
+            resume_layout=true;
             log::info!("Executing Lazy Session Restoration Pipeline for {} tabs...", saved_session.tabs.len());
             let plan = crate::performance::LazyRestorePipeline::restore_session(
                 &saved_session,
@@ -317,6 +319,7 @@ fn main() {
 
     // 10. Display the Host Window
     host_window.show();
+    if resume_layout { unsafe { crate::browser::host_window::tools::workspace::restore(host_window.hwnd()); } }
     log::info!("Nexora main window shown. Entering message loop.");
 
     // 11. Enter the native Win32 message loop

@@ -101,6 +101,10 @@ pub const WM_NEXORA_MEDIA_PAGE: u32 = windows::Win32::UI::WindowsAndMessaging::W
 const ZOOM_LEVELS: [f64; 11] = [0.50, 0.67, 0.75, 0.80, 0.90, 1.00, 1.10, 1.25, 1.50, 1.75, 2.00];
 
 pub struct WindowContext {
+    pub(crate) side: Option<HWND>,
+    parent_pane: Option<HWND>,
+    before_split: RECT,
+    was_zoomed: bool,
     pub layout: BrowserLayout,
     pub theme: ThemePalette,
     pub tab_manager: Rc<RefCell<TabManager>>,
@@ -454,6 +458,7 @@ impl HostWindow {
             let omnibox_brush = CreateSolidBrush(theme.omnibox_bg);
 
             let context = Box::new(WindowContext {
+                side:None,parent_pane:None,before_split:RECT::default(),was_zoomed:false,
                 layout,
                 theme,
                 tab_manager,
@@ -626,6 +631,7 @@ impl HostWindow {
                 move |text| {
                     let ptr = GetWindowLongPtrW(hwnd_parent, GWLP_USERDATA) as *mut WindowContext;
                     if !ptr.is_null() {
+                        if tools::workspace::rename(hwnd_parent,ptr,&text){return}
                         let target = Omnibox::parse_input(&text, &(*ptr).default_search_engine);
                         let dest_url = match target {
                             crate::navigation::NavigationTarget::Url(u) => u,
@@ -730,7 +736,11 @@ impl HostWindow {
             while GetMessageW(&mut msg, None, 0, 0).as_bool() {
                 if msg.message == WM_KEYDOWN {
                     if let Some(action) = Self::tool_shortcut(msg.wParam.0 as u32) {
-                        if msg.lParam.0 & (1<<30)==0 {let _ = SendMessageW(self.hwnd,WM_TOOL_SHORTCUT,WPARAM(action),LPARAM(0));}
+                        if msg.lParam.0 & (1<<30)==0 {use windows::Win32::UI::WindowsAndMessaging::{GetAncestor,GA_ROOT};
+                            let root=GetAncestor(msg.hwnd,GA_ROOT);
+                            let parent=GetWindowLongPtrW(self.hwnd,GWLP_USERDATA) as *mut WindowContext;
+                            let target=if !parent.is_null()&&(*parent).side==Some(root){root}else{self.hwnd};
+                            let _ = SendMessageW(target,WM_TOOL_SHORTCUT,WPARAM(action),LPARAM(0));}
                         continue;
                     }
                 }
@@ -2125,6 +2135,7 @@ impl HostWindow {
                 if !ptr.is_null() {
                     (*ptr).is_closing.store(true, Ordering::SeqCst);
 
+                    if (*ptr).session_manager.is_some(){tools::workspace::checkpoint(ptr);}
                     // Final atomic checkpoint and clean exit marker (TASK-801)
                     if let Some(job) = (*ptr).checkpoint_worker.take() {
                         let _ = job.join();
@@ -2147,9 +2158,11 @@ impl HostWindow {
                 let _ = KillTimer(hwnd, IDT_TAB_HOVER_PREVIEW);
                 let _ = KillTimer(hwnd, IDT_PAGE_LOADER);
                 if !ptr.is_null() {
+                    let pane=tools::workspace::detach(ptr);
                     let ctx = Box::from_raw(ptr);
                     let _ = DeleteObject(ctx.omnibox_brush);
                     SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+                    if pane{return LRESULT(0)}
                 }
                 PostQuitMessage(0);
                 LRESULT(0)

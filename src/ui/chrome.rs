@@ -1020,6 +1020,7 @@ impl BrowserChrome {
                         break;
                     }
                     let (tx, ty, tw, th) = tab_rects[i];
+                    if tw==0 {continue;}
                     let is_active = Some(tab.id) == active_tab_id;
                     let is_hovered = self.hovered_item == ChromeHitResult::Tab(tab.id);
 

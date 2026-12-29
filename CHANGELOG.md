@@ -9,6 +9,12 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.6.3] — Workspaces and split view
+
+- Rename the six workspace slots, collect tabs from one origin, collapse groups and save a group or all public website tabs. Saved layouts keep group state and selection. Existing URL slots migrate when saved.
+- Open a public address beside the main window with independent controls. A matching restored session can reopen the adjacent window. Snapshots exclude private tabs and form contents.
+- Task Manager now samples individual Servo processes in the background as well as process totals.
+
 ## [0.6.2] — Live Task Manager
 
 - Shift+Esc opens a live process and tab list. CPU is measured over each interval with 100% per core. Working set and private memory are shown separately. Shared engine costs stay in the process tree total.
