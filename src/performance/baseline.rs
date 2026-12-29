@@ -812,6 +812,16 @@ mod tests {
         unsafe {
             let p=GetWindowLongPtrW(hwnd,GWLP_USERDATA) as *mut WindowContext;
             assert!(!p.is_null());
+            let monitor=crate::browser::host_window::tools::task_window::open(hwnd).unwrap();
+            let sample=Instant::now();
+            for _ in 0..5{SendMessageW(monitor,WM_TIMER,WPARAM(1),LPARAM(0));}
+            println!("Task manager sample mean {:?}, interval 1500ms",sample.elapsed()/5);
+            let list=GetDlgItem(monitor,4).unwrap();
+            assert_eq!(SendMessageW(list,LB_GETCOUNT,WPARAM(0),LPARAM(0)).0,1);
+            SendMessageW(monitor,WM_COMMAND,WPARAM(3),LPARAM(0));
+            assert!(!tabs.borrow().get_tab(id).unwrap().is_suspended());
+            DestroyWindow(monitor).unwrap();
+            assert!(!IsWindow(monitor).as_bool());
             (*p).bookmark_bar=Some(vec![]);
             (*p).refresh_bar(hwnd);
             (*p).relayout(hwnd,false);

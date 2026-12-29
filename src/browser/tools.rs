@@ -17,32 +17,8 @@ fn menu_labels_cannot_insert_shortcuts() {
     assert_eq!(menu_text("A&B\tCtrl+T\n"), "A&&BCtrl+T");
 }
 
-fn process_stats(pid: u32) -> String {
-    use windows::Win32::Foundation::{CloseHandle, FILETIME};
-    use windows::Win32::System::Threading::{
-        GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
-    };
-    let Some(mib) = crate::performance::memory::renderer_private_mib(pid) else {
-        return "Unavailable".into();
-    };
-    let mut stats = format!("PID {pid} · {mib} MiB private");
-    unsafe {
-        if let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
-            let [mut start, mut end, mut kernel, mut user] = [FILETIME::default(); 4];
-            if GetProcessTimes(handle, &mut start, &mut end, &mut kernel, &mut user).is_ok() {
-                let ticks =
-                    |v: FILETIME| ((v.dwHighDateTime as u64) << 32) | v.dwLowDateTime as u64;
-                stats.push_str(&format!(
-                    " · {:.1}s CPU",
-                    (ticks(kernel) + ticks(user)) as f64 / 1e7
-                ));
-            }
-            let _ = CloseHandle(handle);
-        }
-    }
-    stats
-}
-
+#[path="task_window.rs"]
+pub(crate) mod task_window;
 impl HostWindow {
     // Return a one-based selection. No model borrow crosses the nested message loop.
     pub(super) unsafe fn choose(hwnd: HWND, heading: &str, items: &[String]) -> usize {
@@ -74,82 +50,8 @@ impl HostWindow {
         cmd.0 as usize
     }
 
-    pub(super) unsafe fn tasks(hwnd: HWND, ptr: *mut WindowContext) {
-        loop {
-            let mut rows = vec!["Refresh snapshot".to_string()];
-            let mut ids = Vec::new();
-            for tab in (*ptr)
-                .tab_manager
-                .borrow()
-                .tabs()
-                .iter()
-                .filter(|t| !t.is_private)
-            {
-                let id = tab.id;
-                let renderer = match (*ptr).webview.as_deref() {
-                    Some(BrowserEngine::Servo(s)) => s.tab_pid(id),
-                    Some(BrowserEngine::Ultralight(u)) => u.media.get().and_then(|s| s.tab_pid(id)),
-                    _ => None,
-                };
-                let usage = if tab.is_suspended() {
-                    "Suspended".into()
-                } else if let Some(pid) = renderer {
-                    format!("Servo · {}", process_stats(pid))
-                } else {
-                    "Shared or unavailable".into()
-                };
-                let audio = if tab.is_muted {
-                    " · Muted"
-                } else if tab.media_active || tab.is_playing_audio {
-                    " · Playing"
-                } else {
-                    ""
-                };
-                rows.push(format!(
-                    "#{} {}{}\t{}",
-                    id,
-                    menu_text(&tab.title),
-                    audio,
-                    usage
-                ));
-                ids.push(id);
-            }
-            let cmd = Self::choose(
-                hwnd,
-                &format!("Task manager · Host {}", process_stats(std::process::id())),
-                &rows,
-            );
-            if cmd == 1 {
-                continue;
-            }
-            let Some(&id) = ids.get(cmd.wrapping_sub(2)) else {
-                return;
-            };
-            match Self::choose(
-                hwnd,
-                &format!("Tab #{id}"),
-                &[
-                    "Switch to tab".into(),
-                    "Mute / unmute".into(),
-                    "Suspend idle tab".into(),
-                ],
-            ) {
-                1 => Self::select_tab(hwnd, ptr, id),
-                2 => Self::mute_id(hwnd, ptr, id),
-                3 => {
-                    if let Some(engine) = (*ptr).webview.as_ref() {
-                        if !engine.protects_background_work(id)
-                            && (*ptr).tab_manager.borrow_mut().suspend_tab(id)
-                        {
-                            engine.suspend_tab_view(id);
-                            let _ = InvalidateRect(hwnd, None, false);
-                        }
-                    }
-                }
-                _ => continue,
-            }
-            return;
-        }
+    pub(super) unsafe fn tasks(hwnd: HWND, _ptr: *mut WindowContext) {
+        if task_window::open(hwnd).is_err(){Self::choose(hwnd,"Could not open task manager",&[]);}
     }
 
     unsafe fn mute_id(hwnd: HWND, ptr: *mut WindowContext, id: usize) {

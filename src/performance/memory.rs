@@ -182,6 +182,10 @@ pub fn trim_child_processes() -> usize {
 
 /// Sample private commit for a single renderer on diagnostics refresh.
 pub fn renderer_private_mib(pid: u32) -> Option<usize> {
+    renderer_mib(pid).map(|v|v.1)
+}
+
+pub fn renderer_mib(pid: u32) -> Option<(usize,usize)> {
     use windows::Win32::System::ProcessStatus::PROCESS_MEMORY_COUNTERS_EX;
     if pid == 0 { return None; }
     unsafe {
@@ -192,7 +196,7 @@ pub fn renderer_private_mib(pid: u32) -> Option<usize> {
         let result = GetProcessMemoryInfo(handle, std::ptr::addr_of_mut!(counters).cast(), size);
         let _ = windows::Win32::Foundation::CloseHandle(handle);
         result.ok()?;
-        Some(counters.PrivateUsage / (1024 * 1024))
+        Some((counters.WorkingSetSize >> 20, counters.PrivateUsage >> 20))
     }
 }
 

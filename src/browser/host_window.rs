@@ -1947,10 +1947,6 @@ impl HostWindow {
                     drop(tabs);
 
                     if let Some(ref webview) = (*ptr).webview {
-                        let critical = crate::performance::pressure::MemoryPressureMonitor::new()
-                            .current_pressure_level()
-                            .map(|p| p.is_critical())
-                            .unwrap_or(false);
                         for tid in to_close_views {
                             if webview.has_tab_view(tid) {
                                 if enabled {
@@ -1958,10 +1954,7 @@ impl HostWindow {
                                 }
                             }
                         }
-                        let (max_warm, min_idle_secs) = if critical { (2, 30) } else {
-                            let (_, budget, idle) = (*ptr).profile.policy(0);
-                            (budget, idle)
-                        };
+                        let (max_warm,min_idle_secs)=tools::task_window::budget((*ptr).profile);
                         if enabled { webview.hibernate_idle_tabs(max_warm, min_idle_secs); }
                     }
 

@@ -9,6 +9,11 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.6.2] — Live Task Manager
+
+- Shift+Esc opens a live process and tab list. CPU is measured over each interval with 100% per core. Working set and private memory are shown separately. Shared engine costs stay in the process tree total.
+- Switch, wake, mute or sleep regular tabs. Protected work and playing tabs stay awake. Warm tab budgets respond to memory pressure. Sampling stops when the window closes.
+
 ## [0.6.1] — Media center
 
 - Use Ctrl+Shift+M to choose a regular tab, switch profiles or open its player selector. Play, pause and seek the selected player, adjust volume across accessible players in the tab and inspect resolution and dropped frames.
