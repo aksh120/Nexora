@@ -1,29 +1,85 @@
-<section id="welcome" aria-label="First launch" style="position:fixed;inset:0;z-index:999;overflow:auto;background:#111216f5;color:#eee;padding:8vh 20px">
-<form style="max-width:460px;margin:auto;display:grid;gap:18px;font-size:15px" onsubmit="event.preventDefault();finishSetup(true)">
+<section id="welcome" role="dialog" aria-modal="true" aria-labelledby="setup-title">
 <style>
-#welcome {color-scheme:dark;font:15px/1.5 "Segoe UI",sans-serif}
-#welcome select {display:block;margin-top:6px;width:100%;background:#212328;color:#f6f6f7;border:1px solid #50535b;padding:9px;border-radius:6px}
-#welcome label {display:block;text-align:left}
-#welcome input{accent-color:#e43055}
-#welcome button{color:#fff;border:1px solid #50535b;background:#26272c;min-height:40px}
-#welcome button[type=submit]{background:#b51039;border-color:#b51039}
-#welcome :focus-visible{outline:2px solid white;outline-offset:3px}
-#welcome p{color:#c5c7ce;text-align:left}
+#welcome{position:fixed;inset:0;z-index:9999;display:grid;place-items:center;background:#0b0e12;color:#edf0f5;color-scheme:dark;font:13px/1.5 "Segoe UI",sans-serif;text-align:left;padding:12px}
+#welcome [hidden]{display:none!important}
+#welcome *{box-sizing:border-box;letter-spacing:normal}
+#welcome form{width:min(680px,calc(100vw - 24px));height:min(600px,calc(100vh - 24px));display:flex;flex-direction:column;background:#14181f;border:1px solid #262b34;border-radius:14px;overflow:hidden}
+#welcome header,#welcome footer{position:static;display:flex;align-items:center;justify-content:space-between;flex:none;padding:10px 28px;height:52px}
+#welcome header nav{display:flex;gap:4px}
+#welcome button{appearance:none;background:transparent;color:#99a4b6;font:500 13px "Segoe UI",sans-serif;padding:0;cursor:pointer;border:0;border-radius:7px;min-height:24px;box-shadow:none;transform:none}
+#welcome button:hover{color:#fff}
+#welcome nav button{width:24px;display:grid;place-items:center}
+#welcome nav button::before{content:"";width:24px;height:4px;border-radius:4px;background:#252c38}
+#welcome nav button.done::before{background:#608aff}
+#welcome button:focus-visible,#welcome label:focus-within{outline:2px solid #94b5ff;outline-offset:2px}
+#welcome article{flex:1;min-height:0;overflow:auto;padding:28px}
+#welcome h1{font-size:22px;line-height:1.3;font-weight:600;margin:16px 0 3px;color:#edf0f5;text-align:left}
+#welcome p{margin:0;color:#99a4b6;font-size:13px;text-align:left}
+#welcome fieldset{margin:16px 0 8px;border:0;min-width:0;padding:0}
+#welcome legend{font-weight:600;padding:0;margin-bottom:8px}
+#welcome .answers{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr));gap:8px}
+#welcome label{position:relative;display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid #353a43;border-radius:7px;min-height:45px;cursor:pointer;font-weight:500;color:#edf0f5}
+#welcome label.picked{background:#182133;border-color:#608aff}
+#welcome label.picked:after{content:"✓";color:#78a1ff;margin-left:auto;font-size:16px}
+#welcome input{position:absolute;opacity:0;width:1px;height:1px}
+#welcome .mark{width:32px;height:32px;display:block}
+#welcome footer{height:60px;border-top:1px solid #262b34}
+#welcome #advance{background:#4b6ed2;color:white;height:32px;padding:0 15px}
+#welcome #advance:hover{background:#597ce1}
+#welcome #setup-message{max-width:60%;color:#ffb3b3}
+#welcome #summary{line-height:2;padding:12px 0;margin:12px 0;border-block:1px solid #2b303a}
+@media(max-height:500px){#welcome article{padding:8px 24px}#welcome h1{margin-top:5px}#welcome .mark{display:none}}
 </style>
-<h1>Set up Nexora</h1>
-<label>Appearance <select id="look" autofocus class="input-text"><option>System</option><option>Light</option><option>Dark</option></select></label>
-<label>Browser engine <select id="runtime" class="input-text"><option value="standard">Standard · WebView2</option><option value="ultralight">Option 1 · Ultralight + Servo</option><option value="servo">Option 2 · Servo</option></select></label>
-<label><input type="checkbox" id="tracking" checked> Block trackers in Standard</label>
-<label><input type="checkbox" id="stats"> Count activity locally until exit</label>
-<p>To import a Nexora backup, press Ctrl+Shift+B and open Exchange. Copy your archive as import.json, then choose Preview import. Import after setup to keep imported preferences.</p>
-<p>Changes take effect next launch.</p>
-<button class="btn btn-primary" type="submit">Save and continue</button>
-<button class="btn btn-ghost" type="button" onclick="finishSetup(false)">Skip setup</button>
+<form>
+<header><nav aria-label="Setup progress"></nav><button id="skip-setup" type="button">Skip setup</button></header>
+<article><span class="mark">__LOGO__</span><h1 id="setup-title" tabindex="-1"></h1><p id="subtitle"></p>
+<fieldset><legend></legend><div class="answers"></div></fieldset><div id="summary" hidden></div><p id="hint"></p></article>
+<footer><button id="previous" type="button">Back</button><span role="status" id="setup-message"></span><button id="advance" type="submit">Next</button></footer>
 </form>
 <script>
-function finishSetup(save){
- const field=id=>document.getElementById(id);
- if(!save)field('welcome').hidden=true;
- window.chrome.webview.postMessage(JSON.stringify({action:'welcome',value:save?{theme:field('look').value,engine:field('runtime').value,tracking:field('tracking').checked,stats:field('stats').checked}:null}));
+(()=>{
+const root=document.getElementById('welcome'), $=s=>root.querySelector(s);
+const steps=[
+ ['Welcome to Nexora','A few choices and you’re ready to browse.','Choose your appearance',['System','Light','Dark'],'You can change this later in Settings.'],
+ ['Browser engine','Choose how Nexora opens websites.','Use on next launch',['Standard','Option 1','Option 2'],'Standard uses WebView2. Option 1 uses Ultralight and Servo for media. Option 2 uses Servo.'],
+ ['Tracker protection','Control how Standard handles known trackers.','When browsing with WebView2',['Block trackers','Allow trackers'],'Some sites may work differently with protection enabled.'],
+ ['Session statistics','Choose whether to count activity on this device.','Local activity counters',['Keep off','Count until exit'],'Counters reset when you close Nexora.'],
+ ['Ready to browse','Your choices take effect on the next launch.','',[],'To restore a Nexora backup later, press Ctrl+Shift+B and open Exchange. Copy your archive as import.json, then choose Preview import.']
+];
+const choices=[0,0,0,0];let index=0;
+function show(i){
+ index=i;const [title,sub,legend,options,hint]=steps[i];
+ $('#setup-title').textContent=title;$('#subtitle').textContent=sub;$('legend').textContent=legend;$('#hint').textContent=hint;
+ $('fieldset').hidden=!options.length;$('#summary').hidden=!!options.length;
+ $('#summary').textContent='';$('.answers').textContent='';
+ if(!options.length)choices.forEach((choice,j)=>{const line=document.createElement('div');line.textContent=(j?steps[j][0]:'Appearance')+'   ·   '+steps[j][3][choice];$('#summary').appendChild(line)});
+ options.forEach((text,j)=>{
+ const label=document.createElement('label'),r=document.createElement('input');
+ r.type='radio';r.name='answer';r.checked=choices[i]===j;
+ label.classList.toggle('picked',r.checked);
+ r.onchange=()=>{choices[i]=j;root.querySelectorAll('label').forEach(l=>l.classList.toggle('picked',l.contains(r)))};
+ label.append(r,document.createTextNode(text));$('.answers').appendChild(label);
+ });
+ root.querySelectorAll('nav button').forEach((b,j)=>{b.classList.toggle('done',j<=i);b.setAttribute('aria-current',j===i?'step':'false')});
+ $('#previous').style.visibility=i?'visible':'hidden';$('#advance').textContent=i===4?'Start browsing':'Next';
+ $('article').scrollTop=0;$('#setup-title').focus({preventScroll:true});
 }
+function finishSetup(save){
+ const value=save?{theme:steps[0][3][choices[0]],engine:['standard','ultralight','servo'][choices[1]],tracking:choices[2]===0,stats:choices[3]===1}:null;
+ try{window.chrome.webview.postMessage(JSON.stringify({action:'welcome',value}))}
+ catch(e){$('#setup-message').textContent='Setup unavailable in this view.';if(!save)root.remove()}
+}
+steps.forEach(([name],i)=>{const b=document.createElement('button');b.type='button';b.setAttribute('aria-label',name);b.onclick=()=>show(i);$('nav').appendChild(b)});
+$('#skip-setup').onclick=()=>finishSetup(false);$('#previous').onclick=()=>show(Math.max(0,index-1));
+$('form').onsubmit=e=>{e.preventDefault();if(index<4)show(index+1);else finishSetup(true)};
+root.onkeydown=e=>{
+ e.stopPropagation();if(e.key!=='Tab')return;
+ const items=[...root.querySelectorAll('button,input:checked')].filter(b=>getComputedStyle(b).visibility!=='hidden');
+ const first=items[0],last=items[items.length-1];
+ if(e.shiftKey&&document.activeElement===$('#setup-title')){e.preventDefault();last.focus();return}
+ if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus()}
+ else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus()}
+};
+show(0);
+})();
 </script></section>

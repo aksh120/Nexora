@@ -86,6 +86,9 @@ pub enum ChromeHitResult {
     BtnForward,
     BtnReload,
     BtnHome,
+    Downloads,
+    PrivateTab,
+    Stats,
     BtnBookmark,
     BtnMenu,
     BtnShield,
@@ -293,7 +296,7 @@ impl BrowserChrome {
                 .into();
 
             let font = CreateFontW(
-                -14, // 14px Segoe UI matching HTML interface scale
+                -13, // Compact native toolbar text
                 0,
                 0,
                 0,
@@ -504,7 +507,7 @@ impl BrowserChrome {
                 self.hwnd_omnibox,
                 omnibox.0 + 32,
                 omnibox.1 + 6,
-                (omnibox.2 - 40).max(40),
+                (omnibox.2 - 62).max(12),
                 (omnibox.3 - 12).max(16),
                 true,
             );
@@ -532,6 +535,9 @@ impl BrowserChrome {
         }
         if Self::hit_test_rect(x, y, layout.home_button_rect()) {
             return Some(ChromeHitResult::BtnHome);
+        }
+        for (slot,hit) in [(3,ChromeHitResult::Downloads),(2,ChromeHitResult::PrivateTab),(1,ChromeHitResult::Stats)] {
+            if Self::hit_test_rect(x,y,layout.utility(slot)){return Some(hit)}
         }
         if Self::hit_test_rect(x, y, layout.bookmark_button_rect()) {
             return Some(ChromeHitResult::BtnBookmark);
@@ -803,7 +809,7 @@ impl BrowserChrome {
 
             // 4. Render Brand Logo (Official Orbital Ribbon N from Master Vector Atlas)
             let logo = layout.brand_logo_rect();
-            Self::draw_atlas_icon(mem_dc, self.atlas_dc, ICON_LOGO, logo.0, logo.1, logo.2, logo.3);
+            if is_vertical { Self::draw_atlas_icon(mem_dc, self.atlas_dc, ICON_LOGO, logo.0, logo.1, logo.2, logo.3); }
 
             SetBkMode(mem_dc, TRANSPARENT);
             if is_vertical && !is_collapsed {
@@ -1031,19 +1037,12 @@ impl BrowserChrome {
                     } else {
                         gdi.brush_tab_inactive
                     };
-                    let r = RECT {
-                        left: tx,
-                        top: ty,
-                        right: tx + tw,
-                        bottom: ty + th,
-                    };
-                    FillRect(mem_dc, &r, brush);
-
-                    if is_active {
-                        let _ = SelectObject(mem_dc, gdi.pen_accent);
-                        let _ = MoveToEx(mem_dc, tx, ty, None);
-                        let _ = LineTo(mem_dc, tx + tw, ty);
-                        let _ = SelectObject(mem_dc, div_pen);
+                    if is_active || is_hovered {
+                        let old=SelectObject(mem_dc,brush);
+                        let border=SelectObject(mem_dc,gdi.pen_omnibox_border);
+                        let _=windows::Win32::Graphics::Gdi::RoundRect(mem_dc,tx,ty,tx+tw,ty+th,14,14);
+                        let _=SelectObject(mem_dc,border);
+                        let _=SelectObject(mem_dc,old);
                     }
 
                     if tab.is_pinned {
@@ -1071,14 +1070,21 @@ impl BrowserChrome {
                         };
                         SetTextColor(mem_dc, text_color);
 
-                        let title=format!("{}{}{}",if tab.is_private{"◆ Private · "}else{""},if Some(tab.id)==active_tab_id{format!("{engine_badge} · ")}else{String::new()},tab.strip_title());
+                        let title=format!("{}{}",if tab.is_private{"Private · "}else{""},tab.strip_title());
+                        if tab.url.starts_with("nexora://"){
+                            Self::draw_atlas_icon(mem_dc,self.atlas_dc,ICON_LOGO,tx+9,ty+7,16,16);
+                        }else{
+                            let mut letter=tab.strip_title().chars().find(|c|c.is_alphanumeric()).unwrap_or('•').to_uppercase().to_string().encode_utf16().collect::<Vec<_>>();
+                            let mut icon=RECT{left:tx+7,top:ty,right:tx+27,bottom:ty+th};
+                            DrawTextW(mem_dc,&mut letter,&mut icon,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+                        }
 
                         let has_audio = tab.is_playing_audio || tab.is_muted;
                         let right_text_limit = if has_audio { tx + tw - 44 } else { tx + tw - 24 };
 
                         let mut wide_title: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
                         let mut text_rect = RECT {
-                            left: tx + 10,
+                            left: tx + 33,
                             top: ty,
                             right: right_text_limit,
                             bottom: ty + th,
@@ -1238,7 +1244,7 @@ impl BrowserChrome {
             } else {
                 if is_bm_hover { ICON_BM_OUTLINE_HOVER } else { ICON_BM_OUTLINE_NORMAL }
             };
-            Self::render_toolbar_button(mem_dc, self.atlas_dc, bm, is_bm_hover, gdi.brush_hover, bm_idx);
+
 
             // Menu Button
             let menu = layout.menu_button_rect();
@@ -1247,23 +1253,36 @@ impl BrowserChrome {
 
             // 9. Render Omnibox Container Frame
             let omnibox = layout.omnibox_rect();
-            let omni_rect = RECT {
-                left: omnibox.0,
-                top: omnibox.1,
-                right: omnibox.0 + omnibox.2,
-                bottom: omnibox.1 + omnibox.3,
-            };
-            FillRect(mem_dc, &omni_rect, gdi.brush_omnibox_bg);
-
-            let focused = windows::Win32::UI::Input::KeyboardAndMouse::GetFocus() == self.hwnd_omnibox;
-            let _ = SelectObject(mem_dc, if focused { gdi.pen_accent } else { gdi.pen_omnibox_border });
-            let _ = MoveToEx(mem_dc, omnibox.0, omnibox.1, None);
-            let _ = LineTo(mem_dc, omnibox.0 + omnibox.2, omnibox.1);
-            let _ = LineTo(mem_dc, omnibox.0 + omnibox.2, omnibox.1 + omnibox.3);
-            let _ = LineTo(mem_dc, omnibox.0, omnibox.1 + omnibox.3);
-            let _ = LineTo(mem_dc, omnibox.0, omnibox.1);
-            let _ = SelectObject(mem_dc, div_pen);
-
+            let focused=windows::Win32::UI::Input::KeyboardAndMouse::GetFocus()==self.hwnd_omnibox;
+            let old=SelectObject(mem_dc,gdi.brush_omnibox_bg);
+            let _=SelectObject(mem_dc,if focused {gdi.pen_accent}else{gdi.pen_omnibox_border});
+            let _=windows::Win32::Graphics::Gdi::RoundRect(mem_dc,omnibox.0,omnibox.1,omnibox.0+omnibox.2,omnibox.1+omnibox.3,14,14);
+            let _=SelectObject(mem_dc,old);
+            let _=SelectObject(mem_dc,div_pen);
+            Self::render_toolbar_button(mem_dc,self.atlas_dc,bm,is_bm_hover,gdi.brush_hover,bm_idx);
+            let pen=CreatePen(PS_SOLID,1,self.theme.tab_text_inactive);
+            let _=SelectObject(mem_dc,pen);
+            for (slot,hit) in [(3,ChromeHitResult::Downloads),(2,ChromeHitResult::PrivateTab),(1,ChromeHitResult::Stats)]{
+                let (x,y,w,h)=layout.utility(slot);
+                if w==0{continue}
+                if self.hovered_item==hit{FillRect(mem_dc,&RECT{left:x,top:y,right:x+w,bottom:y+h},gdi.brush_hover);}
+                let line=|a,b,c,d|{let _=MoveToEx(mem_dc,x+15+a,y+15+b,None);let _=LineTo(mem_dc,x+15+c,y+15+d);};
+                match slot{
+                    3=>{line(0,-6,0,3);line(-4,-1,0,3);line(0,3,5,-2);line(-5,5,6,5);}
+                    2=>{line(-7,0,8,0);line(-4,0,-3,-5);line(-3,-5,3,-5);line(3,-5,4,0);
+                        let old=SelectObject(mem_dc,gdi.brush_tab_inactive);
+                        for dx in [-4,4]{let _=windows::Win32::Graphics::Gdi::Ellipse(mem_dc,x+dx+12,y+16,x+dx+18,y+22);}
+                        let _=SelectObject(mem_dc,old);line(-1,3,2,3);}
+                    _=>{line(-5,5,6,5);line(-4,4,-4,0);line(0,4,0,-5);line(4,4,4,-2);}
+                }
+            }
+            let _=SelectObject(mem_dc,div_pen);let _=DeleteObject(pen);
+            if !is_vertical && layout.window_width>650 && layout.new_tab_button_rect_for_tabs(tabs).0+40<layout.window_width-252{
+                let mut r=RECT{left:layout.window_width-250,top:7,right:layout.window_width-148,bottom:37};
+                let mut name=engine_badge.encode_utf16().collect::<Vec<_>>();
+                SetTextColor(mem_dc,self.theme.tab_text_inactive);
+                DrawTextW(mem_dc,&mut name,&mut r,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
+            }
             // Render Lucide ShieldCheck security icon on the left of omnibox
             if self.hovered_item == ChromeHitResult::BtnShield {
                 let r = RECT {
@@ -1404,8 +1423,8 @@ impl BrowserChrome {
             FillRect(mem_dc, &r, hover_brush);
         }
 
-        let icon_w = 22;
-        let icon_h = 22;
+        let icon_w = 16;
+        let icon_h = 16;
         let icon_x = rect.0 + (rect.2 - icon_w) / 2;
         let icon_y = rect.1 + (rect.3 - icon_h) / 2;
         Self::draw_atlas_icon(mem_dc, atlas_dc, icon_idx, icon_x, icon_y, icon_w, icon_h);

@@ -1,13 +1,13 @@
-pub const TAB_BAR_HEIGHT: i32 = 36;
-pub const TOOLBAR_HEIGHT: i32 = 44;
+pub const TAB_BAR_HEIGHT: i32 = 40;
+pub const TOOLBAR_HEIGHT: i32 = 40;
 pub const TOP_CHROME_HEIGHT: i32 = TAB_BAR_HEIGHT + TOOLBAR_HEIGHT; // 80px
-pub const TAB_MIN_WIDTH: i32 = 112;
-pub const TAB_MAX_WIDTH: i32 = 224;
+pub const TAB_MIN_WIDTH: i32 = 96;
+pub const TAB_MAX_WIDTH: i32 = 200;
 pub const PINNED_TAB_WIDTH: i32 = 40;
-pub const BUTTON_WIDTH: i32 = 32;
-pub const BUTTON_HEIGHT: i32 = 32;
-pub const BUTTON_GAP: i32 = 4;
-pub const OMNIBOX_HEIGHT: i32 = 32;
+pub const BUTTON_WIDTH: i32 = 30;
+pub const BUTTON_HEIGHT: i32 = 30;
+pub const BUTTON_GAP: i32 = 2;
+pub const OMNIBOX_HEIGHT: i32 = 30;
 
 use crate::tabs::Tab;
 
@@ -162,7 +162,7 @@ impl BrowserLayout {
 
     pub fn brand_logo_rect(&self) -> (i32, i32, i32, i32) {
         match self.orientation {
-            TabOrientation::Horizontal => (8, (TAB_BAR_HEIGHT - 22) / 2, 22, 22),
+            TabOrientation::Horizontal => (-60,-60,0,0),
             TabOrientation::Vertical { collapsed: true } => ((48 - 22) / 2, (TOOLBAR_HEIGHT - 22) / 2, 22, 22),
             TabOrientation::Vertical { collapsed: false } => (12, (TOOLBAR_HEIGHT - 22) / 2, 22, 22),
         }
@@ -179,11 +179,11 @@ impl BrowserLayout {
         let tab_width = ideal_width.clamp(TAB_MIN_WIDTH, TAB_MAX_WIDTH);
 
         let mut rects = Vec::with_capacity(tab_count);
-        let y = 4;
-        let h = TAB_BAR_HEIGHT - 4;
+        let y = 7;
+        let h = 30;
 
         for i in 0..tab_count {
-            let x = 40 + (i as i32) * (tab_width + 4);
+            let x = 8 + (i as i32) * (tab_width + 4);
             rects.push((x, y, tab_width, h));
         }
 
@@ -208,9 +208,9 @@ impl BrowserLayout {
         };
 
         let mut rects = Vec::with_capacity(tabs.len());
-        let y = 4;
-        let h = TAB_BAR_HEIGHT - 4;
-        let mut current_x = 40;
+        let y = 7;
+        let h = 30;
+        let mut current_x = 8;
 
         for tab in tabs {
             if hidden(tab){rects.push((-500,-500,0,0));continue;}
@@ -279,8 +279,13 @@ impl BrowserLayout {
     }
 
     pub fn home_button_rect(&self) -> (i32, i32, i32, i32) {
-        let reload = self.reload_button_rect();
-        (reload.0 + reload.2 + BUTTON_GAP, reload.1, BUTTON_WIDTH, BUTTON_HEIGHT)
+        self.utility(4)
+    }
+
+    pub fn utility(&self, slot:i32)->(i32,i32,i32,i32){
+        let (x,y,w,h)=self.menu_button_rect();
+        if x-self.reload_button_rect().0<420 {return (-60,-60,0,0)}
+        (x-36*slot,y,w,h)
     }
 
     pub fn menu_button_rect(&self) -> (i32, i32, i32, i32) {
@@ -293,18 +298,16 @@ impl BrowserLayout {
     }
 
     pub fn bookmark_button_rect(&self) -> (i32, i32, i32, i32) {
-        let menu = self.menu_button_rect();
-        (menu.0 - BUTTON_WIDTH - 4, menu.1, BUTTON_WIDTH, BUTTON_HEIGHT)
+        let (x,y,w,h)=self.omnibox_rect();
+        (x+w-30,y,28,h)
     }
 
-    pub fn omnibox_rect(&self) -> (i32, i32, i32, i32) {
-        let home = self.home_button_rect();
-        let bm = self.bookmark_button_rect();
-        let x = home.0 + home.2 + 8;
-        let right = bm.0 - 8;
-        let w = (right - x).max(120);
-        let y = self.toolbar_y() + (TOOLBAR_HEIGHT - OMNIBOX_HEIGHT) / 2;
-        (x, y, w, OMNIBOX_HEIGHT)
+    pub fn omnibox_rect(&self) -> (i32,i32,i32,i32) {
+        let (x,y,w,h)=self.reload_button_rect();
+        let left=x+w+8;
+        let home=self.home_button_rect();
+        let end=if home.2>0{home.0}else{self.menu_button_rect().0};
+        (left,y,(end-6-left).max(48),h)
     }
 }
 
@@ -366,3 +369,19 @@ mod tests {
     }
 }
 
+
+#[test]
+fn toolbar_geometry_keeps_the_edit_and_actions_separate(){
+    for width in [400,640,850,1280,1920] {
+        let bar=BrowserLayout::new(width,700);
+        let (x,_,w,_)=bar.omnibox_rect();
+        let bm=bar.bookmark_button_rect();
+        assert_eq!(x,110);
+        assert!(x+w<=bar.menu_button_rect().0);
+        assert!(bm.0>x+32 && bm.0+bm.2<=x+w);
+        for slot in 1..=4 {
+            let r=bar.utility(slot);
+            assert!(r.2==0||r.0>=x+w);
+        }
+    }
+}

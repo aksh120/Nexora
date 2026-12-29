@@ -812,6 +812,14 @@ mod tests {
         unsafe {
             let p=GetWindowLongPtrW(hwnd,GWLP_USERDATA) as *mut WindowContext;
             assert!(!p.is_null());
+            use crate::browser::host_window::tools::palette;
+            let panel=palette::open(hwnd).unwrap();
+            let query=GetDlgItem(panel,1).unwrap();
+            let _=SetWindowTextW(query,windows::core::w!("address bar"));
+            assert_eq!(SendMessageW(GetDlgItem(panel,2).unwrap(),LB_GETCOUNT,WPARAM(0),LPARAM(0)).0,1);
+            assert!(palette::key(panel,40));
+            assert!(palette::key(panel,13));
+            assert!(!IsWindow(panel).as_bool());
             use crate::browser::host_window::tools::workspace;
             let second=format!("{}/docs",fixture.base_url);
             assert!(workspace::split(hwnd,p,&second));
@@ -968,10 +976,13 @@ mod tests {
         let mut ok=false;
         for _ in 0..45{
             pump_messages_for(Duration::from_millis(400));
-            let _=engine.execute_script_tab(id,r#"if(window.finishSetup && !window.done){
+            let _=engine.execute_script_tab(id,r#"if(document.querySelector('#welcome #advance') && !window.done){
                 window.done=true;
-                document.getElementById('stats').checked=true;
-                finishSetup(true);
+                const next=()=>document.getElementById('advance').click();
+                next();document.getElementById('previous').click();
+                next();next();next();
+                document.querySelectorAll('#welcome label')[1].click();
+                next();next();
             }"#);
             if {let cfg=crate::app::config::NexoraConfig::load_or_default(&paths.app_data_dir);!cfg.setup_pending&&cfg.local_statistics}{ok=true;break}
         }
@@ -1001,7 +1012,7 @@ mod tests {
         let mut ok=false;
         for _ in 0..45{
             pump_messages_for(Duration::from_millis(400));
-            let _=engine.execute_script_tab(id,r#"if(window.finishSetup && !window.done){window.done=true;finishSetup(false)}"#);
+            let _=engine.execute_script_tab(id,r#"if(document.querySelector('#skip-setup') && !window.done){window.done=true;document.querySelector('#skip-setup').click()}"#);
             if {let cfg=crate::app::config::NexoraConfig::load_or_default(&paths.app_data_dir);!cfg.setup_pending&&!cfg.local_statistics}{ok=true;break}
         }
         engine.close_tab_view(id);

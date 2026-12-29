@@ -16,6 +16,7 @@ pub struct Local {
     pub composing: bool,
 }
 impl Local {
+    pub(crate) fn entries(&self) -> &[(String,String,Option<usize>,i32)] { &self.rows }
     pub unsafe fn ensure_current(&mut self, edit: HWND) {
         let p = GetWindowLongPtrW(GetAncestor(edit, GA_ROOT), GWLP_USERDATA) as *mut WindowContext;
         let id = if p.is_null() {
@@ -47,7 +48,7 @@ impl Local {
         for t in tabs
             .tabs()
             .iter()
-            .filter(|t| t.is_private == active.is_private)
+            .filter(|t| t.is_private == active.is_private && t.group==active.group)
         {
             self.rows
                 .push((t.url.clone(), t.title.clone(), Some(t.id), 80));

@@ -51,7 +51,7 @@ impl HomeUi {
         };
 
         let autofocus=if config.setup_pending{""}else{"autofocus"};
-        let welcome=if config.setup_pending{include_str!("welcome.html")}else{""};
+        let welcome=if config.setup_pending{include_str!("welcome.html").replace("__LOGO__",&logo_svg)}else{String::new()};
         // Pre-render up to 8 user bookmarks
         let mut bookmarks_html = String::new();
         if bookmarks.is_empty() {

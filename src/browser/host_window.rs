@@ -735,6 +735,7 @@ impl HostWindow {
             log::info!("Starting native Win32 message pump...");
             while GetMessageW(&mut msg, None, 0, 0).as_bool() {
                 if msg.message == WM_KEYDOWN {
+                    if matches!(msg.wParam.0,13|27|38|40) && tools::palette::key(windows::Win32::UI::WindowsAndMessaging::GetAncestor(msg.hwnd,windows::Win32::UI::WindowsAndMessaging::GA_ROOT),msg.wParam.0){continue;}
                     if let Some(action) = Self::tool_shortcut(msg.wParam.0 as u32) {
                         if msg.lParam.0 & (1<<30)==0 {use windows::Win32::UI::WindowsAndMessaging::{GetAncestor,GA_ROOT};
                             let root=GetAncestor(msg.hwnd,GA_ROOT);
@@ -1181,6 +1182,13 @@ impl HostWindow {
                         }
                         ChromeHitResult::BtnReload => {
                             Self::action_reload(hwnd, ptr);
+                        }
+                        ChromeHitResult::PrivateTab => Self::action_open_tab(hwnd,ptr,true),
+                        ChromeHitResult::Stats => Self::tasks(hwnd,ptr),
+                        ChromeHitResult::Downloads => {
+                            if !matches!((*ptr).webview.as_deref(),Some(BrowserEngine::WebView2(e)) if e.download_popover()){
+                                Self::open_tab_at(hwnd,ptr,false,"nexora://downloads".into());
+                            }
                         }
                         ChromeHitResult::BtnHome => {
                             let homepage = (*ptr).homepage.clone();
@@ -1683,9 +1691,7 @@ impl HostWindow {
 
                         match vk as u8 as char {
                             'K' | 'k' => {
-                                if let Some(ref webview) = (*ptr).webview {
-                                    let _ = webview.execute_script(crate::navigation::CommandPalette::script_open());
-                                }
+                                let _=tools::palette::open(hwnd);
                                 return LRESULT(0);
                             }
                             'J' | 'j' => {
@@ -2064,6 +2070,7 @@ impl HostWindow {
                         },
                         3 => Self::tasks(hwnd,ptr),
                         4 => Self::media_controls(hwnd,ptr),
+                        5 => {let _=tools::palette::open(hwnd);},
                         _ => {}
                     }
                 }

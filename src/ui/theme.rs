@@ -41,20 +41,20 @@ impl ThemePalette {
     pub fn dark() -> Self {
         Self {
             is_dark: true,
-            window_bg: rgb(20, 20, 21),           // #141415 Graphite base
-            tab_bar_bg: rgb(15, 15, 16),          // #0F0F10 Deepest graphite strip / sidebar
-            tab_active_bg: rgb(25, 25, 27),       // #19191B Raised card surface
-            tab_inactive_bg: rgb(15, 15, 16),     // #0F0F10
-            tab_hover_bg: rgb(35, 35, 37),        // #232325 Graphite hover step
-            tab_text_active: rgb(237, 237, 237),  // #EDEDED Primary text
-            tab_text_inactive: rgb(133, 133, 139),// #85858B Muted graphite text
-            toolbar_bg: rgb(20, 20, 21),          // #141415 Toolbar surface
-            omnibox_bg: rgb(25, 25, 27),          // #19191B Input surface
-            omnibox_border: rgb(42, 42, 46),      // Quiet 8% hairline equivalent
-            omnibox_text: rgb(237, 237, 237),     // #EDEDED Primary text
-            button_hover_bg: rgb(35, 35, 37),     // #232325
-            accent_color: rgb(225, 29, 72),       // #E11D48 Crimson accent (selection & active mark)
-            divider_color: rgb(40, 40, 44),       // Subtle hairline divider
+            window_bg: rgb(11,14,18),
+            tab_bar_bg: rgb(14,17,22),
+            tab_active_bg: rgb(28,33,41),
+            tab_inactive_bg: rgb(14,17,22),
+            tab_hover_bg: rgb(23,27,34),
+            tab_text_active: rgb(237,240,245),
+            tab_text_inactive: rgb(153,164,182),
+            toolbar_bg: rgb(14,17,22),
+            omnibox_bg: rgb(20,24,31),
+            omnibox_border: rgb(40,45,54),
+            omnibox_text: rgb(237,240,245),
+            button_hover_bg: rgb(30,36,45),
+            accent_color: rgb(96,138,255),
+            divider_color: rgb(33,38,46),
         }
     }
 
@@ -141,7 +141,9 @@ mod tests {
     fn test_theme_palettes() {
         let dark = ThemePalette::dark();
         assert!(dark.is_dark);
-        assert_eq!(dark.window_bg, rgb(20, 20, 21)); // Graphite Dark #141415
+        assert_eq!(dark.window_bg, rgb(11, 14, 18));
+        assert_eq!(dark.tab_bar_bg,rgb(14,17,22));
+        assert_eq!(dark.accent_color,rgb(96,138,255));
 
         let light = ThemePalette::light();
         assert!(!light.is_dark);

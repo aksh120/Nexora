@@ -9,6 +9,12 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.6.4] — Command palette and window previews
+
+- Ctrl+K opens native search for commands, tabs, bookmarks and history. Type to filter, use the arrow keys and press Enter or Escape. Ctrl+L still selects the address.
+- Duplicate labels compare exact URLs in the active group and privacy context. Private search omits history and bookmarks. Preview a closed window’s addresses before restoring it, or use Ctrl+Shift+T to restore directly.
+- The native top bar now uses rounded tabs, a compact address field and shortcuts to downloads, private browsing and Task Manager. The first-run guide uses five steps with Back and Skip setup. Layout and colors follow Gunwale’s design with Nexora branding and settings.
+
 ## [0.6.3] — Workspaces and split view
 
 - Rename the six workspace slots, collect tabs from one origin, collapse groups and save a group or all public website tabs. Saved layouts keep group state and selection. Existing URL slots migrate when saved.

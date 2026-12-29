@@ -540,7 +540,8 @@ impl HostWindow {
     }
 
     pub(super) unsafe fn reopen(hwnd: HWND, ptr: *mut WindowContext, shortcut: bool) {
-        let mut windows = read_collection(WINDOWS);
+        if (*ptr).tab_manager.borrow().get_active_tab().is_some_and(|t|t.is_private){return}
+        let windows = read_collection(WINDOWS);
         let closed = (*ptr).tab_manager.borrow().recent.clone();
         let mut rows = closed.iter().map(|s| menu_text(s)).collect::<Vec<_>>();
         for set in &windows {
@@ -566,12 +567,21 @@ impl HostWindow {
             cmd - 1
         };
         if let Some(url) = closed.get(index) {
-            (*ptr).tab_manager.borrow_mut().recent.remove(index);
+            let mut tm=(*ptr).tab_manager.borrow_mut();
+            if tm.recent.get(index)!=Some(url){return}
+            tm.recent.remove(index);drop(tm);
             Self::restore_set(hwnd, ptr, std::slice::from_ref(url));
         } else if let Some(set) = windows.get(index - closed.len()) {
-            Self::restore_set(hwnd, ptr, set);
-            windows.remove(index - closed.len());
-            save_collection(WINDOWS, &windows);
+            if !shortcut{
+                let mut entries=vec![format!("Restore all {} tabs",set.len())];
+                entries.extend(set.iter().map(|s|menu_text(s)));
+                if Self::choose(hwnd,"Window preview · choose Restore all to reopen",&entries)!=1{return}
+            }
+            let mut latest=read_collection(WINDOWS);
+            let Some(i)=latest.iter().position(|row|row==set)else{return};
+            let pages=latest.remove(i);
+            if save_collection(WINDOWS,&latest){Self::restore_set(hwnd,ptr,&pages);}
+            else{Self::choose(hwnd,"Could not update recently closed windows",&[]);}
         }
     }
 }
@@ -613,6 +623,8 @@ fn saved_groups_skip_private_and_internal_tabs() {
     assert_eq!(workspace_urls(tabs.tabs(), None).len(), 2);
 }
 
+#[path="palette.rs"]
+pub(crate) mod palette;
 #[path="workspace.rs"]
 pub(crate) mod workspace;
 impl HostWindow {
@@ -634,6 +646,7 @@ fn shortcut(key: u32, ctrl: bool, shift: bool, alt: bool) -> Option<usize> {
         return None;
     }
     match (key, ctrl, shift) {
+        (0x4b, true, false) => Some(5),
         (0x54, true, true) => Some(1),
         (0x4c, true, false) | (0x75, false, false) => Some(2),
         (0x1b, false, true) => Some(3),
