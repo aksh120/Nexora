@@ -650,7 +650,8 @@ impl WebViewEngine {
                     }
                 }
             }
-            let html = self.render_internal_page(clean_url);
+            let private=unsafe{crate::browser::host_window::private_window::is_private(self.hwnd)};
+            let html=if private&&Self::home_url(clean_url){include_str!("../home/private.html").to_string()}else{self.render_internal_page(clean_url)};
             let views = self.tab_views.borrow();
             if let Some(view) = views.get(&tab_id) {
                 log::info!("[TabView] Rendering internal page '{}' for Tab #{} ({} bytes)", clean_url, tab_id, html.len());
@@ -944,6 +945,12 @@ impl WebViewEngine {
         1.0
     }
 
+    pub(crate) fn home_url(url:&str)->bool{
+        matches!(url.trim_end_matches('/'),"nexora://home"|"nexora://newtab"|"nexora:"|"")
+    }
+    pub(crate) fn internal_for_window(url:&str,private:bool)->Option<String>{
+        if private&&Self::home_url(url){Some(include_str!("../home/private.html").to_string())}else{Self::resolve_internal_page(url)}
+    }
     /// Renders an internal `nexora://` URL statically without requiring a WebView2 instance
     /// (shared across WebView2, Ultralight, and Servo backends).
     pub fn resolve_internal_page(clean_url: &str) -> Option<String> {
@@ -1930,6 +1937,16 @@ impl WebViewEngine {
         let parsed: std::result::Result<IpcPayload, _> = serde_json::from_str(msg_str);
         match parsed {
             Ok(payload) => match payload.action.as_str() {
+                "private_address" => unsafe {
+                    use windows::Win32::UI::WindowsAndMessaging::*;
+                    use crate::browser::host_window::{private_window,WindowContext,WM_TOOL_SHORTCUT};
+                    if private_window::is_private(hwnd){
+                        let p=GetWindowLongPtrW(hwnd,GWLP_USERDATA) as *mut WindowContext;
+                        if (*p).tab_manager.borrow().get_active_tab().is_some_and(|t|t.id==tab_id&&Self::home_url(&t.url)){
+                            let _=PostMessageW(hwnd,WM_TOOL_SHORTCUT,windows::Win32::Foundation::WPARAM(2),windows::Win32::Foundation::LPARAM(0));
+                        }
+                    }
+                },
                 "diagnostic_rows" => unsafe {
                     let ptr = windows::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(hwnd,
                         windows::Win32::UI::WindowsAndMessaging::GWLP_USERDATA) as *mut crate::browser::host_window::WindowContext;
@@ -2364,26 +2381,7 @@ impl WebViewEngine {
                             "trim_working_set" => {
                                 let _ = crate::performance::memory::trim_working_set();
                             }
-                            "new_tab" => {
-                                if !ptr.is_null() {
-                                    unsafe {
-                                        let homepage = (*ptr).homepage.clone();
-                                        let title = if homepage == "nexora://home" || homepage == "nexora://newtab" {
-                                            "Nexora Home"
-                                        } else {
-                                            "New Tab"
-                                        };
-                                        (*ptr).tab_manager.borrow_mut().create_tab(&homepage, Some(title));
-                                        if let Some(ref webview) = (*ptr).webview {
-                                            let _ = webview.navigate(&homepage);
-                                        }
-                                        if let Some(ref chrome) = (*ptr).chrome {
-                                            chrome.set_omnibox_text(&homepage);
-                                        }
-                                        (*ptr).relayout(hwnd, false);
-                                    }
-                                }
-                            }
+                            "new_tab" => if !ptr.is_null(){crate::browser::host_window::HostWindow::action_open_tab(hwnd,ptr,false);},
                             "open_settings" => {
                                 if let Some(s) = sender {
                                     let wide = windows::core::HSTRING::from("nexora://settings");

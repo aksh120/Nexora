@@ -281,17 +281,16 @@ pub(crate) unsafe fn menu(h: HWND, p: *mut WindowContext) {
             s.urls.len()
         ));
     }
-    let cmd = choose(h, "Groups and workspaces", &items);
+    let cmd = HostWindow::picker(h, "Groups and workspaces", &items, "\u{e8f1}", &["\u{e710}","\u{e738}","\u{e8a9}","\u{e821}","\u{e77b}","\u{e82d}","\u{e8b7}","\u{e8f1}","\u{e768}"], &[3]);
     if cmd == 0 {
         return;
     }
     if cmd <= 2 {
         let group = if cmd == 1 {
-            let n = choose(
+            let n = HostWindow::picker(
                 h,
                 "Assign tab",
-                &slots.iter().map(|s| menu_text(&s.name)).collect::<Vec<_>>(),
-            );
+                &slots.iter().map(|s| menu_text(&s.name)).collect::<Vec<_>>(), "\u{e8f1}", &["\u{e821}","\u{e77b}","\u{e82d}","\u{e8b7}","\u{e8f1}","\u{e768}"], &[]);
             let Some(&g) = GROUPS.get(n.wrapping_sub(1)) else {
                 return;
             };
@@ -363,7 +362,7 @@ pub(crate) unsafe fn menu(h: HWND, p: *mut WindowContext) {
         }
         let ids: Vec<_> = members.iter().map(|t| t.id).collect();
         drop(tabs);
-        match choose(h, &menu_text(&slot.name), &actions) {
+        match HostWindow::picker(h, &menu_text(&slot.name), &actions, "\u{e8a5}", &["\u{e74e}","\u{e792}","\u{e8e5}","\u{e74d}","\u{e70f}","\u{e8b7}","\u{e8cb}"], &[4,7]) {
             a @ (1 | 2 | 4) => {
                 let mut snap = if a == 4 {
                     Snapshot::default()

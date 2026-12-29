@@ -6,11 +6,11 @@
 
 **A Windows x64 browser built in Rust and Win32 with three rendering modes.**
 
-[![Release](https://img.shields.io/badge/release-v0.6.4-crimson.svg)](https://github.com/aksh120/Nexora/releases/tag/v0.6.4)
+[![Release](https://img.shields.io/badge/release-v0.6.5-crimson.svg)](https://github.com/aksh120/Nexora/releases/tag/v0.6.5)
 [![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078d4.svg)](#install-or-update)
 [![License](https://img.shields.io/badge/license-MIT-gray.svg)](LICENSE)
 
-[**Download v0.6.4 for Windows**](https://github.com/aksh120/Nexora/releases/download/v0.6.4/Nexora-Setup-v0.6.4.exe) · [Changelog](CHANGELOG.md) · [Benchmarks](#benchmarks) · [Build](#build-from-source) · [Roadmap](#roadmap)
+[**Download v0.6.5 for Windows**](https://github.com/aksh120/Nexora/releases/download/v0.6.5/Nexora-Setup-v0.6.5.exe) · [Changelog](CHANGELOG.md) · [Benchmarks](#benchmarks) · [Build](#build-from-source) · [Roadmap](#roadmap)
 
 </div>
 
@@ -18,20 +18,20 @@ Nexora combines a native tab bar, address bar and window controls with a choice 
 
 ## Install or update
 
-1. Download [Nexora-Setup-v0.6.4.exe](https://github.com/aksh120/Nexora/releases/download/v0.6.4/Nexora-Setup-v0.6.4.exe) from [GitHub Releases](https://github.com/aksh120/Nexora/releases). Setup includes both optional runtimes. Standard requires the Microsoft Edge WebView2 Runtime.
+1. Download [Nexora-Setup-v0.6.5.exe](https://github.com/aksh120/Nexora/releases/download/v0.6.5/Nexora-Setup-v0.6.5.exe) from [GitHub Releases](https://github.com/aksh120/Nexora/releases). Setup includes both optional runtimes. Standard requires the Microsoft Edge WebView2 Runtime.
 2. Close Nexora and run the installer. The default installation folder is `%LOCALAPPDATA%\Programs\Nexora`. If upgrading from v0.1.4 or earlier, use the downloaded installer directly and skip the old in-app updater.
 3. To switch engines, open `nexora://settings`, find **Browser Engine Architecture**, choose a mode and restart Nexora. The choice applies to the whole browser.
 
 <details>
-<summary>Verify the v0.6.4 installer with PowerShell</summary>
+<summary>Verify the v0.6.5 installer with PowerShell</summary>
 
 Run this in the folder containing the download.
 
 ```powershell
-(Get-FileHash .\Nexora-Setup-v0.6.4.exe -Algorithm SHA256).Hash
+(Get-FileHash .\Nexora-Setup-v0.6.5.exe -Algorithm SHA256).Hash
 ```
 
-Compare the output with the SHA-256 in the [release notes](https://github.com/aksh120/Nexora/releases/tag/v0.6.4).
+Compare the output with the SHA-256 in the [release notes](https://github.com/aksh120/Nexora/releases/tag/v0.6.5).
 
 </details>
 
@@ -45,7 +45,14 @@ Compare the output with the SHA-256 in the [release notes](https://github.com/ak
 
 The Rust host manages the Win32 interface, tab state, bookmarks, history and session recovery. SQLite stores browsing records. Nexora can release inactive views and recreate them when selected. A reloaded page may lose unsaved state.
 
-## What changed in v0.6.4 — Command palette and window previews
+## What changed in v0.6.5 — Private windows, Task Manager and menus
+
+- **Private windows.** Press Ctrl+Shift+N to open a separate window with a purple Private badge and a dedicated start page. Ctrl+T and the plus button keep new tabs in that private window. Closing it leaves regular windows open.
+- **Toolbar.** Home now sits beside Reload. The tab strip no longer displays the engine name. Engine selection remains available in Settings.
+- **Task Manager.** Press Shift+Esc to see resource totals and search tabs by title, site or status. Select a row to switch, wake, mute or sleep a tab. Active and protected tabs cannot be put to sleep.
+- **Menus.** The main menu, tab context menu and submenus now share light and dark themes, icons and grouped actions. Workspace counts align on the right, and checkmarks show selected profiles and permission choices.
+
+## Previous release (0.6.4) — Command palette and window previews
 
 - Ctrl+K opens native search for commands, tabs, bookmarks and history. Type to filter, use the arrow keys and press Enter or Escape. Ctrl+L still selects the address.
 - Duplicate labels compare exact URLs in the active group and privacy context. Private search omits history and bookmarks. Preview a closed window’s addresses before restoring it, or use Ctrl+Shift+T to restore directly.
@@ -244,7 +251,7 @@ The draft survived and working set fell by about **37%** within that run. Two vi
 
 ### Global media controls
 
-- Open Menu → Media controls to switch to a player, mute a tab, play, pause or seek ten seconds in either direction. Pause all targets non-private tabs.
+- Open Menu → Media center to switch to a player, mute a tab, play, pause or seek ten seconds in either direction. Pause all targets non-private tabs.
 - Playing tabs appear first. Other loaded pages remain selectable when the engine supplies no playback signal. Script controls reach accessible HTML audio and video. Cross-origin players may require their own controls.
 
 ### Performance profiles
@@ -254,8 +261,8 @@ The draft survived and working set fell by about **37%** within that run. Two vi
 
 ### Browser task manager
 
-- Open Menu → Task manager to inspect non-private tabs, playback and suspension state. Select a tab to switch, toggle mute or suspend eligible background work.
-- Refresh the snapshot for host and individual Servo process private commit and cumulative CPU time. Shared resources are not divided among tabs.
+- Open Menu → Task manager or press Shift+Esc. Search by title, site or status to inspect tabs in the current window. Private tabs appear only in their private window. Select a tab to switch, toggle mute or suspend eligible background work.
+- Resource totals refresh automatically. Where a separate Servo process is available, the row shows its CPU and memory use. Shared resources are not divided among tabs.
 
 
 | Address | What you can do |
@@ -275,7 +282,7 @@ Drag tabs to reorder them. Right-click a tab to pin, duplicate, mute or close it
 | Shortcut | Action |
 | --- | --- |
 | `Ctrl+T` / `Ctrl+W` | Open / close a tab |
-| `Ctrl+Shift+N` | Open a private tab |
+| `Ctrl+Shift+N` | Open a separate private window |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous tab |
 | `Ctrl+L` | Focus the address bar |
 | `Alt+Left` / `Alt+Right` | Back / forward |
@@ -302,10 +309,10 @@ Use Windows x64, PowerShell, Git and a current stable Rust toolchain with Cargo.
 ```powershell
 git clone https://github.com/aksh120/Nexora.git
 Set-Location Nexora
-git switch --detach v0.6.4
+git switch --detach v0.6.5
 ```
 
-The repository excludes the runtime binaries. Before building, supply the WebView2 loader and the runtime folders for the modes you plan to use. A matching v0.6.4 installation contains these files. Keep the DLLs and resource subfolders together.
+The repository excludes the runtime binaries. Before building, supply the WebView2 loader and the runtime folders for the modes you plan to use. A matching v0.6.5 installation contains these files. Keep the DLLs and resource subfolders together.
 
 | Project path | Required for |
 | --- | --- |
@@ -318,7 +325,7 @@ The repository excludes the runtime binaries. Before building, supply the WebVie
 .\target\release\Nexora.exe
 ```
 
-To package both optional engines, close the browser and run `.\build_installer.ps1 -SkipAppBuild` after the release build. The script stamps the icon and version resources and writes `dist/Nexora-Setup-v0.6.4.exe`.
+To package both optional engines, close the browser and run `.\build_installer.ps1 -SkipAppBuild` after the release build. The script stamps the icon and version resources and writes `dist/Nexora-Setup-v0.6.5.exe`.
 
 ## Tests and reproduction
 

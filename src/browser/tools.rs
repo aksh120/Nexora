@@ -1,7 +1,7 @@
 //! Native tools shared by the three browser modes.
 use super::*;
 
-fn menu_text(title: &str) -> String {
+pub(super) fn menu_text(title: &str) -> String {
     title
         .chars()
         .filter(|c| {
@@ -9,12 +9,11 @@ fn menu_text(title: &str) -> String {
         })
         .take(52)
         .collect::<String>()
-        .replace('&', "&&")
 }
 
 #[test]
 fn menu_labels_cannot_insert_shortcuts() {
-    assert_eq!(menu_text("A&B\tCtrl+T\n"), "A&&BCtrl+T");
+    assert_eq!(menu_text("A&B\tCtrl+T\n"), "A&BCtrl+T");
 }
 
 #[path="task_window.rs"]
@@ -22,32 +21,23 @@ pub(crate) mod task_window;
 impl HostWindow {
     // Return a one-based selection. No model borrow crosses the nested message loop.
     pub(super) unsafe fn choose(hwnd: HWND, heading: &str, items: &[String]) -> usize {
-        use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, MF_GRAYED};
-        let Ok(menu) = CreatePopupMenu() else {
-            return 0;
-        };
-        let _ = AppendMenuW(menu, MF_GRAYED, 0, &windows::core::HSTRING::from(heading));
-        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-        for (i, item) in items.iter().enumerate() {
-            let _ = AppendMenuW(
-                menu,
-                MF_STRING,
-                i + 1,
-                &windows::core::HSTRING::from(item.as_str()),
-            );
+        Self::picker(hwnd,heading,items,"\u{e946}",&[],&[])
+    }
+
+    pub(super) unsafe fn picker(hwnd: HWND, heading:&str,items:&[String],icon:&'static str,icons:&[&'static str],groups:&[usize])->usize{
+        use surface::Row;
+        let mut rows=vec![Row::new(0,icon,heading)];
+        for (i,item) in items.iter().enumerate(){
+            let selected=if heading=="Performance profile" || heading.starts_with("Website engine · "){item.strip_prefix("✓ ")}else{None};
+            let glyph=icons.get(i).copied().unwrap_or(icon);
+            let mut row=Row::new(i+1,glyph,selected.unwrap_or(item));
+            row.checked=selected.is_some();
+            row.line=i==0||groups.contains(&i);
+            rows.push(row);
         }
-        let mut pt = windows::Win32::Foundation::POINT::default();
-        let _ = GetCursorPos(&mut pt);
-        let cmd = TrackPopupMenuEx(
-            menu,
-            TPM_RETURNCMD.0 | TPM_NONOTIFY.0,
-            pt.x,
-            pt.y,
-            hwnd,
-            None,
-        );
-        let _ = DestroyMenu(menu);
-        cmd.0 as usize
+        let mut pt=POINT::default();
+        let _=windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut pt);
+        surface::popup(hwnd,pt,rows,362,true)
     }
 
     pub(super) unsafe fn tasks(hwnd: HWND, _ptr: *mut WindowContext) {
@@ -175,7 +165,7 @@ impl HostWindow {
                 }
             })
             .collect::<Vec<_>>();
-        let index = Self::choose(hwnd, "Performance profile", &items);
+        let index = HostWindow::picker(hwnd, "Performance profile", &items, "\u{e945}", &["\u{e9d9}","\u{e945}","\u{e83f}","\u{e768}"], &[]);
         let Some(&mode) = choices.get(index.wrapping_sub(1)) else {
             return;
         };
@@ -225,7 +215,7 @@ impl HostWindow {
         }
         let profile=items.len()+1;
         items.push(format!("Performance profile · {:?} (Streaming available)",(*ptr).profile));
-        let choice = Self::choose(hwnd, "Media center · Regular tabs", &items);
+        let choice = HostWindow::picker(hwnd, "Media center · Regular tabs", &items, "\u{e768}", &["\u{e769}"], &[1, profile-1]);
         if choice==profile{Self::profiles(hwnd,ptr);return;}
         let Some(engine) = (*ptr).webview.clone() else {
             return;
@@ -249,7 +239,7 @@ impl HostWindow {
                 "Open player selector, volume and quality",
             ]
             .map(String::from);
-            match Self::choose(hwnd, title, &actions) {
+            match HostWindow::picker(hwnd, title, &actions, "\u{e768}", &["\u{e768}","\u{e769}","\u{e892}","\u{e893}","\u{e767}","\u{e8a5}","\u{e713}"], &[4]) {
                 1 => send(*id, "play"),
                 2 => send(*id, "pause"),
                 3 => send(*id, "back"),
@@ -314,7 +304,7 @@ impl HostWindow {
     unsafe fn handoff(hwnd:HWND,ptr:*mut WindowContext,url:&str,mode:Mode,stay:bool)->bool{
         if !eligible((*ptr).streaming_engine_mode,mode,(*ptr).tab_manager.borrow().get_active_tab().is_none_or(|t|t.is_private),url){return false}
         let heading=format!("{} · Separate profile. Only the URL is sent. Cookies and forms stay here.",site_key(url).unwrap().chars().take(64).collect::<String>());
-        let answer=Self::choose(hwnd,&heading,&[format!("Open in {}",mode.display_name()),if stay{"Open here instead"}else{"Keep current page"}.into(),"Cancel".into()]);
+        let answer=HostWindow::picker(hwnd,&heading,&[format!("Open in {}",mode.display_name()),if stay{"Open here instead"}else{"Keep current page"}.into(),"Cancel".into()], "\u{e774}", &["\u{e8a7}","\u{e8a5}","\u{e711}"], &[]);
         if answer!=1{return answer!=2}
         let arg=match mode{Mode::Standard=>"--site-standard",Mode::Ultralight=>"--site-ultralight",Mode::Servo=>"--site-servo"};
         if std::env::current_exe().and_then(|exe|std::process::Command::new(exe).arg(arg).arg(url).spawn()).is_err(){
@@ -356,7 +346,7 @@ impl HostWindow {
                 )
             })
             .collect::<Vec<_>>();
-        let n = Self::choose(hwnd, &format!("Website engine · {key}"), &items);
+        let n = HostWindow::picker(hwnd, &format!("Website engine · {key}"), &items, "\u{e774}", &["\u{e713}"], &[]);
         let Some(choice) = modes.get(n.wrapping_sub(1)) else {
             return;
         };
@@ -412,7 +402,7 @@ impl HostWindow {
         } else {
             "Website permissions"
         };
-        let index = Self::choose(hwnd, heading, &origins);
+        let index = HostWindow::picker(hwnd, heading, &origins, "\u{e774}", &[], &[]);
         let Some(origin) = origins.get(index.wrapping_sub(1)) else {
             return;
         };
@@ -438,15 +428,14 @@ impl HostWindow {
                 })
                 .collect::<Vec<_>>();
             rows.push("Reset site permissions".into());
-            let n = Self::choose(hwnd, origin, &rows);
+            let n = HostWindow::picker(hwnd, origin, &rows, "\u{e73d}", &["\u{e722}","\u{e720}","\u{e707}","\u{e7ed}","\u{e768}","\u{e77f}","\u{e777}"], &[6]);
             let outcome = if n == rows.len() {
                 mgr.clear_all_for_origin(origin)
             } else if let Some(&kind) = kinds.get(n.wrapping_sub(1)) {
-                match Self::choose(
+                match HostWindow::picker(
                     hwnd,
                     &format!("{} · {}", origin, kind.as_str()),
-                    &["Block", "Ask", "Allow", "Reset to default"].map(String::from),
-                ) {
+                    &["Block", "Ask", "Allow", "Reset to default"].map(String::from), "\u{e73d}", &["\u{e733}","\u{e897}","\u{e73e}","\u{e777}"], &[3]) {
                     1 => mgr.set_permission(origin, kind, State::Block),
                     2 => mgr.set_permission(origin, kind, State::Prompt),
                     3 => mgr.set_permission(origin, kind, State::Allow),
@@ -555,7 +544,7 @@ impl HostWindow {
             0
         } else {
             rows.push("Clear recently closed".into());
-            let cmd = Self::choose(hwnd, "Recently closed", &rows);
+            let cmd = HostWindow::picker(hwnd, "Recently closed", &rows, "\u{e81c}", &[], &[rows.len()-1]);
             if cmd == 0 {
                 return;
             }
@@ -575,7 +564,7 @@ impl HostWindow {
             if !shortcut{
                 let mut entries=vec![format!("Restore all {} tabs",set.len())];
                 entries.extend(set.iter().map(|s|menu_text(s)));
-                if Self::choose(hwnd,"Window preview · choose Restore all to reopen",&entries)!=1{return}
+                if HostWindow::picker(hwnd,"Window preview · choose Restore all to reopen",&entries, "\u{e8a5}", &["\u{e777}"], &[1])!=1{return}
             }
             let mut latest=read_collection(WINDOWS);
             let Some(i)=latest.iter().position(|row|row==set)else{return};
@@ -634,7 +623,8 @@ impl HostWindow {
 #[test]
 fn browser_shortcuts_respect_modifiers() {
     assert_eq!(shortcut(b'T' as u32, true, true, false), Some(1));
-    assert_eq!(shortcut(b'T' as u32, true, false, false), None);
+    assert_eq!(shortcut(b'T' as u32,true,false,false),Some(7));
+    assert_eq!(shortcut(b'N' as u32,true,true,false),Some(6));
     assert_eq!(shortcut(b'L' as u32, true, false, false), Some(2));
     assert_eq!(shortcut(0x1b, false, true, false), Some(3));
     assert_eq!(shortcut(b'M' as u32, true, true, false), Some(4));
@@ -647,6 +637,8 @@ fn shortcut(key: u32, ctrl: bool, shift: bool, alt: bool) -> Option<usize> {
     }
     match (key, ctrl, shift) {
         (0x4b, true, false) => Some(5),
+        (0x4e,true,true)=>Some(6),
+        (0x54,true,false)=>Some(7),
         (0x54, true, true) => Some(1),
         (0x4c, true, false) | (0x75, false, false) => Some(2),
         (0x1b, false, true) => Some(3),
@@ -732,7 +724,7 @@ impl HostWindow {
            }
         }
         let heading=format!("{} · {}",(*ptr).engine_label(id),issue.unwrap_or(&origin));
-        let choice=Self::choose(hwnd,&heading,&rows);
+        let choice=HostWindow::picker(hwnd,&heading,&rows, "\u{e774}", &["\u{e8a3}","\u{e71f}","\u{e777}","\u{e7f1}","\u{e774}","\u{e73d}","\u{e72e}"], &[3]);
         if !(*ptr)
             .tab_manager
             .borrow()
@@ -857,18 +849,6 @@ impl WindowContext {
         } else {
             brief(self.streaming_engine_mode)
         }
-    }
-    pub(super) fn tab_badge(&self, t: &crate::tabs::Tab) -> String {
-        let now = self.engine_label(t.id);
-        if t.page_issue.is_some() && !t.is_private {
-            return format!("{now} · Retry via site panel");
-        }
-        if let Some(next) = self.suggested(&t.url, t.is_private) {
-            if brief(next) != now {
-                return format!("{now} → {}", brief(next));
-            }
-        }
-        now.into()
     }
 }
 #[test]

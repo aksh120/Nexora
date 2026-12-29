@@ -812,6 +812,31 @@ mod tests {
         unsafe {
             let p=GetWindowLongPtrW(hwnd,GWLP_USERDATA) as *mut WindowContext;
             assert!(!p.is_null());
+            use crate::browser::host_window::private_window;
+            let private=private_window::open(hwnd,p,"nexora://home").expect("private window");
+            let private_ctx=GetWindowLongPtrW(private,GWLP_USERDATA) as *mut WindowContext;
+            assert_ne!(private,hwnd);
+            assert!(private_window::is_private(private));
+            assert!(!private_window::is_private(hwnd));
+            if std::env::var_os("NEXORA_REVIEW_TASKS").is_some(){
+                pump_messages_for(Duration::from_secs(6));
+            }
+            let private_engine=(*private_ctx).webview.as_ref().unwrap().clone();
+            let tab=(*private_ctx).tab_manager.borrow().active_tab_id().unwrap();
+            let probe=format!("if(document.title==='Private · New tab' && !document.querySelector('#welcome')){{window.location.href='{}/docs';}}",fixture.base_url);
+            let mut loaded=false;
+            for _ in 0..10{
+                let _=private_engine.execute_script_tab(tab,&probe);
+                if fixture.wait("ready-docs",3).is_some(){loaded=true;break;}
+            }
+            assert!(loaded,"Private start page did not load");
+            HostWindow::action_open_tab(private,private_ctx,false);
+            assert_eq!((*private_ctx).tab_manager.borrow().tab_count(),2);
+            assert!((*private_ctx).tab_manager.borrow().tabs().iter().all(|t|t.is_private));
+            assert_eq!(tabs.borrow().tab_count(),1);
+            drop(private_engine);
+            SendMessageW(private,WM_CLOSE,WPARAM(0),LPARAM(0));
+            assert!(!IsWindow(private).as_bool() && IsWindow(hwnd).as_bool());
             use crate::browser::host_window::tools::palette;
             let panel=palette::open(hwnd).unwrap();
             let query=GetDlgItem(panel,1).unwrap();
@@ -844,6 +869,18 @@ mod tests {
             for _ in 0..5{SendMessageW(monitor,WM_TIMER,WPARAM(1),LPARAM(0));}
             println!("Task manager sample mean {:?}, interval 1500ms",sample.elapsed()/5);
             let list=GetDlgItem(monitor,4).unwrap();
+            let filter=GetDlgItem(monitor,5).unwrap();
+            pump_messages_for(Duration::from_millis(300));
+            SendMessageW(monitor,WM_TIMER,WPARAM(1),LPARAM(0));
+            SetWindowTextW(filter,windows::core::w!("nonexistent-123")).unwrap();
+            assert_eq!(SendMessageW(list,LB_GETCOUNT,WPARAM(0),LPARAM(0)).0,0);
+            SetWindowTextW(filter,windows::core::w!("Active")).unwrap();
+            assert_eq!(SendMessageW(list,LB_GETCURSEL,WPARAM(0),LPARAM(0)).0,0);
+            SetWindowTextW(filter,windows::core::w!("")).unwrap();
+            if std::env::var_os("NEXORA_REVIEW_TASKS").is_some(){
+                pump_messages_for(Duration::from_secs(6));
+                crate::browser::host_window::surface::preview(hwnd);
+            }
             assert_eq!(SendMessageW(list,LB_GETCOUNT,WPARAM(0),LPARAM(0)).0,1);
             SendMessageW(monitor,WM_COMMAND,WPARAM(3),LPARAM(0));
             assert!(!tabs.borrow().get_tab(id).unwrap().is_suspended());

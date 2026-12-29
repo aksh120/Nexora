@@ -1208,7 +1208,7 @@ impl UltralightBackend {
             }
         }
 
-        if let Some(html) = crate::engine::WebViewEngine::resolve_internal_page(clean_url) {
+        if let Some(html) = crate::engine::WebViewEngine::internal_for_window(clean_url,unsafe{crate::browser::host_window::private_window::is_private(self.parent_hwnd)}) {
             if let Some(tv) = self.tab_views.borrow().get(&tab_id) {
                 tv.state.is_internal.set(true);
                 unsafe {

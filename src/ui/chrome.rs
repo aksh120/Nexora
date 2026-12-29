@@ -692,13 +692,17 @@ impl BrowserChrome {
         ChromeHitResult::None
     }
 
+    fn tab_label(tab:&Tab)->String {
+        if !tab.is_private {return tab.strip_title()}
+        if matches!(tab.url.trim_end_matches('/'),"nexora://home"|"nexora://newtab"){return "Private · New tab".into()}
+        format!("Private · {}",tab.strip_title().trim_start_matches("Private - "))
+    }
     pub fn render(
         &self,
         hdc: HDC,
         layout: &BrowserLayout,
         tabs: &[Tab],
         active_tab_id: Option<usize>,
-        engine_badge:&str,
         is_maximized: bool,
         dirty: RECT,
     ) {
@@ -915,7 +919,7 @@ impl BrowserChrome {
                                 self.theme.tab_text_inactive
                             },
                         );
-                        let title=format!("{}{}{}",if tab.is_private{"◆ Private · "}else{""},if Some(tab.id)==active_tab_id{format!("{engine_badge} · ")}else{String::new()},tab.strip_title());
+                        let title=Self::tab_label(tab);
                         let right_text_limit = if tab.is_pinned {
                             if has_audio { tx + tw - 28 } else { tx + tw - 8 }
                         } else if has_audio {
@@ -1070,7 +1074,7 @@ impl BrowserChrome {
                         };
                         SetTextColor(mem_dc, text_color);
 
-                        let title=format!("{}{}",if tab.is_private{"Private · "}else{""},tab.strip_title());
+                        let title=Self::tab_label(tab);
                         if tab.url.starts_with("nexora://"){
                             Self::draw_atlas_icon(mem_dc,self.atlas_dc,ICON_LOGO,tx+9,ty+7,16,16);
                         }else{
@@ -1277,11 +1281,15 @@ impl BrowserChrome {
                 }
             }
             let _=SelectObject(mem_dc,div_pen);let _=DeleteObject(pen);
-            if !is_vertical && layout.window_width>650 && layout.new_tab_button_rect_for_tabs(tabs).0+40<layout.window_width-252{
-                let mut r=RECT{left:layout.window_width-250,top:7,right:layout.window_width-148,bottom:37};
-                let mut name=engine_badge.encode_utf16().collect::<Vec<_>>();
-                SetTextColor(mem_dc,self.theme.tab_text_inactive);
-                DrawTextW(mem_dc,&mut name,&mut r,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
+            if active_tab.is_some_and(|t|t.is_private) && !is_vertical && layout.new_tab_button_rect_for_tabs(tabs).0+36<layout.window_width-230{
+                let mut r=RECT{left:layout.window_width-228,top:8,right:layout.window_width-150,bottom:35};
+                let purple=CreateSolidBrush(windows::Win32::Foundation::COLORREF(0x784132));
+                let prev=SelectObject(mem_dc,purple);
+                let _=windows::Win32::Graphics::Gdi::RoundRect(mem_dc,r.left,r.top,r.right,r.bottom,22,22);
+                let _=SelectObject(mem_dc,prev);let _=DeleteObject(purple);
+                SetTextColor(mem_dc,windows::Win32::Foundation::COLORREF(0xffffff));
+                let mut label="Private".encode_utf16().collect::<Vec<_>>();
+                DrawTextW(mem_dc,&mut label,&mut r,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
             }
             // Render Lucide ShieldCheck security icon on the left of omnibox
             if self.hovered_item == ChromeHitResult::BtnShield {

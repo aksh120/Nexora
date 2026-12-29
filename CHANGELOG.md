@@ -9,6 +9,13 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.6.5] — Private windows, Task Manager and menus
+
+- **Private windows.** Press Ctrl+Shift+N to open a separate window with a purple Private badge and a dedicated start page. Ctrl+T and the plus button keep new tabs in that private window. Closing it leaves regular windows open.
+- **Toolbar.** Home now sits beside Reload. The tab strip no longer displays the engine name. Engine selection remains available in Settings.
+- **Task Manager.** Press Shift+Esc to see resource totals and search tabs by title, site or status. Select a row to switch, wake, mute or sleep a tab. Active and protected tabs cannot be put to sleep.
+- **Menus.** The main menu, tab context menu and submenus now share light and dark themes, icons and grouped actions. Workspace counts align on the right, and checkmarks show selected profiles and permission choices.
+
 ## [0.6.4] — Command palette and window previews
 
 - Ctrl+K opens native search for commands, tabs, bookmarks and history. Type to filter, use the arrow keys and press Enter or Escape. Ctrl+L still selects the address.

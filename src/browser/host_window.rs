@@ -17,19 +17,18 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_ADD, VK_CONTROL, VK_ESCAPE, VK_F11, VK_F5, VK_F9, VK_LEFT, VK_MENU, VK_RIGHT, VK_SHIFT, VK_SUBTRACT, VK_TAB,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DispatchMessageW,
+    CreateWindowExW, DefWindowProcW, DispatchMessageW,
     GetClientRect, GetMessageW, GetWindowLongPtrW, GetWindowRect, IsZoomed, KillTimer,
     PostQuitMessage, RegisterClassExW, SendMessageW, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-    TrackPopupMenuEx, TranslateMessage, CW_USEDEFAULT, GWLP_USERDATA, MSG, NCCALCSIZE_PARAMS,
+    TranslateMessage, CW_USEDEFAULT, GWLP_USERDATA, MSG, NCCALCSIZE_PARAMS,
     SM_CXPADDEDBORDER, SM_CXSIZEFRAME, SM_CYSIZEFRAME, SW_MAXIMIZE,
     SW_MINIMIZE, SW_RESTORE, SW_SHOW, SWP_FRAMECHANGED, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-    TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTALIGN, TPM_TOPALIGN,
     WINDOW_EX_STYLE, WM_CLOSE, WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED,
     WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
     WM_MOUSEWHEEL, WM_MOVE, WM_NCCALCSIZE, WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_PAINT, WM_RBUTTONUP, WM_SIZE,
     WM_TIMER, WNDCLASSEXW, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW,
     HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP,
-    HTTOPLEFT, HTTOPRIGHT, MENU_ITEM_FLAGS, MF_CHECKED, MF_POPUP, MF_SEPARATOR, MF_STRING, MF_UNCHECKED,
+    HTTOPLEFT, HTTOPRIGHT,
 };
 
 pub const WM_MOUSELEAVE: u32 = 0x02A3;
@@ -100,7 +99,12 @@ pub const WM_NEXORA_MEDIA_PAGE: u32 = windows::Win32::UI::WindowsAndMessaging::W
 
 const ZOOM_LEVELS: [f64; 11] = [0.50, 0.67, 0.75, 0.80, 0.90, 1.00, 1.10, 1.25, 1.50, 1.75, 2.00];
 
+#[path="surface.rs"]
+pub(crate) mod surface;
+#[path="private_window.rs"]
+pub(crate) mod private_window;
 pub struct WindowContext {
+    pub(crate) private_window:bool,
     pub(crate) side: Option<HWND>,
     parent_pane: Option<HWND>,
     before_split: RECT,
@@ -458,7 +462,7 @@ impl HostWindow {
             let omnibox_brush = CreateSolidBrush(theme.omnibox_bg);
 
             let context = Box::new(WindowContext {
-                side:None,parent_pane:None,before_split:RECT::default(),was_zoomed:false,
+                private_window:false,side:None,parent_pane:None,before_split:RECT::default(),was_zoomed:false,
                 layout,
                 theme,
                 tab_manager,
@@ -493,6 +497,7 @@ impl HostWindow {
 
             let update_svc = context.update_service.clone();
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(context) as isize);
+            private_window::register(hwnd);
 
             // Start 5-second periodic timer for memory pressure, working set trimming & smart tab suspension
             let _ = SetTimer(hwnd, IDT_SUSPENSION_TIMER, 5_000, None);
@@ -734,13 +739,26 @@ impl HostWindow {
             let mut msg = MSG::default();
             log::info!("Starting native Win32 message pump...");
             while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                if msg.message==WM_KEYDOWN {
+                    use windows::Win32::UI::WindowsAndMessaging::{GetAncestor,GA_ROOT,GetClassNameW,IsDialogMessageW};
+                    let root=GetAncestor(msg.hwnd,GA_ROOT);
+                    let mut name=[0u16;32];let count=GetClassNameW(root,&mut name);
+                    if String::from_utf16_lossy(&name[..count as usize])=="NexoraTasks"{
+                        match msg.wParam.0{
+                            27=>{let _=SendMessageW(root,WM_CLOSE,WPARAM(0),LPARAM(0));continue}
+                            13=>{let id=windows::Win32::UI::WindowsAndMessaging::GetDlgCtrlID(msg.hwnd);
+                                SendMessageW(root,windows::Win32::UI::WindowsAndMessaging::WM_COMMAND,WPARAM(if (1..=3).contains(&id){id as usize}else{1}),LPARAM(0));continue}
+                            9 if IsDialogMessageW(root,&msg).as_bool()=>continue,
+                            _=>{}
+                        }
+                    }
+                }
                 if msg.message == WM_KEYDOWN {
                     if matches!(msg.wParam.0,13|27|38|40) && tools::palette::key(windows::Win32::UI::WindowsAndMessaging::GetAncestor(msg.hwnd,windows::Win32::UI::WindowsAndMessaging::GA_ROOT),msg.wParam.0){continue;}
                     if let Some(action) = Self::tool_shortcut(msg.wParam.0 as u32) {
                         if msg.lParam.0 & (1<<30)==0 {use windows::Win32::UI::WindowsAndMessaging::{GetAncestor,GA_ROOT};
                             let root=GetAncestor(msg.hwnd,GA_ROOT);
-                            let parent=GetWindowLongPtrW(self.hwnd,GWLP_USERDATA) as *mut WindowContext;
-                            let target=if !parent.is_null()&&(*parent).side==Some(root){root}else{self.hwnd};
+                            let Some(target)=private_window::target(root) else {let _=TranslateMessage(&msg);DispatchMessageW(&msg);continue};
                             let _ = SendMessageW(target,WM_TOOL_SHORTCUT,WPARAM(action),LPARAM(0));}
                         continue;
                     }
@@ -761,6 +779,8 @@ impl HostWindow {
         let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut WindowContext;
 
         match msg {
+            windows::Win32::UI::WindowsAndMessaging::WM_MEASUREITEM if wparam.0==0 && surface::measure(lparam)=>LRESULT(1),
+            windows::Win32::UI::WindowsAndMessaging::WM_DRAWITEM if wparam.0==0 && !ptr.is_null() && surface::draw(lparam,(*ptr).theme.is_dark)=>LRESULT(1),
             WM_NCCALCSIZE => {
                 if wparam.0 != 0 {
                     // When maximized (not F11 fullscreen), inset by the invisible OS sizing border
@@ -862,8 +882,7 @@ impl HostWindow {
                     if ps.rcPaint.top < top || ps.rcPaint.left < left {
                         if let Some(ref chrome) = ctx.chrome {
                             let tabs = ctx.tab_manager.borrow();
-                            let badge=tabs.get_active_tab().map(|t|ctx.tab_badge(t)).unwrap_or_default();
-                            chrome.render(hdc, &ctx.layout, tabs.tabs(), tabs.active_tab_id(),&badge, IsZoomed(hwnd).as_bool(), ps.rcPaint);
+                            chrome.render(hdc, &ctx.layout, tabs.tabs(), tabs.active_tab_id(), IsZoomed(hwnd).as_bool(), ps.rcPaint);
                         }
                     }
                 }
@@ -1257,37 +1276,12 @@ impl HostWindow {
                             };
                             let _ = ClientToScreen(hwnd, &mut pt);
 
-                            if let Ok(hmenu) = CreatePopupMenu() {
-                                let _ = AppendMenuW(hmenu, MF_STRING, IDM_NEW_TAB, w!("New Tab\tCtrl+T"));
-                                let _ = AppendMenuW(hmenu, MF_STRING, IDM_NEW_PRIVATE_TAB, w!("New Private Tab\tCtrl+Shift+N"));
-                                let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, PCWSTR::null());
-                                let _ = AppendMenuW(hmenu, MF_STRING, IDM_BOOKMARKS, w!("Bookmarks\tCtrl+B"));
-                                let _ = AppendMenuW(hmenu, MF_STRING, IDM_HISTORY, w!("History\tCtrl+H"));
-                                let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, PCWSTR::null());
-                                let _ = AppendMenuW(hmenu, MF_STRING, IDM_SETTINGS, w!("Settings\tCtrl+,"));
-                                let _ = AppendMenuW(hmenu, MF_STRING, IDM_DIAGNOSTICS, w!("Diagnostics\tCtrl+Shift+D"));
-                                let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, PCWSTR::null());
-                                let _ = AppendMenuW(hmenu, MF_STRING, 5026, w!("Groups and workspaces"));
-                                let _ = AppendMenuW(hmenu, MF_STRING, 5025, w!("Recently closed…"));
-                                let _ = AppendMenuW(hmenu, MF_STRING, 5024, w!("Website permissions"));
-                                let _ = AppendMenuW(hmenu, MF_STRING, 5023, w!("Website engine"));
-                                let _ = AppendMenuW(hmenu, MF_STRING, 5022, w!("Media center\tCtrl+Shift+M"));
-                                let _ = AppendMenuW(hmenu, MF_STRING, 5021, w!("Performance profile"));
-                                let _ = AppendMenuW(hmenu, MF_STRING, 5020, w!("Task manager\tShift+Esc"));
-                                let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, PCWSTR::null());
-                                let _ = AppendMenuW(hmenu, MF_STRING, IDM_EXIT, w!("Exit\tAlt+F4"));
-
-                                let cmd = TrackPopupMenuEx(
-                                    hmenu,
-                                    (TPM_RIGHTALIGN.0 | TPM_TOPALIGN.0 | TPM_RETURNCMD.0 | TPM_NONOTIFY.0) as u32,
-                                    pt.x + menu_rect.2,
-                                    pt.y,
-                                    hwnd,
-                                    None,
-                                );
-                                let _ = DestroyMenu(hmenu);
-
-                                match cmd.0 as usize {
+                            {
+                                let cmd=surface::menu(hwnd,pt.x+menu_rect.2,pt.y,(*ptr).private_window);
+                                if GetWindowLongPtrW(hwnd,GWLP_USERDATA)!=ptr as isize{return LRESULT(0)}
+                                match cmd {
+                                    5027 => {let _=tools::palette::open(hwnd);}
+                                    5028 => Self::open_tab_at(hwnd,ptr,(*ptr).private_window,"nexora://downloads".into()),
                                     IDM_NEW_TAB => {
                                         Self::action_open_tab(hwnd, ptr, false);
                                     }
@@ -1433,44 +1427,7 @@ impl HostWindow {
                             Self::close_tabs(hwnd,ptr,id,IDM_TAB_CLOSE_TAB);
                             return LRESULT(0);
                         }
-                        ChromeHitResult::NewTab => {
-                            let homepage = (*ptr).homepage.clone();
-                            let title = if homepage == "nexora://home" || homepage == "nexora://newtab" {
-                                "Nexora Home"
-                            } else {
-                                "New Tab"
-                            };
-                            let new_id = {
-                                let mut tabs = (*ptr).tab_manager.borrow_mut();
-                                let id = tabs.create_tab(&homepage, Some(title));
-                                tabs.switch_tab(id);
-                                id
-                            };
-
-                            let full_title = format!("{} - Nexora", title);
-                            let wide_title: Vec<u16> = full_title.encode_utf16().chain(std::iter::once(0)).collect();
-                            let _ = windows::Win32::UI::WindowsAndMessaging::SetWindowTextW(
-                                hwnd,
-                                windows::core::PCWSTR(wide_title.as_ptr()),
-                            );
-
-                            let (x, y, w, h) = (*ptr).current_webview_rect();
-                            let bounds = RECT { left: x, top: y, right: x + w, bottom: y + h };
-
-                            if let Some(ref mut chrome) = (*ptr).chrome {
-                                chrome.set_omnibox_text(&homepage);
-                                chrome.set_is_bookmarked(false);
-                                let count = (*ptr).tab_manager.borrow().tab_count();
-                                chrome.layout_controls(&(*ptr).layout, count);
-                            }
-                            (*ptr).reset_loader(hwnd);
-
-                            if let Some(ref webview) = (*ptr).webview {
-                                Self::activate_tab(hwnd, webview, new_id, bounds);
-                            }
-
-                            let _ = InvalidateRect(hwnd, None, false);
-                        }
+                        ChromeHitResult::NewTab => Self::action_open_tab(hwnd,ptr,false),
                         ChromeHitResult::None => {}
                     }
                 }
@@ -1734,8 +1691,8 @@ impl HostWindow {
                                     if (*ptr).tab_manager.borrow().get_active_tab().is_none_or(|t|t.is_private){return LRESULT(0)}
                                     let mut rows=vec!["Open Exchange folder".into(),"Export public bookmarks, history, theme and search".into(),"Preview import.json".into(),if (*ptr).bookmark_bar.is_some(){"Hide bookmarks bar"}else{"Show bookmarks bar"}.into()];
                                     let links=crate::storage::db::shared_db().ok().and_then(|db|crate::storage::BookmarkManager::new(db).get_all().ok()).unwrap_or_default().into_iter().filter(|b|!b.is_folder&&crate::app::application::valid_launch_url(&b.url)).collect::<Vec<_>>();
-                                    rows.extend(links.iter().map(|b|b.title.replace('&',"&&")));
-                                    let n=Self::choose(hwnd,"Bookmarks and profile transfer",&rows);
+                                    rows.extend(links.iter().map(|b|tools::menu_text(&b.title)));
+                                    let n=Self::picker(hwnd,"Bookmarks and profile transfer",&rows, "\u{e734}", &["\u{e8b7}","\u{e898}","\u{e896}","\u{e8a1}"], &[3,4]);
                                     if (1..=3).contains(&n){
                                         let message=crate::storage::exchange::exchange(hwnd,n).unwrap_or_else(|e|format!("Transfer failed · {e}"));
                                         Self::choose(hwnd,&message,&[]);
@@ -2071,6 +2028,8 @@ impl HostWindow {
                         3 => Self::tasks(hwnd,ptr),
                         4 => Self::media_controls(hwnd,ptr),
                         5 => {let _=tools::palette::open(hwnd);},
+                        6 => Self::action_open_tab(hwnd,ptr,true),
+                        7 => Self::action_open_tab(hwnd,ptr,false),
                         _ => {}
                     }
                 }
@@ -2169,7 +2128,7 @@ impl HostWindow {
                     let ctx = Box::from_raw(ptr);
                     let _ = DeleteObject(ctx.omnibox_brush);
                     SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
-                    if pane{return LRESULT(0)}
+                    if !private_window::unregister(hwnd)||pane{return LRESULT(0)}
                 }
                 PostQuitMessage(0);
                 LRESULT(0)
@@ -2296,15 +2255,18 @@ impl HostWindow {
         }
     }
 
-    fn action_open_tab(hwnd: HWND, ptr: *mut WindowContext, is_private: bool) {
+    pub(crate) fn action_open_tab(hwnd: HWND, ptr: *mut WindowContext, is_private: bool) {
         unsafe {
             if ptr.is_null() { return; }
-            Self::open_tab_at(hwnd, ptr, is_private, (*ptr).homepage.clone());
+            if is_private {private_window::open(hwnd,ptr,"nexora://home");return}
+            Self::open_tab_at(hwnd,ptr,(*ptr).private_window,(*ptr).homepage.clone());
         }
     }
 
     unsafe fn open_tab_at(hwnd: HWND, ptr: *mut WindowContext, is_private: bool, homepage: String) {
         unsafe {
+            if is_private&&!(*ptr).private_window{private_window::open(hwnd,ptr,&homepage);return}
+            let is_private=(*ptr).private_window;
             let base_title = if homepage == "nexora://home" || homepage == "nexora://newtab" {
                 "Nexora Home"
             } else {
@@ -2423,59 +2385,23 @@ impl HostWindow {
             }
         };
 
-        if let Ok(hmenu) = CreatePopupMenu() {
-            let _ = AppendMenuW(hmenu, MF_STRING, IDM_NEW_TAB, w!("New Tab\tCtrl+T"));
-            let _ = AppendMenuW(hmenu, MF_STRING, IDM_TAB_DUPLICATE, w!("Duplicate Tab"));
-            let pin_text = if is_pinned { w!("Unpin Tab") } else { w!("Pin Tab") };
-            let _ = AppendMenuW(hmenu, MF_STRING, if is_pinned { IDM_TAB_UNPIN } else { IDM_TAB_PIN }, pin_text);
-            let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, PCWSTR::null());
-
-            let mute_text = if is_muted { w!("Unmute Tab") } else { w!("Mute Tab") };
-            let _ = AppendMenuW(hmenu, MF_STRING, if is_muted { IDM_TAB_UNMUTE } else { IDM_TAB_MUTE }, mute_text);
-            let _ = AppendMenuW(hmenu, MF_STRING, IDM_TAB_MUTE_OTHERS, w!("Mute Other Tabs"));
-            let _ = AppendMenuW(hmenu, MF_STRING, IDM_TAB_UNMUTE_ALL, w!("Unmute All Tabs"));
-            let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, PCWSTR::null());
-
-            let _ = AppendMenuW(hmenu, MF_STRING, IDM_TAB_CLOSE_TAB, w!("Close Tab\tCtrl+W"));
-            let _ = AppendMenuW(hmenu, MF_STRING, IDM_TAB_CLOSE_OTHERS, w!("Close Other Tabs"));
-            let _ = AppendMenuW(hmenu, MF_STRING, IDM_TAB_CLOSE_RIGHT, w!("Close Tabs to the Right"));
-
-            let cmd = TrackPopupMenuEx(
-                hmenu,
-                (TPM_RIGHTALIGN.0 | TPM_TOPALIGN.0 | TPM_RETURNCMD.0 | TPM_NONOTIFY.0) as u32,
-                pt.x,
-                pt.y,
-                hwnd,
-                None,
-            );
-            let _ = DestroyMenu(hmenu);
-
-            match cmd.0 as usize {
-                IDM_NEW_TAB => {
-                    let homepage = (*ptr).homepage.clone();
-                    let title = if homepage == "nexora://home" || homepage == "nexora://newtab" {
-                        "Nexora Home"
-                    } else {
-                        "New Tab"
-                    };
-                    let new_id = {
-                        let mut tabs = (*ptr).tab_manager.borrow_mut();
-                        let id = tabs.create_tab(&homepage, Some(title));
-                        tabs.switch_tab(id);
-                        id
-                    };
-                    let (x, y, w, h) = (*ptr).current_webview_rect();
-                    let bounds = RECT { left: x, top: y, right: x + w, bottom: y + h };
-                    if let Some(ref webview) = (*ptr).webview {
-                        Self::activate_tab(hwnd, webview, new_id, bounds);
-                    }
-                    if let Some(ref chrome) = (*ptr).chrome {
-                        chrome.set_omnibox_text(&homepage);
-                        let count = (*ptr).tab_manager.borrow().tab_count();
-                        chrome.layout_controls(&(*ptr).layout, count);
-                    }
-                    let _ = InvalidateRect(hwnd, None, false);
-                }
+        {
+            use surface::Row;
+            let rows = vec![
+                Row::new(IDM_NEW_TAB, "\u{e710}", "New tab\tCtrl+T"),
+                Row::new(IDM_TAB_DUPLICATE, "\u{e8c8}", "Duplicate tab"),
+                if is_pinned { Row::new(IDM_TAB_UNPIN, "\u{e77a}", "Unpin tab") }
+                else { Row::new(IDM_TAB_PIN, "\u{e718}", "Pin tab") },
+                (if is_muted { Row::new(IDM_TAB_UNMUTE, "\u{e767}", "Unmute tab") }
+                else { Row::new(IDM_TAB_MUTE, "\u{e74f}", "Mute tab") }).group(),
+                Row::new(IDM_TAB_MUTE_OTHERS, "\u{e74f}", "Mute other tabs"),
+                Row::new(IDM_TAB_UNMUTE_ALL, "\u{e767}", "Unmute all tabs"),
+                Row::new(IDM_TAB_CLOSE_TAB, "\u{e711}", "Close tab\tCtrl+W").group(),
+                Row::new(IDM_TAB_CLOSE_OTHERS, "\u{e8bb}", "Close other tabs"),
+                Row::new(IDM_TAB_CLOSE_RIGHT, "\u{e72a}", "Close tabs to the right"),
+            ];
+            match surface::popup(hwnd, pt, rows, 280, false) {
+                IDM_NEW_TAB => Self::action_open_tab(hwnd,ptr,false),
                 IDM_TAB_DUPLICATE => {
                     let mut tabs = (*ptr).tab_manager.borrow_mut();
                     if let Some(new_id) = tabs.duplicate_tab(tab_id) {
@@ -2609,11 +2535,7 @@ impl HostWindow {
         };
 
         if active_url.starts_with("nexora://") || active_url.is_empty() {
-            if let Ok(hmenu) = CreatePopupMenu() {
-                let _ = AppendMenuW(hmenu, MF_STRING, 0, w!("Nexora System Page - Full Trusted Permissions"));
-                let _ = TrackPopupMenuEx(hmenu, (TPM_RIGHTALIGN.0 | TPM_TOPALIGN.0 | TPM_RETURNCMD.0) as u32, pt.x, pt.y, hwnd, None);
-                let _ = DestroyMenu(hmenu);
-            }
+            Self::choose(hwnd, "Nexora system page", &[]);
             return;
         }
 
@@ -2631,53 +2553,32 @@ impl HostWindow {
         let notif_state = perm_mgr.get_permission(&origin, crate::privacy::PermissionKind::Notifications).unwrap_or(crate::privacy::PermissionState::Block);
         let auto_state = perm_mgr.get_permission(&origin, crate::privacy::PermissionKind::Autoplay).unwrap_or(crate::privacy::PermissionState::Allow);
 
-        if let Ok(hmenu) = CreatePopupMenu() {
-            let title_info = format!("Permissions for {}", origin);
-            let wide_info: Vec<u16> = title_info.encode_utf16().chain(std::iter::once(0)).collect();
-            let _ = AppendMenuW(hmenu, MF_STRING, 0, PCWSTR(wide_info.as_ptr()));
-            let _ = AppendMenuW(hmenu, MF_STRING, 0, w!("Connection: Secure (TLS / HTTPS)"));
-            let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, PCWSTR::null());
-
-            let build_sub = |allow_id, ask_id, block_id, cur_state| {
-                if let Ok(sub) = CreatePopupMenu() {
-                    let a_flag = if cur_state == crate::privacy::PermissionState::Allow { MF_CHECKED.0 } else { MF_UNCHECKED.0 };
-                    let p_flag = if cur_state == crate::privacy::PermissionState::Prompt { MF_CHECKED.0 } else { MF_UNCHECKED.0 };
-                    let b_flag = if cur_state == crate::privacy::PermissionState::Block { MF_CHECKED.0 } else { MF_UNCHECKED.0 };
-                    let _ = AppendMenuW(sub, MENU_ITEM_FLAGS(MF_STRING.0 | a_flag), allow_id, w!("Allow"));
-                    let _ = AppendMenuW(sub, MENU_ITEM_FLAGS(MF_STRING.0 | p_flag), ask_id, w!("Ask (Default)"));
-                    let _ = AppendMenuW(sub, MENU_ITEM_FLAGS(MF_STRING.0 | b_flag), block_id, w!("Block"));
-                    sub
-                } else {
-                    windows::Win32::UI::WindowsAndMessaging::HMENU::default()
-                }
+        {
+            use surface::Row;
+            use crate::privacy::PermissionState::{Allow, Prompt, Block};
+            let permission = |icon, label: &str, state, ids: [usize; 3]| {
+                let mut row = Row::new(ids[0], icon, label);
+                row.children = [(Allow, "\u{e73e}", "Allow"), (Prompt, "\u{e897}", "Ask"), (Block, "\u{e733}", "Block")]
+                    .into_iter().zip(ids).map(|((value, glyph, name), id)| {
+                        Row { checked: value == state, ..Row::new(id, glyph, name) }
+                    }).collect();
+                row
             };
-
-            let cam_sub = build_sub(IDM_PERM_CAMERA_ALLOW, IDM_PERM_CAMERA_ASK, IDM_PERM_CAMERA_BLOCK, cam_state);
-            let mic_sub = build_sub(IDM_PERM_MIC_ALLOW, IDM_PERM_MIC_ASK, IDM_PERM_MIC_BLOCK, mic_state);
-            let geo_sub = build_sub(IDM_PERM_GEO_ALLOW, IDM_PERM_GEO_ASK, IDM_PERM_GEO_BLOCK, geo_state);
-            let notif_sub = build_sub(IDM_PERM_NOTIF_ALLOW, IDM_PERM_NOTIF_ASK, IDM_PERM_NOTIF_BLOCK, notif_state);
-            let auto_sub = build_sub(IDM_PERM_AUTOPLAY_ALLOW, IDM_PERM_AUTOPLAY_ASK, IDM_PERM_AUTOPLAY_BLOCK, auto_state);
-
-            let _ = AppendMenuW(hmenu, MENU_ITEM_FLAGS(MF_POPUP.0 | MF_STRING.0), cam_sub.0 as usize, w!("Camera"));
-            let _ = AppendMenuW(hmenu, MENU_ITEM_FLAGS(MF_POPUP.0 | MF_STRING.0), mic_sub.0 as usize, w!("Microphone"));
-            let _ = AppendMenuW(hmenu, MENU_ITEM_FLAGS(MF_POPUP.0 | MF_STRING.0), geo_sub.0 as usize, w!("Location"));
-            let _ = AppendMenuW(hmenu, MENU_ITEM_FLAGS(MF_POPUP.0 | MF_STRING.0), notif_sub.0 as usize, w!("Notifications"));
-            let _ = AppendMenuW(hmenu, MENU_ITEM_FLAGS(MF_POPUP.0 | MF_STRING.0), auto_sub.0 as usize, w!("Autoplay"));
-
-            let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, PCWSTR::null());
-            let _ = AppendMenuW(hmenu, MF_STRING, IDM_PERM_RESET_SITE, w!("Reset Permissions for This Site"));
-
-            let cmd = TrackPopupMenuEx(
-                hmenu,
-                (TPM_RIGHTALIGN.0 | TPM_TOPALIGN.0 | TPM_RETURNCMD.0 | TPM_NONOTIFY.0) as u32,
-                pt.x,
-                pt.y,
-                hwnd,
-                None,
-            );
-            let _ = DestroyMenu(hmenu);
-
-            match cmd.0 as usize {
+            let rows = vec![
+                Row::new(0, "\u{e774}", &origin),
+                if active_url.starts_with("https://") {
+                    Row::new(0, "\u{e72e}", "HTTPS connection")
+                } else {
+                    Row::new(0, "\u{e7ba}", "No HTTPS connection")
+                },
+                permission("\u{e722}", "Camera", cam_state, [IDM_PERM_CAMERA_ALLOW, IDM_PERM_CAMERA_ASK, IDM_PERM_CAMERA_BLOCK]).group(),
+                permission("\u{e720}", "Microphone", mic_state, [IDM_PERM_MIC_ALLOW, IDM_PERM_MIC_ASK, IDM_PERM_MIC_BLOCK]),
+                permission("\u{e707}", "Location", geo_state, [IDM_PERM_GEO_ALLOW, IDM_PERM_GEO_ASK, IDM_PERM_GEO_BLOCK]),
+                permission("\u{e7ed}", "Notifications", notif_state, [IDM_PERM_NOTIF_ALLOW, IDM_PERM_NOTIF_ASK, IDM_PERM_NOTIF_BLOCK]),
+                permission("\u{e768}", "Autoplay", auto_state, [IDM_PERM_AUTOPLAY_ALLOW, IDM_PERM_AUTOPLAY_ASK, IDM_PERM_AUTOPLAY_BLOCK]),
+                Row::new(IDM_PERM_RESET_SITE, "\u{e777}", "Reset site permissions").group(),
+            ];
+            match surface::popup(hwnd, pt, rows, 304, false) {
                 IDM_PERM_CAMERA_ALLOW => { let _ = perm_mgr.set_permission(&origin, crate::privacy::PermissionKind::Camera, crate::privacy::PermissionState::Allow); }
                 IDM_PERM_CAMERA_ASK => { let _ = perm_mgr.set_permission(&origin, crate::privacy::PermissionKind::Camera, crate::privacy::PermissionState::Prompt); }
                 IDM_PERM_CAMERA_BLOCK => { let _ = perm_mgr.set_permission(&origin, crate::privacy::PermissionKind::Camera, crate::privacy::PermissionState::Block); }

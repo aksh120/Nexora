@@ -413,9 +413,10 @@ impl ServoBackend {
         let port = listener.local_addr()?.port();
         listener.set_nonblocking(true)?;
         let hwnd = parent.0 as isize;
+        let private=unsafe{crate::browser::host_window::private_window::is_private(parent)};
         std::thread::Builder::new()
             .name("nexora-servo-bridge".into())
-            .spawn(move || Self::run_bridge_server(listener, stop, hwnd,internal_pages))?;
+            .spawn(move || Self::run_bridge_server(listener, stop, hwnd,internal_pages,private))?;
         Ok(port)
     }
 
@@ -1764,7 +1765,7 @@ impl ServoBackend {
 
     // --- Local Micro-Bridge HTTP Server ---
 
-    fn run_bridge_server(listener: TcpListener, stop: Arc<AtomicBool>, parent_raw: isize,internal_pages:bool) {
+    fn run_bridge_server(listener: TcpListener, stop: Arc<AtomicBool>, parent_raw: isize,internal_pages:bool,private:bool) {
         while !stop.load(Ordering::SeqCst) {
             match listener.accept() {
                 Ok((mut stream, _)) => {
@@ -1821,7 +1822,7 @@ impl ServoBackend {
                     if !internal_pages {continue;}
                     if let Some(page) = path.strip_prefix("/nexora/") {
                         let nexora_url = format!("nexora://{}", page);
-                        let html = crate::engine::WebViewEngine::resolve_internal_page(&nexora_url)
+                        let html = crate::engine::WebViewEngine::internal_for_window(&nexora_url,private)
                             .unwrap_or_else(|| {
                                 crate::engine::WebViewEngine::render_error_page(
                                     &nexora_url,

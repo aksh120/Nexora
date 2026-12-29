@@ -279,7 +279,8 @@ impl BrowserLayout {
     }
 
     pub fn home_button_rect(&self) -> (i32, i32, i32, i32) {
-        self.utility(4)
+        let (x,y,w,h)=self.reload_button_rect();
+        (x+w+BUTTON_GAP,y,w,h)
     }
 
     pub fn utility(&self, slot:i32)->(i32,i32,i32,i32){
@@ -303,9 +304,9 @@ impl BrowserLayout {
     }
 
     pub fn omnibox_rect(&self) -> (i32,i32,i32,i32) {
-        let (x,y,w,h)=self.reload_button_rect();
+        let (x,y,w,h)=self.home_button_rect();
         let left=x+w+8;
-        let home=self.home_button_rect();
+        let home=self.utility(3);
         let end=if home.2>0{home.0}else{self.menu_button_rect().0};
         (left,y,(end-6-left).max(48),h)
     }
@@ -376,10 +377,11 @@ fn toolbar_geometry_keeps_the_edit_and_actions_separate(){
         let bar=BrowserLayout::new(width,700);
         let (x,_,w,_)=bar.omnibox_rect();
         let bm=bar.bookmark_button_rect();
-        assert_eq!(x,110);
+        assert_eq!(x,142);
+        assert_eq!(bar.home_button_rect().0,bar.reload_button_rect().0+32);
         assert!(x+w<=bar.menu_button_rect().0);
         assert!(bm.0>x+32 && bm.0+bm.2<=x+w);
-        for slot in 1..=4 {
+        for slot in 1..=3 {
             let r=bar.utility(slot);
             assert!(r.2==0||r.0>=x+w);
         }

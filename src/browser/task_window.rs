@@ -8,6 +8,11 @@ struct TreeSample {
     cpu: String,
 }
 struct Monitor {
+    status: HWND,
+    filter: HWND,
+    colors: Colors,
+    brush: HBRUSH,
+    edit_brush: HBRUSH,
     request: std::sync::mpsc::SyncSender<Vec<u32>>,
     response: std::sync::mpsc::Receiver<TreeSample>,
     sample: Option<TreeSample>,
@@ -16,16 +21,20 @@ struct Monitor {
     info: HWND,
     ids: Vec<usize>,
 }
-fn percent(old: Option<u64>, new: u64, seconds: f64) -> String {
+fn percent(old: Option<u64>, new: u64, seconds: f64, cores: usize) -> String {
     match old.and_then(|o| new.checked_sub(o)) {
-        Some(delta) if seconds > 0.0 => format!("{:.1}%", delta as f64 / 1e5 / seconds),
+        Some(delta) if seconds > 0.0 && cores > 0 => format!(
+            "{:.1}%",
+            (delta as f64 / 1e5 / seconds / cores as f64).min(100.0)
+        ),
         _ => "…".into(),
     }
 }
 #[test]
 fn cpu_sample() {
-    assert_eq!(percent(Some(100), 5000100, 2.), "25.0%");
-    assert_eq!(percent(Some(10), 1, 1.), "…");
+    assert_eq!(percent(Some(100), 5000100, 2., 1), "25.0%");
+    assert_eq!(percent(Some(10), 1, 1., 1), "…");
+    assert_eq!(percent(Some(0), 20_000_000, 1., 4), "50.0%");
 }
 
 impl Monitor {
@@ -35,7 +44,7 @@ impl Monitor {
             .copied()
     }
     unsafe fn refresh(&mut self, ptr: *mut WindowContext) {
-        let now = Instant::now();
+        let query = label(self.filter).to_lowercase();
         while let Ok(sample) = self.response.try_recv() {
             self.sample = Some(sample);
         }
@@ -49,7 +58,10 @@ impl Monitor {
         let tabs = (*ptr).tab_manager.borrow().tabs().to_vec();
         let engine = (*ptr).webview.as_deref();
         let mut rows = Vec::new();
-        for tab in tabs.iter().filter(|t| !t.is_private) {
+        for tab in tabs
+            .iter()
+            .filter(|t| t.is_private == (*ptr).private_window)
+        {
             let n = tab.id;
             let pid = match engine {
                 Some(BrowserEngine::Servo(s)) => s.tab_pid(n),
@@ -63,13 +75,13 @@ impl Monitor {
                         .as_ref()
                         .and_then(|s| s.renderers.get(&pid))
                         .cloned()
-                        .unwrap_or_else(|| format!("PID {pid} · measuring"))
+                        .unwrap_or_else(|| format!("PID {pid}\t…\t…"))
                 })
                 .unwrap_or_else(|| {
                     if engine.is_some_and(|e| e.has_tab_view(n)) {
-                        "Shared cost".into()
+                        "Shared process\tShared\tShared".into()
                     } else {
-                        "No process assigned".into()
+                        "No process assigned\t—\t—".into()
                     }
                 });
             let playing = tab.media_active || tab.is_playing_audio;
@@ -96,24 +108,26 @@ impl Monitor {
                 (true, false) => "Playing",
                 _ => "",
             };
-            let title = menu_text(&tab.title)
-                .replace("&&", "&")
-                .chars()
-                .take(26)
-                .collect::<String>();
-            rows.push((
-                n,
-                format!(
-                    "#{n}   {}   {state}   {sound}   {cost}   {title}",
-                    (*ptr).engine_label(n)
-                ),
-            ));
+            let title = menu_text(&tab.title);
+            let title = if title.is_empty() {
+                "New tab"
+            } else {
+                title.as_str()
+            };
+            let (process, metrics) = cost.split_once('\t').unwrap_or(("", "—\t—"));
+            let row = format!(
+                "{title}\tTab {n} · {process}\t{state} {sound}\t{}\t{metrics}",
+                (*ptr).engine_label(n)
+            );
+            if row.to_lowercase().contains(&query) || tab.url.to_lowercase().contains(&query) {
+                rows.push((n, row));
+            }
         }
         let _ = self.request.try_send(pids);
-        let (budget, idle) = budget((*ptr).profile);
-        let label=format!("{} processes     CPU {total} (100% per core)     Working set {} MiB     Private {private}\r\n{:?}   •   Warm budget {budget}, idle {idle}s   •   Sample {:.1} ms   •   Rows show working / private memory",num+1,(host+child)>>20,(*ptr).profile,now.elapsed().as_secs_f64()*1000.);
+
+        let summary=format!("{total}\t{} MiB\t{}\t{:?} mode  ·  {private} private memory  ·  Shared tabs use the same process. Its memory is counted once.", (host+child)>>20,num+1,(*ptr).profile);
         if self.sample.is_some() {
-            let _ = SetWindowTextW(self.info, &HSTRING::from(label));
+            let _ = SetWindowTextW(self.info, &HSTRING::from(summary));
         }
         let chosen = self.selected().or(id);
         let send = |m, w, l| SendMessageW(self.list, m, WPARAM(w), LPARAM(l)).0;
@@ -127,7 +141,12 @@ impl Monitor {
                 self.ids.push(n);
             }
         }
-        if let Some(i) = self.ids.iter().position(|n| Some(*n) == chosen) {
+        if let Some(i) = self
+            .ids
+            .iter()
+            .position(|n| Some(*n) == chosen)
+            .or_else(|| (!self.ids.is_empty()).then_some(0))
+        {
             send(LB_SETCURSEL, i, 0);
         }
         send(LB_SETTOPINDEX, top as usize, 0);
@@ -151,9 +170,46 @@ pub(crate) fn budget(profile: Profile) -> (usize, u64) {
 }
 unsafe extern "system" fn proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     let raw = GetWindowLongPtrW(h, GWLP_USERDATA) as *mut Monitor;
+    if msg == WM_MEASUREITEM && w.0 == 4 {
+        (*(l.0 as *mut MEASUREITEMSTRUCT)).itemHeight = 51;
+        return LRESULT(1);
+    }
     if !raw.is_null() {
+        match msg {
+            WM_ERASEBKGND => return LRESULT(1),
+            WM_PAINT => {
+                paint(h, raw);
+                return LRESULT(0);
+            }
+            WM_DRAWITEM => {
+                draw(&*(l.0 as *const DRAWITEMSTRUCT), (*raw).colors);
+                return LRESULT(1);
+            }
+            WM_CTLCOLORLISTBOX | WM_CTLCOLOREDIT => {
+                let dc = HDC(w.0 as _);
+                let c = (*raw).colors;
+                SetTextColor(dc, rgb(c.text));
+                SetBkColor(dc, rgb(if msg == WM_CTLCOLOREDIT { c.card } else { c.bg }));
+                let brush = if msg == WM_CTLCOLOREDIT {
+                    (*raw).edit_brush
+                } else {
+                    (*raw).brush
+                };
+                return LRESULT(brush.0 as isize);
+            }
+            WM_COMMAND if w.0 & 65535 == 4 => {
+                if w.0 >> 16 == 2 {
+                    let _ = PostMessageW(h, WM_COMMAND, WPARAM(1), LPARAM(0));
+                }
+                controls(h, raw);
+                return LRESULT(0);
+            }
+            _ => {}
+        }
         if msg == WM_NCDESTROY {
             SetWindowLongPtrW(h, GWLP_USERDATA, 0);
+            let _ = DeleteObject((*raw).brush);
+            let _ = DeleteObject((*raw).edit_brush);
             drop(Box::from_raw(raw));
         } else if msg == WM_TIMER || msg == WM_COMMAND {
             let owner = (*raw).owner;
@@ -161,7 +217,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESU
             if ptr.is_null() {
                 return LRESULT(0);
             }
-            if msg == WM_TIMER {
+            if msg == WM_TIMER || (w.0 & 65535 == 5 && w.0 >> 16 == 0x300) {
                 (*raw).refresh(ptr);
             } else if let Some(id) = (*raw).selected() {
                 match w.0 & 65535 {
@@ -171,7 +227,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESU
                         if let Some(engine) = (*ptr).webview.as_ref() {
                             let can_sleep =
                                 (*ptr).tab_manager.borrow().get_tab(id).is_some_and(|t| {
-                                    !t.is_private
+                                    t.is_private == (*ptr).private_window
                                         && !t.is_pinned
                                         && !t.media_active
                                         && !t.is_playing_audio
@@ -183,18 +239,19 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESU
                                 engine.suspend_tab_view(id);
                                 let _ = InvalidateRect(owner, None, false);
                             } else {
-                                let _ = SetWindowTextW(
-                                    h,
-                                    w!("Task manager — active or protected tab cannot sleep"),
-                                );
+                                controls(h, raw);
                                 return LRESULT(0);
                             }
                         }
                     }
                     _ => return LRESULT(0),
                 }
-                let _ = SetWindowTextW(h, w!("Nexora task manager"));
+                if GetWindowLongPtrW(h, GWLP_USERDATA) != raw as isize {
+                    return LRESULT(0);
+                }
+                (*raw).refresh(ptr);
             }
+            controls(h, raw);
             return LRESULT(0);
         }
     }
@@ -216,11 +273,11 @@ pub(crate) unsafe fn open(owner: HWND) -> windows::core::Result<HWND> {
         WS_EX_TOOLWINDOW,
         class,
         w!("Nexora task manager"),
-        WS_CAPTION | WS_SYSMENU,
+        WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN,
         CW_USEDEFAULT,
         CW_USEDEFAULT,
         880,
-        420,
+        620,
         owner,
         None,
         instance,
@@ -250,45 +307,55 @@ pub(crate) unsafe fn open(owner: HWND) -> windows::core::Result<HWND> {
         );
         Ok::<_, windows::core::Error>(c)
     };
-    let info = child(
-        w!("STATIC"),
-        w!("Measuring…"),
-        12,
-        10,
-        834,
-        40,
-        0,
-        WINDOW_STYLE(0),
+
+    let parent = GetWindowLongPtrW(owner, GWLP_USERDATA) as *mut WindowContext;
+    ThemePalette::apply_to_window(h, (*parent).theme.is_dark);
+    let c = colors((*parent).theme.is_dark);
+    let info = child(w!("STATIC"), w!(""), -100, 0, 0, 0, 9, WINDOW_STYLE(0))?;
+    let status = child(w!("STATIC"), w!(""), -100, 0, 0, 0, 8, WINDOW_STYLE(0))?;
+    let filter = child(
+        w!("EDIT"),
+        w!(""),
+        557,
+        48,
+        266,
+        20,
+        5,
+        WS_TABSTOP | WINDOW_STYLE(0x80),
     )?;
+    let cue = w!("Search by name, site or status");
+    SendMessageW(filter, 0x1501, WPARAM(1), LPARAM(cue.0 as isize));
+    // LBS_NOTIFY | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS keeps native selection and text.
     let list = child(
         w!("LISTBOX"),
         w!(""),
-        12,
-        54,
-        834,
-        260,
+        24,
+        214,
+        810,
+        255,
         4,
-        WS_VSCROLL | WS_BORDER | WS_TABSTOP,
+        WS_VSCROLL | WS_TABSTOP | WINDOW_STYLE(0x51),
     )?;
-    for (i, name) in [w!("Switch / wake"), w!("Mute / unmute"), w!("Sleep")]
+    for (i, name) in [w!("Switch to tab"), w!("Mute"), w!("Sleep")]
         .into_iter()
         .enumerate()
     {
         child(
             w!("BUTTON"),
             name,
-            12 + i as i32 * 160,
-            330,
-            150,
-            32,
+            406 + i as i32 * 146,
+            527,
+            138,
+            38,
             i as i32 + 1,
-            WS_TABSTOP,
+            WS_TABSTOP | WINDOW_STYLE(11),
         )?;
     }
     // No HWND or browser state crosses threads. Closing the window disconnects the worker.
     let (request, rx) = std::sync::mpsc::sync_channel::<Vec<u32>>(1);
     let (tx, response) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
+        let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
         let mut previous = None;
         let mut last = Instant::now();
         let mut samples = HashMap::new();
@@ -299,15 +366,20 @@ pub(crate) unsafe fn open(owner: HWND) -> windows::core::Result<HWND> {
                 if let (Some((ws, p)), Some(u)) =
                     (crate::performance::memory::renderer_mib(pid), ticks(pid))
                 {
-                    let c = percent(samples.get(&pid).copied(), u, last.elapsed().as_secs_f64());
+                    let c = percent(
+                        samples.get(&pid).copied(),
+                        u,
+                        last.elapsed().as_secs_f64(),
+                        cores,
+                    );
                     current.insert(pid, u);
-                    renderers.insert(pid, format!("PID {pid}   {c}   {ws} / {p} MiB"));
+                    renderers.insert(pid, format!("PID {pid} · {p} MiB private\t{c}\t{ws} MiB"));
                 }
             }
             samples = current;
             let memory = crate::performance::memory::sample_tree_memory();
             let ticks = crate::performance::baseline::get_tree_cpu_ticks();
-            let cpu = percent(previous, ticks, last.elapsed().as_secs_f64());
+            let cpu = percent(previous, ticks, last.elapsed().as_secs_f64(), cores);
             previous = Some(ticks);
             last = Instant::now();
             if tx
@@ -323,6 +395,11 @@ pub(crate) unsafe fn open(owner: HWND) -> windows::core::Result<HWND> {
         }
     });
     let state = Monitor {
+        status,
+        filter,
+        colors: c,
+        brush: CreateSolidBrush(rgb(c.bg)),
+        edit_brush: CreateSolidBrush(rgb(c.card)),
         request,
         response,
         sample: None,
@@ -336,6 +413,7 @@ pub(crate) unsafe fn open(owner: HWND) -> windows::core::Result<HWND> {
     SendMessageW(h, WM_TIMER, WPARAM(1), LPARAM(0));
     SetTimer(h, 1, 1500, None);
     let _ = ShowWindow(h, SW_SHOW);
+    let _ = SetFocus(list);
     Ok(h)
 }
 
@@ -357,4 +435,289 @@ fn ticks(pid: u32) -> Option<u64> {
         }
     }
     result
+}
+
+use super::super::surface::{colors, fill, rect, rgb, text, Colors};
+use windows::Win32::Graphics::Gdi::{DeleteObject, DT_CENTER, DT_LEFT, DT_RIGHT};
+use windows::Win32::UI::Controls::{
+    DRAWITEMSTRUCT, MEASUREITEMSTRUCT, ODS_DISABLED, ODS_FOCUS, ODS_SELECTED, ODT_BUTTON,
+    ODT_LISTBOX,
+};
+use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
+
+unsafe fn label(h: HWND) -> String {
+    let mut data = [0u16; 512];
+    let n = GetWindowTextW(h, &mut data);
+    String::from_utf16_lossy(&data[..n as usize])
+}
+unsafe fn paint(h: HWND, raw: *mut Monitor) {
+    let mut ps = PAINTSTRUCT::default();
+    let dc = BeginPaint(h, &mut ps);
+    let c = (*raw).colors;
+    fill(dc, ps.rcPaint, c.bg, 0);
+    text(
+        dc,
+        rect(24, 13, 320, 34),
+        "Task manager",
+        c.text,
+        23,
+        600,
+        DT_LEFT,
+    );
+    text(
+        dc,
+        rect(24, 48, 460, 20),
+        "Select a tab to switch, mute or free up memory.",
+        c.muted,
+        14,
+        400,
+        DT_LEFT,
+    );
+    text(
+        dc,
+        rect(505, 17, 330, 22),
+        "Search tabs",
+        c.muted,
+        13,
+        600,
+        DT_RIGHT,
+    );
+    fill(dc, rect(547, 41, 288, 32), c.card, 7);
+    let summary = label((*raw).info);
+    let values = summary.split('\t').collect::<Vec<_>>();
+    for (i, (name, icon)) in [
+        ("CPU usage", "\u{e9d9}"),
+        ("Memory in use", "\u{e950}"),
+        ("Processes", "\u{e8fd}"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let x = 24 + i as i32 * 274;
+        fill(dc, rect(x, 91, 262, 78), c.card, 10);
+        text(
+            dc,
+            rect(x + 14, 100, 205, 20),
+            name,
+            c.muted,
+            13,
+            500,
+            DT_LEFT,
+        );
+        text(
+            dc,
+            rect(x + 209, 101, 39, 42),
+            icon,
+            c.accent,
+            20,
+            0,
+            DT_CENTER,
+        );
+        text(
+            dc,
+            rect(x + 14, 122, 215, 34),
+            values.get(i).unwrap_or(&"…"),
+            c.text,
+            22,
+            600,
+            DT_LEFT,
+        );
+    }
+    for (x, w, title) in [
+        (36, 264, "TAB"),
+        (325, 144, "STATUS"),
+        (481, 112, "ENGINE"),
+        (602, 90, "CPU"),
+        (699, 126, "MEMORY"),
+    ] {
+        text(
+            dc,
+            rect(x, 178, w, 28),
+            title,
+            c.muted,
+            12,
+            600,
+            if x > 600 { DT_RIGHT } else { DT_LEFT },
+        );
+    }
+    fill(dc, rect(24, 208, 810, 1), c.line, 0);
+    text(
+        dc,
+        rect(24, 480, 810, 22),
+        values.get(3).unwrap_or(&"Calculating browser totals…"),
+        c.muted,
+        13,
+        400,
+        DT_LEFT,
+    );
+    fill(dc, rect(24, 512, 810, 1), c.line, 0);
+    let help = label((*raw).status);
+    text(dc, rect(24, 527, 376, 38), &help, c.muted, 13, 400, DT_LEFT);
+    let _ = EndPaint(h, &ps);
+}
+unsafe fn draw(d: &DRAWITEMSTRUCT, c: Colors) {
+    let dc = d.hDC;
+    let r = d.rcItem;
+    let y = r.top;
+    let hot = d.itemState.0 & ODS_SELECTED.0 != 0;
+    fill(dc, r, c.bg, 0);
+    if d.CtlType == ODT_BUTTON {
+        let disabled = d.itemState.0 & ODS_DISABLED.0 != 0;
+        let primary = d.CtlID == 1 && !disabled;
+        let focused = d.itemState.0 & ODS_FOCUS.0 != 0;
+        if focused {
+            fill(dc, r, c.accent, 9)
+        }
+        fill(
+            dc,
+            rect(2, 2, r.right - 4, r.bottom - 4),
+            if hot {
+                c.selected
+            } else if primary {
+                0x345cc8
+            } else {
+                c.card
+            },
+            7,
+        );
+        text(
+            dc,
+            r,
+            &label(d.hwndItem),
+            if disabled {
+                c.muted
+            } else if primary && !hot {
+                0xffffff
+            } else {
+                c.text
+            },
+            14,
+            600,
+            DT_CENTER,
+        );
+        return;
+    }
+    if d.CtlType != ODT_LISTBOX || d.itemID == u32::MAX {
+        return;
+    }
+    let len = SendMessageW(
+        d.hwndItem,
+        LB_GETTEXTLEN,
+        WPARAM(d.itemID as usize),
+        LPARAM(0),
+    )
+    .0;
+    if !(0..=4096).contains(&len) {
+        return;
+    }
+    let mut buf = vec![0u16; len as usize + 1];
+    SendMessageW(
+        d.hwndItem,
+        LB_GETTEXT,
+        WPARAM(d.itemID as usize),
+        LPARAM(buf.as_mut_ptr() as isize),
+    );
+    let data = String::from_utf16_lossy(&buf[..len as usize]);
+    let row = data.split('\t').collect::<Vec<_>>();
+    if row.len() != 6 {
+        return;
+    }
+    if hot {
+        fill(dc, rect(0, y + 1, r.right, 49), c.selected, 7);
+        fill(dc, rect(0, y + 10, 3, 31), c.accent, 2)
+    }
+    text(
+        dc,
+        rect(12, y + 4, 274, 24),
+        row[0],
+        c.text,
+        15,
+        600,
+        DT_LEFT,
+    );
+    text(
+        dc,
+        rect(12, y + 26, 274, 20),
+        row[1],
+        c.muted,
+        12,
+        400,
+        DT_LEFT,
+    );
+    text(
+        dc,
+        rect(301, y, 150, 51),
+        row[2],
+        if row[2].starts_with("Active") {
+            c.accent
+        } else {
+            c.text
+        },
+        14,
+        500,
+        DT_LEFT,
+    );
+    text(dc, rect(457, y, 116, 51), row[3], c.muted, 13, 400, DT_LEFT);
+    text(dc, rect(578, y, 90, 51), row[4], c.text, 14, 400, DT_RIGHT);
+    text(
+        dc,
+        rect(675, y, r.right - 686, 51),
+        row[5],
+        c.text,
+        14,
+        400,
+        DT_RIGHT,
+    );
+}
+unsafe fn controls(h: HWND, raw: *mut Monitor) {
+    let ptr = GetWindowLongPtrW((*raw).owner, GWLP_USERDATA) as *mut WindowContext;
+    if ptr.is_null() {
+        return;
+    }
+    let selected = (*raw)
+        .selected()
+        .and_then(|id| (*ptr).tab_manager.borrow().get_tab(id).cloned());
+    let sleeping = selected.as_ref().is_some_and(|t| t.is_suspended());
+    let muted = selected.as_ref().is_some_and(|t| t.is_muted);
+    let can_sleep = selected.as_ref().is_some_and(|t| {
+        t.can_be_suspended()
+            && !sleeping
+            && (*ptr)
+                .webview
+                .as_ref()
+                .is_some_and(|e| !e.protects_background_work(t.id))
+    });
+    let hint = match selected.as_ref() {
+        None => "No matching tabs in this window.",
+        Some(t) if t.is_active() => "The active tab stays awake.",
+        Some(_) if sleeping => "Switch to this tab to wake it.",
+        Some(_) if !can_sleep => "This tab is pinned, busy or protected.",
+        _ => "Sleeping frees resources until you return.",
+    };
+    let _ = SetWindowTextW((*raw).status, &HSTRING::from(hint));
+    for (id, caption, enabled) in [
+        (
+            1,
+            if sleeping {
+                "Wake tab"
+            } else {
+                "Switch to tab"
+            },
+            selected.is_some(),
+        ),
+        (
+            2,
+            if muted { "Unmute" } else { "Mute" },
+            selected.is_some() && !sleeping,
+        ),
+        (3, "Sleep", can_sleep),
+    ] {
+        if let Ok(btn) = GetDlgItem(h, id) {
+            if label(btn) != caption {
+                let _ = SetWindowTextW(btn, &HSTRING::from(caption));
+            }
+            let _ = EnableWindow(btn, enabled);
+        }
+    }
+    let _ = InvalidateRect(h, None, false);
 }
