@@ -44,7 +44,7 @@ impl HostWindow {
         if task_window::open(hwnd).is_err(){Self::choose(hwnd,"Could not open task manager",&[]);}
     }
 
-    unsafe fn mute_id(hwnd: HWND, ptr: *mut WindowContext, id: usize) {
+    pub(super) unsafe fn mute_id(hwnd: HWND, ptr: *mut WindowContext, id: usize) {
         let muted = (*ptr).tab_manager.borrow_mut().toggle_tab_mute(id);
         if let (Some(engine), Some(on)) = (&(*ptr).webview, muted) {
             engine.set_tab_muted(id, on);

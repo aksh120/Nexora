@@ -9,6 +9,13 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.8.5] — Media sidebar and playback recovery
+
+- Open Media sidebar from the browser menu or tools rail. Switch regular web tabs by title, play, pause, mute or open player tools. Playing tabs appear first, with paging for longer lists.
+- In Tools, enable Auto-recover stalls for an accessible player. After 8 seconds without progress, then another 16 seconds, Nexora can move slightly into buffered media and request playback. It skips paused, seeking, encrypted and live capture sources and never reloads the page. Site restrictions can prevent recovery.
+
+**Validation pending.** This build has not been tested. Benchmarks and functional testing are deferred to the final phase.
+
 ## [0.8.4] — Subtitle controls and playback statistics
 
 - Select native subtitle tracks in Player controls, adjust size, text and background colors, and move loaded cues up to ten seconds earlier or later. Reset restores original cue times for accessible tracks. Custom captions remain site-controlled.

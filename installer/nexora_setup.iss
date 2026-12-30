@@ -1,9 +1,9 @@
 ; NEXORA Inno Setup Script
 ; Ultra-Lightweight, Streaming-First Desktop Browser for Windows 10 & 11
-; Builds: Nexora-Setup-v0.8.4.exe
+; Builds: Nexora-Setup-v0.8.5.exe
 
 #define MyAppName "Nexora"
-#define MyAppVersion "0.8.4"
+#define MyAppVersion "0.8.5"
 #define MyAppPublisher "Akshat Apoorv"
 #define MyAppURL "https://github.com/Nexora/Nexora"
 #define MyAppExeName "Nexora.exe"

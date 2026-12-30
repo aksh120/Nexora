@@ -147,6 +147,9 @@ pub struct WindowContext {
     bindings:bindings::Bindings,
     gesture:Option<(i32,i32)>,
     library:rail::Library,
+    media_sidebar:bool,
+    media_page:usize,
+    media_hits:std::cell::RefCell<Vec<(usize,RECT)>>,
     rail_hover:Option<usize>,
     preview_window: HWND,
     pub hovered_tab_id: Option<usize>,
@@ -512,6 +515,7 @@ impl HostWindow {
                 drag_tab_idx: None,
                 audio_focus:false,bindings:app_cfg.bindings,gesture:None,
                 library:app_cfg.library,rail_hover:None,
+                media_sidebar:false,media_page:0,media_hits:Default::default(),
                 preview_window: HWND::default(),
                 hovered_tab_id: None,
                 hover_timer_active: false,
@@ -1338,6 +1342,7 @@ impl HostWindow {
                                 match cmd {
                                     5027 => {let _=tools::palette::open(hwnd);}
                                     5035 => tools::workspace::timeline(hwnd,ptr),
+                                    5036 => Self::toggle_media_sidebar(hwnd,ptr),
                                     5034 => Self::bindings_menu(hwnd,ptr),
                                     5033 => tools::workspace::panes(hwnd,ptr),
                                     5032 => Self::toggle_tools(hwnd,ptr),
@@ -1956,6 +1961,15 @@ impl HostWindow {
                 LRESULT(1)
             }
             WM_TIMER => {
+                if !ptr.is_null() && wparam.0==1004 {
+                    let w=(*ptr).tools_width();
+                    if (*ptr).media_sidebar && w>0 {
+                        let layout=&(*ptr).layout;
+                        let area=surface::rect(layout.window_width-w,layout.toolbar_y()+40,w,layout.window_height);
+                        let _=InvalidateRect(hwnd,Some(&area),false);
+                    }
+                    return LRESULT(0)
+                }
                 if !ptr.is_null() && wparam.0 == IDT_SUSPENSION_TIMER {
                     let mut tabs = (*ptr).tab_manager.borrow_mut();
                     if let Some(engine) = (*ptr).webview.as_ref() {

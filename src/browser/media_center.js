@@ -11,6 +11,11 @@
     section{background:#191a1f;color:#f3f3f6;font:14px/1.5 "Segoe UI",sans-serif;
       width:min(340px,85vw);max-height:80vh;overflow:auto;border:1px solid #44454e;border-radius:12px;
       padding:16px;box-shadow:0 8px 30px #0006;color-scheme:dark}
+    header{position:sticky;top:-16px;background:#191a1f;padding:8px 0;z-index:1}
+    details{border-top:1px solid #393a42;margin-top:10px;padding-top:8px}
+    summary{cursor:pointer;font-weight:600;padding:4px 0}
+    output{display:block;margin-top:6px}
+    :focus-visible{outline:2px solid #ff8096;outline-offset:2px}
     header,nav,label{display:flex;gap:6px;align-items:center;justify-content:space-between}
     button,select{border:1px solid #44464e;background:#25272e;color:inherit;font:inherit;border-radius:6px;padding:5px 8px}
     button:hover{background:#3a3d45}button:disabled{opacity:.5}select{width:100%;margin:12px 0 6px}
@@ -55,6 +60,8 @@
       <p id="cueNote"></p>
     </details>
     <details><summary>Playback statistics</summary><p style="white-space:pre-line" id="stats"></p></details>
+    <label>Auto-recover stalls<input type="checkbox" style="flex:none" id="recover"></label>
+    <p id="recovery"></p>
     <output id="status" role="status"></output><p id="scope"></p>
   </section>`;
   const $ = key => root.getElementById(key);
@@ -344,6 +351,67 @@
       'Waiting time · '+(Number.isFinite(wait)?(wait/1000).toFixed(2)+'s':'Unavailable')
     ].join('\n');
   }
+  function watch(p){
+    state.stopWatch?.();
+    if(!p)return;
+    let attempts=0, pending, start, last, src=p.currentSrc;
+    function cancel(){clearTimeout(pending);pending=null}
+    function stop(){
+      cancel();
+      for(const type of ['waiting','stalled','playing','pause','ended','emptied','error','timeupdate'])p.removeEventListener(type,onEvent);
+      window.removeEventListener('pagehide',stop);
+      state.stopWatch=state.watched=null;
+      state.recovery='';
+    }
+    function eligible(){
+      return p.isConnected&&!p.paused&&!p.ended&&!p.seeking&&!p.error&&!p.mediaKeys&&!p.srcObject&&p.currentSrc===src;
+    }
+    function schedule(){
+      if(pending||attempts>=2||!eligible())return;
+      last=p.currentTime;start=performance.now();
+      state.recovery='Watching for progress…';
+      pending=setTimeout(retry,attempts?16000:8000);
+    }
+    function retry(){
+      pending=null;
+      if(!p.isConnected||src!==p.currentSrc){stop();return}
+      if(!eligible()||Math.abs(last-p.currentTime)>.05){state.recovery='';return}
+      attempts++;
+      try{
+        for(let i=0;i<p.buffered.length;i++){
+          const from=p.buffered.start(i),to=p.buffered.end(i);
+          if(from<=last+.25 && to>last+.05 && p.seekable.length){
+            p.currentTime=Math.max(from,last+.04);
+            break;
+          }
+        }
+        p.play()?.catch(()=>{if(state.watched===p)state.recovery='Resume blocked. Use the site player.'});
+      }catch{}
+      schedule();
+      if(attempts>=2)state.recovery='Two attempts made. Use the site controls if still stalled.';
+    }
+    function onEvent(e){
+      if(e.type==='emptied'||e.type==='error'||!p.isConnected||src!==p.currentSrc)return stop();
+      if(e.type==='waiting'||e.type==='stalled')return schedule();
+      if(e.type==='timeupdate'){
+        if(Math.abs(last-p.currentTime)<.5)return;
+        if(performance.now()-start>30000)attempts=0;
+      }
+      if(e.type==='playing'&&pending)return;
+      cancel();state.recovery='';
+    }
+    state.stopWatch=stop;state.watched=p;
+    for(const type of ['waiting','stalled','playing','pause','ended','emptied','error','timeupdate'])p.addEventListener(type,onEvent);
+    window.addEventListener('pagehide',stop);
+    if(p.readyState<3)schedule();
+  }
+  $('recover').onchange=()=>watch($('recover').checked?current:null);
+  function recovery(p){
+    if(state.watched&&!state.watched.isConnected)state.stopWatch?.();
+    $('recover').disabled=!p?.currentSrc||!!p.mediaKeys||!!p.srcObject;
+    $('recover').checked=!!p&&p===state.watched;
+    $('recovery').textContent=state.recovery|| (state.watched?'Monitoring one player until the source changes.':'Retry stalled playback twice without reloading the page.');
+  }
   const prior = document.activeElement;
   function scan() {
     if (!host.isConnected) { exitCinema();clearInterval(timer); return; }
@@ -382,6 +450,7 @@
     playback(current);
     sound(current);
     subtitles(current);statistics(current);
+    recovery(current);
     if(!current){$('quality').textContent='No accessible media on this page.';return}
     const q=current.getVideoPlaybackQuality?.();
     $('quality').textContent=(current.videoHeight?current.videoWidth+' × '+current.videoHeight:'Audio or loading')+

@@ -18,12 +18,15 @@ const ACTIONS: &[(&str, &str)] = &[
     ("\u{e734}", "Bookmarks"),
     ("\u{e81c}", "History"),
     ("\u{e8f1}", "Workspaces"),
-    ("\u{e768}", "Media center"),
+    ("\u{e768}", "Media sidebar"),
     ("\u{e70b}", "Notes"),
     ("\u{e718}", "Reading list & pins"),
 ];
 impl WindowContext {
     pub(super) fn tools_width(&self) -> i32 {
+        if self.media_sidebar && !self.private_window && !self.fullscreen.is_fullscreen(){
+            return (self.layout.window_width-self.layout.vertical_sidebar_width()-100).clamp(200,282)
+        }
         if self.fullscreen.is_fullscreen() || !self.library.enabled {
             return 0;
         }
@@ -62,6 +65,7 @@ impl WindowContext {
             c.line,
             0,
         );
+        if self.media_sidebar && !self.private_window {return self.draw_media(dc,x,y+4)}
         for (i, (icon, label)) in ACTIONS.iter().enumerate().take(if self.private_window {
             6
         } else {
@@ -98,6 +102,9 @@ impl WindowContext {
         if self.tools_width() == 0 || x < self.layout.window_width - self.tools_width() || y < top {
             return None;
         }
+        if self.media_sidebar && !self.private_window {
+            return self.media_hits.borrow().iter().find(|(_,r)|x>=r.left && x<r.right && y>=r.top && y<r.bottom).map(|(key,_)|*key);
+        }
         let i = ((y - top) / self.tool_height()) as usize;
         (i < if self.private_window {
             6
@@ -119,6 +126,7 @@ impl WindowContext {
 }
 impl HostWindow {
     pub(super) unsafe fn toggle_tools(h: HWND, p: *mut WindowContext) {
+        if (*p).media_sidebar {return Self::toggle_media_sidebar(h,p)}
         (*p).library.enabled = !(*p).library.enabled;
         (*p).save_library();
         (*p).relayout(h, false);
@@ -165,6 +173,7 @@ impl HostWindow {
         true
     }
     pub(super) unsafe fn rail_action(h: HWND, p: *mut WindowContext, n: usize) {
+        if (*p).media_sidebar && !(*p).private_window {return Self::media_action(h,p,n)}
         let input = |s: &str| {
             if let Some(c) = &(*p).chrome {
                 let _ = SetFocus(c.hwnd_omnibox);
@@ -257,7 +266,7 @@ impl HostWindow {
                 }
             }
             8 => Self::workspaces(h, p),
-            9 => Self::media_controls(h, p),
+            9 => Self::toggle_media_sidebar(h, p),
             10 | 11 => {
                 let notes = n == 10;
                 let mut items = vec![if notes {
@@ -317,6 +326,171 @@ impl HostWindow {
                     }
                 }
                 (*p).save_library();
+            }
+            _ => {}
+        }
+    }
+}
+
+impl WindowContext {
+    fn media_capacity(&self) -> usize {
+        ((self.layout.window_height - self.layout.toolbar_y() - 128) / 76).max(1) as usize
+    }
+    fn media_rows(&self) -> Vec<(usize, String, bool, bool, bool)> {
+        let Ok(tabs) = self.tab_manager.try_borrow() else {
+            return Vec::new();
+        };
+        let active = tabs.get_active_tab().map(|t| t.id);
+        let mut rows: Vec<_> = tabs
+            .tabs()
+            .iter()
+            .filter(|t| !t.is_private && !t.is_suspended() && !t.url.starts_with("nexora://"))
+            .map(|t| {
+                (
+                    t.id,
+                    t.title.chars().take(60).collect::<String>(),
+                    t.media_active || t.is_playing_audio,
+                    t.is_muted,
+                    Some(t.id) == active,
+                )
+            })
+            .collect();
+        rows.sort_by_key(|r| !r.2);
+        rows
+    }
+    fn media_buttons(&self) -> Vec<(usize, i32, i32, i32, String)> {
+        let rows = self.media_rows();
+        let count = self.media_capacity();
+        let pages = rows.len().div_ceil(count).max(1);
+        let page = self.media_page.min(pages - 1);
+        let w = self.tools_width();
+        let mut buttons = vec![
+            (100, 6, 0, w - 68, format!("Media   {}/{}", page + 1, pages)),
+            (101, w - 62, 0, 56, "Close".into()),
+            (102, 6, 36, w / 3 - 6, "Prev".into()),
+            (103, w / 3, 36, w / 3, "Next".into()),
+            (104, w * 2 / 3, 36, w / 3 - 6, "Center".into()),
+        ];
+        if rows.is_empty() {
+            buttons.push((100, 6, 76, w - 12, "No open web tabs".into()))
+        }
+        for (i, (id, title, playing, muted, active)) in
+            rows.into_iter().skip(page * count).take(count).enumerate()
+        {
+            let y = 74 + i as i32 * 76;
+            let key = 200 + id * 8;
+            buttons.push((
+                key,
+                6,
+                y,
+                w - 12,
+                format!(
+                    "{}{}{}",
+                    if active { "• " } else { "" },
+                    if playing { "▶ " } else { "" },
+                    title
+                ),
+            ));
+            for (j, label) in [
+                "Play",
+                "Pause",
+                if muted { "Unmute" } else { "Mute" },
+                "Tools",
+            ]
+            .iter()
+            .enumerate()
+            {
+                buttons.push((
+                    key + j + 1,
+                    4 + j as i32 * ((w - 8) / 4),
+                    y + 33,
+                    (w - 8) / 4 - 1,
+                    label.to_string(),
+                ));
+            }
+        }
+        buttons
+    }
+    unsafe fn draw_media(&self, dc: HDC, x: i32, y: i32) {
+        let c = surface::colors(self.theme.is_dark);
+        let mut hitboxes = self.media_hits.borrow_mut();
+        hitboxes.clear();
+        for (key, left, top, w, text) in self.media_buttons() {
+            let rect = surface::rect(x + left, y + top, w, 31);
+            hitboxes.push((key, rect));
+            if self.rail_hover == Some(key) {
+                surface::fill(dc, rect, c.selected, 5)
+            }
+            let title = key == 100 || (key >= 200 && key % 8 == 0);
+            surface::text(
+                dc,
+                rect,
+                &text,
+                if title { c.text } else { c.accent },
+                if title { 14 } else { 12 },
+                if title { 600 } else { 400 },
+                if title { DT_LEFT } else { DT_CENTER },
+            );
+        }
+    }
+}
+impl HostWindow {
+    pub(super) unsafe fn toggle_media_sidebar(h: HWND, p: *mut WindowContext) {
+        if (*p).private_window {
+            return;
+        }
+        (*p).media_sidebar = !(*p).media_sidebar;
+        (*p).media_page = 0;
+        (*p).media_hits.borrow_mut().clear();
+        (*p).rail_hover = None;
+        if (*p).media_sidebar {
+            let _ = SetTimer(h, 1004, 1500, None);
+        } else {
+            let _ = KillTimer(h, 1004);
+        }
+        (*p).relayout(h, false);
+    }
+    unsafe fn media_action(h: HWND, p: *mut WindowContext, n: usize) {
+        match n {
+            101 => Self::toggle_media_sidebar(h, p),
+            102 | 103 => {
+                let last = (*p)
+                    .media_rows()
+                    .len()
+                    .div_ceil((*p).media_capacity())
+                    .saturating_sub(1);
+                let page = (*p).media_page.min(last);
+                (*p).media_page = if n == 102 {
+                    page.saturating_sub(1)
+                } else {
+                    (page + 1).min(last)
+                };
+                let _ = InvalidateRect(h, None, false);
+            }
+            104 => Self::media_controls(h, p),
+            200.. => {
+                let id = (n - 200) / 8;
+                if !(*p).media_rows().iter().any(|row| row.0 == id) {
+                    return;
+                }
+                match n % 8 {
+                    0 => Self::select_tab(h, p, id),
+                    3 => Self::mute_id(h, p, id),
+                    action => {
+                        let Some(engine) = (*p).webview.clone() else {
+                            return;
+                        };
+                        if action == 4 {
+                            Self::select_tab(h, p, id);
+                            let _ = engine.execute_script_tab(id, include_str!("media_center.js"));
+                        } else {
+                            let cmd = if action == 1 { "play" } else { "pause" };
+                            let script =
+                                format!("({})('{}');", include_str!("media_control.js"), cmd);
+                            let _ = engine.execute_script_tab(id, &script);
+                        }
+                    }
+                }
             }
             _ => {}
         }
