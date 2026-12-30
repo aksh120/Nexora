@@ -39,6 +39,13 @@ impl DownloadsUi {
         } else {
             for item in downloads {
                 let percent = item.progress_percent();
+                let state=item.state.as_str();
+                let bytes=item.total_bytes.max(item.received_bytes).max(0);
+                let source=url::Url::parse(&item.url).ok().and_then(|u|u.host_str().map(html_escape)).unwrap_or_default();
+                let eta=if item.state==DownloadState::InProgress && item.speed_mb_s>0. && item.total_bytes>item.received_bytes {
+                    let seconds=((item.total_bytes-item.received_bytes) as f64/1048576./item.speed_mb_s).ceil() as u64;
+                    format!(" · ~{}m {}s left",seconds/60,seconds%60)
+                }else{String::new()};
                 let status_text = match item.state {
                     DownloadState::InProgress => format!("{:.1}%  {:.1} MB/s", percent, item.speed_mb_s),
                     DownloadState::Completed => "Completed".to_string(),
@@ -70,13 +77,13 @@ impl DownloadsUi {
                 let escaped_path = html_escape(&item.file_path.to_string_lossy());
 
                 rows.push_str(&format!(
-                    r###"<div class="download-card">
+                    r###"<div class="download-card" data-id="{id}" data-state="{state}" data-bytes="{bytes}">
                         <div class="card-icon">{download_icon}</div>
                         <div class="card-info">
                             <div class="file-name" title="{escaped_path}">{escaped_name}</div>
                             <div class="file-meta num">
                                 <span>{}</span>
-                                <span>{status_text}</span>
+                                <span>{status_text}{eta}</span><span>{source}</span>
                                 {hash_badge}
                             </div>
                             <div class="progress-bar-bg">
@@ -231,6 +238,11 @@ impl DownloadsUi {
             font-size: 13px;
             color: var(--text-muted);
         }}
+        .tools {{ display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin:14px 0 }}
+        .tools select {{ padding:8px; color:inherit; background:Canvas; border:1px solid #888; border-radius:6px; color-scheme:light dark }}
+        .file-meta {{ flex-wrap:wrap }}
+        .download-card {{ flex-wrap:wrap }}
+        :focus-visible {{ outline:2px solid currentColor; outline-offset:3px }}
     </style>
 </head>
 <body>
@@ -240,18 +252,47 @@ impl DownloadsUi {
     </div>
     <div style="padding:12px 24px">
         <input type="search" aria-label="Search downloads" placeholder="Search downloads" oninput="filterTransfers()" style="padding:10px;width:100%;background:transparent;color:inherit;border:1px solid #777;border-radius:8px">
+        <div class="tools">
+          <select aria-label="Transfer status" id="state" onchange="filterTransfers()"><option value="">All transfers</option><option>In Progress</option><option>Paused</option><option>Completed</option><option>Failed</option><option>Cancelled</option></select>
+          <select aria-label="Sort transfers" id="order" onchange="filterTransfers()"><option>Newest</option><option>Largest</option><option>Name</option></select>
+          <button class="btn btn-sm" id="pause" onclick="bulk('pause')">Pause visible</button>
+          <button class="btn btn-sm" id="resume" onclick="bulk('resume')">Resume visible</button>
+          <output id="summary"></output>
+        </div>
         <p>{support}</p>
     </div>
     <div class="download-list">
         {rows}
     </div>
     <script>
-        function filterTransfers() {{
-            const query=document.querySelector('input').value.toLowerCase();
-            document.querySelectorAll('.download-card').forEach(card=>{{
-                card.style.display=card.textContent.toLowerCase().includes(query)?'':'none';
-            }});
+        const byId=id=>document.getElementById(id);
+        const cards=()=>Array.from(document.querySelectorAll('.download-card'));
+        function targets(cmd){{
+            return cards().filter(c=>!c.hidden && c.querySelector('button[onclick*="'+cmd+'"]') &&
+                (cmd!=='resume'||c.dataset.state==='Paused'));
         }}
+        function bulk(cmd){{
+            for(const card of targets(cmd))transfer(Number(card.dataset.id),cmd);
+        }}
+        function filterTransfers(){{
+            const query=document.querySelector('input').value.trim().toLowerCase(),state=byId('state').value;
+            const rows=cards(), order=byId('order').value;
+            rows.sort((a,b)=>order==='Name'?a.querySelector('.file-name').textContent.localeCompare(b.querySelector('.file-name').textContent):
+              order==='Largest'?b.dataset.bytes-a.dataset.bytes:b.dataset.id-a.dataset.id);
+            let shown=0,bytes=0;
+            for(const c of rows){{
+                c.hidden=!!((state && c.dataset.state!==state)||!c.textContent.toLowerCase().includes(query));
+                c.style.display=c.hidden?'none':'';
+                if(!c.hidden){{shown++;bytes+=Number(c.dataset.bytes)}}
+                c.parentNode.appendChild(c);
+            }}
+            byId('summary').textContent=shown+' of '+rows.length+' · '+(bytes/1048576).toFixed(1)+' MB known';
+            for(const cmd of ['pause','resume']){{
+                byId(cmd).hidden=!{live};
+                byId(cmd).disabled=!targets(cmd).length;
+            }}
+        }}
+        filterTransfers();
         function transfer(id,command) {{
             window.chrome?.webview?.postMessage(JSON.stringify({{ action: "download_action",id,command }}));
         }}
@@ -261,7 +302,7 @@ impl DownloadsUi {
             if (list.innerHTML !== html) {{ list.innerHTML = html; filterTransfers(); }}
         }};
         if ({live}) setInterval(() => {{
-            if (!document.hidden && !document.querySelector('.card-actions:hover')) transfer(0,'refresh');
+            if (!document.hidden && !document.querySelector('.card-actions:hover,.card-actions:focus-within')) transfer(0,'refresh');
         }},1000);
     </script>
 </body>

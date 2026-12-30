@@ -9,6 +9,13 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.9.4] — Advanced download manager
+
+- In Downloads, filter by transfer status and filename or host, sort by size, name or recency and view estimated time remaining, known file sizes and the number of matching transfers.
+- Pause or resume visible transfers together in Standard. Only paused, resumable downloads are included in bulk resume. Other engines retain read-only history.
+
+**Validation pending.** Untested Phase 4 prerelease. Functional testing and benchmarks are deferred to the final phase.
+
 ## [0.9.3] — Secure DNS preferences, HTTPS-only mode and grant expiry
 
 - In Shields → Secure DNS, HTTPS and grants, Standard can reject top-level HTTP navigation and expire Nexora’s saved Allow rules after one hour, a day, a week or 30 days. Expired grants are removed on access. Existing connections and separate runtime permissions are unaffected.

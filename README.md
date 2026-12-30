@@ -6,11 +6,11 @@
 
 **A Windows x64 browser built in Rust and Win32 with three rendering modes.**
 
-[![Release](https://img.shields.io/badge/release-v0.9.3-crimson.svg)](https://github.com/aksh120/Nexora/releases/tag/v0.9.3)
+[![Release](https://img.shields.io/badge/release-v0.9.4-crimson.svg)](https://github.com/aksh120/Nexora/releases/tag/v0.9.4)
 [![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078d4.svg)](#install-or-update)
 [![License](https://img.shields.io/badge/license-MIT-gray.svg)](LICENSE)
 
-[**Download v0.9.3 for Windows**](https://github.com/aksh120/Nexora/releases/download/v0.9.3/Nexora-Setup-v0.9.3.exe) · [Changelog](CHANGELOG.md) · [Benchmarks](#benchmarks) · [Build](#build-from-source) · [Roadmap](#roadmap)
+[**Download v0.9.4 for Windows**](https://github.com/aksh120/Nexora/releases/download/v0.9.4/Nexora-Setup-v0.9.4.exe) · [Changelog](CHANGELOG.md) · [Benchmarks](#benchmarks) · [Build](#build-from-source) · [Roadmap](#roadmap)
 
 </div>
 
@@ -18,20 +18,20 @@ Nexora combines a native tab bar, address bar and window controls with a choice 
 
 ## Install or update
 
-1. Download [Nexora-Setup-v0.9.3.exe](https://github.com/aksh120/Nexora/releases/download/v0.9.3/Nexora-Setup-v0.9.3.exe) from [GitHub Releases](https://github.com/aksh120/Nexora/releases). Setup includes both optional runtimes. Standard requires the Microsoft Edge WebView2 Runtime.
+1. Download [Nexora-Setup-v0.9.4.exe](https://github.com/aksh120/Nexora/releases/download/v0.9.4/Nexora-Setup-v0.9.4.exe) from [GitHub Releases](https://github.com/aksh120/Nexora/releases). Setup includes both optional runtimes. Standard requires the Microsoft Edge WebView2 Runtime.
 2. Close Nexora and run the installer. The default installation folder is `%LOCALAPPDATA%\Programs\Nexora`. If upgrading from v0.1.4 or earlier, use the downloaded installer directly and skip the old in-app updater.
 3. To switch engines, open `nexora://settings`, find **Browser Engine Architecture**, choose a mode and restart Nexora. The choice applies to the whole browser.
 
 <details>
-<summary>Verify the v0.9.3 installer with PowerShell</summary>
+<summary>Verify the v0.9.4 installer with PowerShell</summary>
 
 Run this in the folder containing the download.
 
 ```powershell
-(Get-FileHash .\Nexora-Setup-v0.9.3.exe -Algorithm SHA256).Hash
+(Get-FileHash .\Nexora-Setup-v0.9.4.exe -Algorithm SHA256).Hash
 ```
 
-Compare the output with the SHA-256 in the [release notes](https://github.com/aksh120/Nexora/releases/tag/v0.9.3).
+Compare the output with the SHA-256 in the [release notes](https://github.com/aksh120/Nexora/releases/tag/v0.9.4).
 
 </details>
 
@@ -45,7 +45,14 @@ Compare the output with the SHA-256 in the [release notes](https://github.com/ak
 
 The Rust host manages the Win32 interface, tab state, bookmarks, history and session recovery. SQLite stores browsing records. Nexora can release inactive views and recreate them when selected. A reloaded page may lose unsaved state.
 
-## What changed in v0.9.3 — Secure DNS preferences, HTTPS-only mode and grant expiry
+## What changed in v0.9.4 — Advanced download manager
+
+- In Downloads, filter by transfer status and filename or host, sort by size, name or recency and view estimated time remaining, known file sizes and the number of matching transfers.
+- Pause or resume visible transfers together in Standard. Only paused, resumable downloads are included in bulk resume. Other engines retain read-only history.
+
+**Validation pending.** Untested Phase 4 prerelease. Functional testing and benchmarks are deferred to the final phase.
+
+## Previous release (0.9.3) — Secure DNS preferences, HTTPS-only mode and grant expiry
 
 - In Shields → Secure DNS, HTTPS and grants, Standard can reject top-level HTTP navigation and expire Nexora’s saved Allow rules after one hour, a day, a week or 30 days. Expired grants are removed on access. Existing connections and separate runtime permissions are unaffected.
 - Choose system DNS or request Cloudflare or Google DNS over HTTPS at Standard startup. Restart to apply. The runtime can ignore these switches, so encrypted resolution is unconfirmed. Windows network settings are available from the same menu.
@@ -493,10 +500,10 @@ Use Windows x64, PowerShell, Git and a current stable Rust toolchain with Cargo.
 ```powershell
 git clone https://github.com/aksh120/Nexora.git
 Set-Location Nexora
-git switch --detach v0.9.3
+git switch --detach v0.9.4
 ```
 
-The repository excludes the runtime binaries. Before building, supply the WebView2 loader and the runtime folders for the modes you plan to use. A matching v0.9.3 installation contains these files. Keep the DLLs and resource subfolders together.
+The repository excludes the runtime binaries. Before building, supply the WebView2 loader and the runtime folders for the modes you plan to use. A matching v0.9.4 installation contains these files. Keep the DLLs and resource subfolders together.
 
 | Project path | Required for |
 | --- | --- |
@@ -509,7 +516,7 @@ The repository excludes the runtime binaries. Before building, supply the WebVie
 .\target\release\Nexora.exe
 ```
 
-To package both optional engines, close the browser and run `.\build_installer.ps1 -SkipAppBuild` after the release build. The script stamps the icon and version resources and writes `dist/Nexora-Setup-v0.9.3.exe`.
+To package both optional engines, close the browser and run `.\build_installer.ps1 -SkipAppBuild` after the release build. The script stamps the icon and version resources and writes `dist/Nexora-Setup-v0.9.4.exe`.
 
 ## Tests and reproduction
 
@@ -556,7 +563,7 @@ These are **proposed milestones**. Release scope depends on testing.
 | Version | Focus |
 | --- | --- |
 | **Phases 2 and 3** | Interface and media builds through 0.8.5 are available as prereleases. |
-| **Phase 4** | Privacy and browsing tools through v0.9.3. Final testing is pending. |
+| **Phase 4** | Privacy and browsing tools through v0.9.4. Final testing is pending. |
 | **Native Servo** | Reassess when one native candidate passes all four checks above. |
 
 ## License
