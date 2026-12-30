@@ -25,6 +25,8 @@ impl HomeUi {
         let logo_svg = crate::ui::branding::BrandIdentity::monogram_svg(32);
         let shared_css = DesignTokens::shared_css(is_dark);
         let color_scheme = if is_dark { "dark" } else { "light" };
+        let widgets=include_str!("widgets.html");
+        let prefs=config.home_layout.to_string().replace('<',"\\u003c").replace('>',"\\u003e");
         let home_css = include_str!("home.css");
         let shortcut_css = include_str!("shortcut_icons.css");
         // Cropped display of NASA, ESA, CSA and STScI's NIRCam image of NGC 3324.
@@ -186,10 +188,10 @@ impl HomeUi {
         </div>
     </header>
     <main class="shell library">
-        <!-- Quick Access Shortcuts -->
-        <div>
+        <label id="aim" hidden>Daily focus<input id="goal" maxlength="140" placeholder="What matters today?"></label>
+        <div id="quick">
             <div class="section-header">
-                <h2 class="section-heading">Quick Access</h2>
+                <h2 class="section-heading">Quick Access</h2><select aria-label="Shortcut folder" id="folders" onchange="renderShortcuts()"></select>
                 <button id="add-shortcut" class="section-action" onclick="showAddShortcutModal()">
                     {plus_icon_svg} Add shortcut
                 </button>
@@ -253,6 +255,10 @@ impl HomeUi {
             }}
         }}
 
+        let prefs={prefs} || {{}};
+        function savePrefs() {{
+            window.chrome?.webview?.postMessage(JSON.stringify({{action:'home_layout',value:prefs}}));
+        }}
         function updateDate() {{
             const now = new Date();
             const options = {{ weekday: 'long', month: 'long', day: 'numeric' }};
@@ -260,7 +266,7 @@ impl HomeUi {
         }}
         function updateClock() {{
             const now = new Date();
-            document.getElementById('home-clock').textContent = now.toLocaleTimeString([], {{ hour: '2-digit', minute: '2-digit', hour12: false }});
+            document.getElementById('home-clock').textContent = now.toLocaleTimeString([], {{ hour: '2-digit', minute: '2-digit', hour12: prefs.timeStyle===1 }});
             updateDate();
             setTimeout(updateClock, (60 - now.getSeconds()) * 1000);
         }}
@@ -308,6 +314,7 @@ impl HomeUi {
         ];
 
         function getShortcuts() {{
+            if (Array.isArray(prefs.links)) return prefs.links;
             try {{
                 const saved = localStorage.getItem('nexora_shortcuts');
                 return saved ? JSON.parse(saved) : DEFAULT_SHORTCUTS;
@@ -320,7 +327,14 @@ impl HomeUi {
             const grid = document.getElementById('shortcuts-grid');
             grid.innerHTML = '';
             const list = getShortcuts();
+            const folders=document.getElementById('folders'),filter=folders.value;
+            folders.textContent='';
+            for(const f of new Set(['',...list.map(s=>s.folder||'')])){{
+                const opt=document.createElement('option');opt.value=f;opt.textContent=f||'All shortcuts';folders.appendChild(opt);
+            }}
+            folders.value=filter;
             list.forEach((s, idx) => {{
+                if(folders.value && s.folder!==folders.value)return;
                 const tile = document.createElement('div');
                 tile.className = 'shortcut-tile';
                 tile.title = s.name + ' (' + s.url + ')';
@@ -350,6 +364,22 @@ impl HomeUi {
                 remove.onclick = () => removeShortcut(idx);
                 tile.appendChild(open);
                 tile.appendChild(remove);
+                const folder=document.createElement('button');
+                folder.className='shortcut-delete-btn';folder.style.left='3px';folder.style.right='auto';folder.title='Move to folder';folder.textContent='…';
+                folder.onclick=()=>{{
+                    const name=prompt('Folder name (leave empty to ungroup)',s.folder||'');
+                    if(name===null)return;
+                    s.folder=name.trim().slice(0,30);prefs.links=list;savePrefs();renderShortcuts();
+                }};
+                tile.appendChild(folder);tile.draggable=true;
+                tile.ondragstart=e=>{{e.dataTransfer.setData('text/plain',String(idx));tile.classList.add('dragging')}};
+                tile.ondragend=()=>tile.classList.remove('dragging');
+                tile.ondragover=e=>e.preventDefault();
+                tile.ondrop=e=>{{
+                    e.preventDefault();const from=Number(e.dataTransfer.getData('text/plain'));
+                    if(!grid.querySelector('.dragging')||!list[from])return;
+                    list.splice(idx,0,list.splice(from,1)[0]);prefs.links=list;savePrefs();renderShortcuts();
+                }};
                 grid.appendChild(tile);
             }});
         }}
@@ -357,7 +387,7 @@ impl HomeUi {
         function removeShortcut(idx) {{
             const list = getShortcuts();
             list.splice(idx, 1);
-            localStorage.setItem('nexora_shortcuts', JSON.stringify(list));
+            prefs.links=list;savePrefs();
             renderShortcuts();
         }}
 
@@ -383,7 +413,7 @@ impl HomeUi {
             const initial = name.slice(0, 2).toUpperCase();
             const list = getShortcuts();
             list.push({{ name, url, initial }});
-            localStorage.setItem('nexora_shortcuts', JSON.stringify(list));
+            prefs.links=list;savePrefs();
             hideAddShortcutModal();
             renderShortcuts();
         }}
@@ -403,6 +433,7 @@ impl HomeUi {
         }});
         renderShortcuts();
     </script>
+    {widgets}
 </body>
 </html>
             "###,

@@ -9,6 +9,13 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.7.2] — Personalized Home and widgets
+
+- Customize Home offers a search-only layout, 12- or 24-hour clock, font choices, a daily focus field and independent visibility controls for shortcuts, bookmarks, date and browser status.
+- Drag shortcuts to reorder them and use the folder action to group them. Choose Carina, a solid or gradient background, or a local photo under 1.8 MB where the renderer supports local storage.
+
+**Validation pending.** This build has not been tested. Benchmarks and functional testing are deferred to the final phase.
+
 ## [0.7.1] — Toolbar customization and themes
 
 - Open Customize browser to choose Nexora Original, Midnight, OLED Black, Carbon, Arctic, Forest or Amethyst. Follow Settings restores the configured light or dark appearance.

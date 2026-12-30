@@ -2186,6 +2186,18 @@ impl WebViewEngine {
                         let _=e.execute_script_tab(tab_id,&format!("document.getElementById('counts').textContent={report}"));
                     }
                 },
+                "home_layout" => unsafe {
+                    use windows::Win32::UI::WindowsAndMessaging::*;
+                    let p=GetWindowLongPtrW(hwnd,GWLP_USERDATA) as *mut crate::browser::host_window::WindowContext;
+                    if p.is_null() || !(*p).tab_manager.borrow().get_tab(tab_id).is_some_and(|t| !t.is_private && matches!(t.url.trim_end_matches('/'),"nexora://home"|"nexora://newtab")) {return}
+                    if let Some(layout)=payload.value.filter(|v|v.is_object() && v.to_string().len()<=32768){
+                        if let Ok(paths)=crate::app::application::ApplicationPaths::resolve(){
+                            let mut cfg=crate::app::config::NexoraConfig::load_or_default(&paths.app_data_dir);
+                            cfg.home_layout=layout;
+                            let _=cfg.save(&paths.app_data_dir);
+                        }
+                    }
+                },
                 "local_search" => unsafe {
                     use windows::Win32::UI::WindowsAndMessaging::*;
                     let p=GetWindowLongPtrW(hwnd,GWLP_USERDATA) as *mut crate::browser::host_window::WindowContext;

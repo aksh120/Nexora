@@ -1,0 +1,60 @@
+<style>
+.home-edit{position:fixed;right:18px;bottom:16px;padding:9px 15px;border-radius:22px;z-index:6;box-shadow:0 2px 14px #0002}
+.home-edit,#options{background:var(--bg-card,#202732);color:var(--text-primary,white);border:1px solid #8793ac55}
+#options{position:fixed;inset:0 0 0 auto;overflow:auto;z-index:7;width:min(340px,100%);padding:24px;box-shadow:-12px 0 50px #0003}
+#options label,#options h2{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0}
+#options select,#options input[type=file]{max-width:165px}#options select,#options button,#aim input,#folders{padding:8px;background:#8793ac22;color:inherit;border:1px solid #8793ac55;border-radius:8px}
+#aim{display:flex;align-items:center;gap:12px;margin:10px 0 25px}#aim input{flex:1;min-width:0}
+#options [type=checkbox]{accent-color:#527deb;width:18px;height:18px} #options h2{font-size:20px}#options p{font-size:12px;margin:8px 0;opacity:.8}
+#options[hidden],body .sky [hidden],body .library [hidden]{display:none!important}
+body.minimal .library,body.minimal .start>:not(form),body.minimal .masthead,body.minimal .credit{display:none}
+body.minimal .sky{min-height:100vh;display:grid;align-items:center}
+.shortcut-tile.dragging{opacity:.45}
+</style>
+<button class="home-edit" id="editHome" aria-expanded="false" aria-controls="options">Customize Home</button>
+<aside id="options" aria-label="Customize Home" hidden>
+<h2>Customize Home<button id="doneHome">Done</button></h2>
+<label>Background<select id="scene"><option>Carina</option><option>Midnight</option><option>Forest</option><option>Graphite</option><option>Photo</option></select></label>
+<label>Local photo<input id="photo" type="file" accept="image/jpeg,image/png,image/webp"></label>
+<label>Clock<select id="timeStyle"><option>24 hour</option><option>12 hour</option><option>Hidden</option></select></label>
+<label>Typeface<select id="face"><option>System</option><option>Serif</option><option>Monospace</option></select></label>
+<div id="widgets"></div>
+<p>Drag shortcuts to reorder. Use the folder button on a shortcut to organize it.</p>
+<button id="defaults">Reset layout</button><p id="notice" role="status"></p>
+</aside>
+<script>
+(()=>{
+const el=id=>document.getElementById(id),one=s=>document.querySelector(s);
+const panel=el('options'),button=el('editHome'),photo=one('.sky-photo'),original=photo.src;
+const toggle=show=>{panel.hidden=!show;button.setAttribute('aria-expanded',String(show));(show?el('doneHome'):button).focus()};
+button.onclick=()=>toggle(true);el('doneHome').onclick=()=>toggle(false);
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!panel.hidden)toggle(false)});
+const flags=[['minimal','Search only'],['focus','Daily focus'],['shortcuts','Quick Access'],['marks','Bookmarks'],['tools','Browser status'],['date','Date']];
+for(const [key,title] of flags){
+ const label=document.createElement('label'),box=document.createElement('input');box.type='checkbox';box.id='show-'+key;label.textContent=title;label.append(box);el('widgets').append(label);
+}
+const show=k=>prefs[k]??!['minimal','focus'].includes(k);
+function apply(){
+ document.body.classList.toggle('minimal',show('minimal'));
+ for(const [key] of flags)el('show-'+key).checked=show(key);
+ for(const [id,key] of [['aim','focus'],['quick','shortcuts'],['home-date','date']])el(id).hidden=!show(key);
+ one('.bookmark-section').hidden=!show('marks');one('.home-footer').hidden=!show('tools');
+ for(const id of ['timeStyle','face','scene'])el(id).selectedIndex=prefs[id]||0;
+ const clock=el('home-clock');clock.hidden=prefs.timeStyle===2;clock.style.fontFamily=['inherit','Georgia','Consolas'][prefs.face||0];
+ clock.textContent=new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',hour12:prefs.timeStyle===1});
+ let custom='';try{custom=localStorage.getItem('nexora_photo')||''}catch{}
+ photo.hidden=!!prefs.scene&&!(prefs.scene===4&&custom);
+ photo.src=prefs.scene===4&&custom?custom:original;
+ one('.credit').hidden=!!prefs.scene;
+ one('.sky').style.background=['','linear-gradient(120deg,#1b2854,#485180)','linear-gradient(125deg,#152b29,#456557)','#252934','#222836'][prefs.scene||0];
+ el('goal').value=prefs.goal||'';
+}
+panel.onchange=e=>{const x=e.target;if(x.type==='file')return;if(x.type==='checkbox') prefs[x.id.slice(5)]=x.checked;else prefs[x.id]=x.selectedIndex;savePrefs();apply()};
+el('photo').onchange=e=>{const file=e.target.files[0];if(!file)return;
+ if(file.size>1800000||!/^image\/(jpeg|png|webp)$/.test(file.type)){el('notice').textContent='Choose a JPG, PNG or WebP under 1.8 MB.';return}
+ const reader=new FileReader();reader.onload=()=>{try{localStorage.setItem('nexora_photo',reader.result);prefs.scene=4;savePrefs();apply()}catch{el('notice').textContent='Photo storage unavailable in this engine.'}};reader.readAsDataURL(file)};
+el('defaults').onclick=()=>{prefs={links:prefs.links};savePrefs();apply()};
+el('goal').onchange=e=>{prefs.goal=e.target.value;savePrefs()};
+apply();
+})();
+</script>
