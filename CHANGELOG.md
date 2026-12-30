@@ -9,6 +9,14 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.7.8] — Workspace preferences and session timeline
+
+- Save and reopen workspaces with tab names, locks, groups, pane layout, search provider, homepage, toolbar theme, sidebar and performance profile. Restoring applies these settings to the current window. Workspaces share browser storage.
+- Session timeline keeps up to 12 local snapshots of regular website tabs, manually or when closing the main window. Preview and restore individual addresses or an entire session. Clear history also clears the timeline.
+- Drag a regular website tab into the page area and confirm to open its address in another pane. The original remains open.
+
+**Validation pending.** This build has not been tested. Benchmarks and functional testing are deferred to the final phase.
+
 ## [0.7.7] — Mouse gestures and custom shortcuts
 
 - Assign Ctrl+Shift+1 through Ctrl+Shift+9 to browser actions in Shortcuts and gestures. Built-in shortcuts remain available.

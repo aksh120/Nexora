@@ -1053,7 +1053,7 @@ impl HostWindow {
                         } else {
                             (x - (*ptr).drag_start_x).abs()
                         };
-                        if delta > 6 || (*ptr).is_dragging_tab {
+                        if delta > 6 || (x-(*ptr).drag_start_x).abs()>12 || (y-(*ptr).drag_start_y).abs()>12 || (*ptr).is_dragging_tab {
                             (*ptr).is_dragging_tab = true;
                             let tabs = (*ptr).tab_manager.borrow();
                             let pinned_count = tabs.pinned_tab_count();
@@ -1336,6 +1336,7 @@ impl HostWindow {
                                 if GetWindowLongPtrW(hwnd,GWLP_USERDATA)!=ptr as isize{return LRESULT(0)}
                                 match cmd {
                                     5027 => {let _=tools::palette::open(hwnd);}
+                                    5035 => tools::workspace::timeline(hwnd,ptr),
                                     5034 => Self::bindings_menu(hwnd,ptr),
                                     5033 => tools::workspace::panes(hwnd,ptr),
                                     5032 => Self::toggle_tools(hwnd,ptr),
@@ -1501,9 +1502,19 @@ impl HostWindow {
                         let to_opt = (*ptr).chrome.as_ref().and_then(|c| c.drag_insert_idx);
 
                         if let (Some(from), Some(to)) = (from_opt, to_opt) {
-                            let mut tabs = (*ptr).tab_manager.borrow_mut();
-                            tabs.move_tab(from, if to>from {to-1}else{to});
-                            drop(tabs);
+                            let x=lparam.0 as i16 as i32;
+                            let y=(lparam.0>>16) as i16 as i32;
+                            let (left,top,width,height)=(*ptr).current_webview_rect();
+                            if x>=left && x<left+width && y>=top && y<top+height && !(*ptr).private_window && (*ptr).parent_pane.is_none() {
+                                let url=(*ptr).tab_manager.borrow().tabs().get(from).filter(|t|!t.is_private&&crate::app::application::valid_launch_url(&t.url)).map(|t|t.url.clone());
+                                if let Some(url)=url{
+                                    if Self::choose(hwnd,"Open a copy in a new pane? Unsaved edits stay in the original.",&["Open pane".into(),"Cancel".into()])==1{
+                                        tools::workspace::split(hwnd,ptr,&url);
+                                    }
+                                }
+                            }else{
+                                (*ptr).tab_manager.borrow_mut().move_tab(from, if to>from {to-1}else{to});
+                            }
                         }
 
                         (*ptr).is_dragging_tab = false;
@@ -1629,14 +1640,14 @@ impl HostWindow {
                         let is_fs = (*ptr).fullscreen.is_fullscreen();
                         if is_fs {
                             let (_, _, w, h) = (*ptr).fullscreen.exit_fullscreen(hwnd);
-                            (*ptr).layout = BrowserLayout::new(w, h).with_orientation(orient);
+                            (*ptr).layout = BrowserLayout{window_width:w.max(400),window_height:h.max(200),orientation:orient,..(*ptr).layout};
                             (*ptr).relayout(hwnd, false);
                         } else {
                             if let Some(ref chrome) = (*ptr).chrome {
                                 chrome.set_omnibox_visible(false);
                             }
                             let (_, _, w, h) = (*ptr).fullscreen.enter_fullscreen(hwnd);
-                            (*ptr).layout = BrowserLayout::new(w, h).with_orientation(orient);
+                            (*ptr).layout = BrowserLayout{window_width:w.max(400),window_height:h.max(200),orientation:orient,..(*ptr).layout};
                             (*ptr).relayout(hwnd, false);
                         }
                         return LRESULT(0);
@@ -1646,7 +1657,7 @@ impl HostWindow {
                     if vk == VK_ESCAPE.0 && (*ptr).fullscreen.is_fullscreen() {
                         let orient = (*ptr).layout.orientation;
                         let (_, _, w, h) = (*ptr).fullscreen.exit_fullscreen(hwnd);
-                        (*ptr).layout = BrowserLayout::new(w, h).with_orientation(orient);
+                        (*ptr).layout = BrowserLayout{window_width:w.max(400),window_height:h.max(200),orientation:orient,..(*ptr).layout};
                         (*ptr).relayout(hwnd, false);
                         return LRESULT(0);
                     }

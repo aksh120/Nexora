@@ -587,6 +587,7 @@ pub(crate) unsafe fn clear_recent(hwnd: HWND) {
         (*ptr).tab_manager.borrow_mut().recent.clear();
     }
     save_collection(WINDOWS, &[]);
+    workspace::clear_timeline();
 }
 
 const GROUPS: [&str; 6] = ["Work", "Personal", "Study", "Projects", "Reading", "Media"];

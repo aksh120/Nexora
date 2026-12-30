@@ -6,11 +6,11 @@
 
 **A Windows x64 browser built in Rust and Win32 with three rendering modes.**
 
-[![Release](https://img.shields.io/badge/release-v0.7.7-crimson.svg)](https://github.com/aksh120/Nexora/releases/tag/v0.7.7)
+[![Release](https://img.shields.io/badge/release-v0.7.8-crimson.svg)](https://github.com/aksh120/Nexora/releases/tag/v0.7.8)
 [![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078d4.svg)](#install-or-update)
 [![License](https://img.shields.io/badge/license-MIT-gray.svg)](LICENSE)
 
-[**Download v0.7.7 for Windows**](https://github.com/aksh120/Nexora/releases/download/v0.7.7/Nexora-Setup-v0.7.7.exe) · [Changelog](CHANGELOG.md) · [Benchmarks](#benchmarks) · [Build](#build-from-source) · [Roadmap](#roadmap)
+[**Download v0.7.8 for Windows**](https://github.com/aksh120/Nexora/releases/download/v0.7.8/Nexora-Setup-v0.7.8.exe) · [Changelog](CHANGELOG.md) · [Benchmarks](#benchmarks) · [Build](#build-from-source) · [Roadmap](#roadmap)
 
 </div>
 
@@ -18,20 +18,20 @@ Nexora combines a native tab bar, address bar and window controls with a choice 
 
 ## Install or update
 
-1. Download [Nexora-Setup-v0.7.7.exe](https://github.com/aksh120/Nexora/releases/download/v0.7.7/Nexora-Setup-v0.7.7.exe) from [GitHub Releases](https://github.com/aksh120/Nexora/releases). Setup includes both optional runtimes. Standard requires the Microsoft Edge WebView2 Runtime.
+1. Download [Nexora-Setup-v0.7.8.exe](https://github.com/aksh120/Nexora/releases/download/v0.7.8/Nexora-Setup-v0.7.8.exe) from [GitHub Releases](https://github.com/aksh120/Nexora/releases). Setup includes both optional runtimes. Standard requires the Microsoft Edge WebView2 Runtime.
 2. Close Nexora and run the installer. The default installation folder is `%LOCALAPPDATA%\Programs\Nexora`. If upgrading from v0.1.4 or earlier, use the downloaded installer directly and skip the old in-app updater.
 3. To switch engines, open `nexora://settings`, find **Browser Engine Architecture**, choose a mode and restart Nexora. The choice applies to the whole browser.
 
 <details>
-<summary>Verify the v0.7.7 installer with PowerShell</summary>
+<summary>Verify the v0.7.8 installer with PowerShell</summary>
 
 Run this in the folder containing the download.
 
 ```powershell
-(Get-FileHash .\Nexora-Setup-v0.7.7.exe -Algorithm SHA256).Hash
+(Get-FileHash .\Nexora-Setup-v0.7.8.exe -Algorithm SHA256).Hash
 ```
 
-Compare the output with the SHA-256 in the [release notes](https://github.com/aksh120/Nexora/releases/tag/v0.7.7).
+Compare the output with the SHA-256 in the [release notes](https://github.com/aksh120/Nexora/releases/tag/v0.7.8).
 
 </details>
 
@@ -45,7 +45,15 @@ Compare the output with the SHA-256 in the [release notes](https://github.com/ak
 
 The Rust host manages the Win32 interface, tab state, bookmarks, history and session recovery. SQLite stores browsing records. Nexora can release inactive views and recreate them when selected. A reloaded page may lose unsaved state.
 
-## What changed in v0.7.7 — Mouse gestures and custom shortcuts
+## What changed in v0.7.8 — Workspace preferences and session timeline
+
+- Save and reopen workspaces with tab names, locks, groups, pane layout, search provider, homepage, toolbar theme, sidebar and performance profile. Restoring applies these settings to the current window. Workspaces share browser storage.
+- Session timeline keeps up to 12 local snapshots of regular website tabs, manually or when closing the main window. Preview and restore individual addresses or an entire session. Clear history also clears the timeline.
+- Drag a regular website tab into the page area and confirm to open its address in another pane. The original remains open.
+
+**Validation pending.** This build has not been tested. Benchmarks and functional testing are deferred to the final phase.
+
+## Previous release (0.7.7) — Mouse gestures and custom shortcuts
 
 - Assign Ctrl+Shift+1 through Ctrl+Shift+9 to browser actions in Shortcuts and gestures. Built-in shortcuts remain available.
 - Enable right-button gestures on the tab strip or toolbar. Drag at least 42 pixels to trigger one of four configurable directions. Ordinary right clicks still open the context menu. Website gestures remain under site control. Optional engines may consume keys when a webpage has focus.
@@ -337,7 +345,7 @@ The draft survived and working set fell by about **37%** within that run. Two vi
 ### Tab groups and workspaces
 
 - Menu → Groups and workspaces assigns the active tab to a group, shows its label on the tab strip and lets you jump between members. Choose Ungroup active tab to remove the label.
-- Save a group or all public website tabs in one of six workspace slots. Open a saved workspace alongside current tabs, loading pages as you select them. Snapshots contain URLs only, persist across restarts and can be deleted independently.
+- Save a group or all public website tabs in one of six workspace slots. Open a saved workspace alongside current tabs, loading pages as you select them. Snapshots store public addresses and workspace preferences. They exclude cookies, form contents and private pages. Delete saved workspaces independently of the session timeline.
 
 ### Recently closed tabs and windows
 
@@ -414,10 +422,10 @@ Use Windows x64, PowerShell, Git and a current stable Rust toolchain with Cargo.
 ```powershell
 git clone https://github.com/aksh120/Nexora.git
 Set-Location Nexora
-git switch --detach v0.7.7
+git switch --detach v0.7.8
 ```
 
-The repository excludes the runtime binaries. Before building, supply the WebView2 loader and the runtime folders for the modes you plan to use. A matching v0.7.7 installation contains these files. Keep the DLLs and resource subfolders together.
+The repository excludes the runtime binaries. Before building, supply the WebView2 loader and the runtime folders for the modes you plan to use. A matching v0.7.8 installation contains these files. Keep the DLLs and resource subfolders together.
 
 | Project path | Required for |
 | --- | --- |
@@ -430,7 +438,7 @@ The repository excludes the runtime binaries. Before building, supply the WebVie
 .\target\release\Nexora.exe
 ```
 
-To package both optional engines, close the browser and run `.\build_installer.ps1 -SkipAppBuild` after the release build. The script stamps the icon and version resources and writes `dist/Nexora-Setup-v0.7.7.exe`.
+To package both optional engines, close the browser and run `.\build_installer.ps1 -SkipAppBuild` after the release build. The script stamps the icon and version resources and writes `dist/Nexora-Setup-v0.7.8.exe`.
 
 ## Tests and reproduction
 
@@ -476,7 +484,7 @@ These are **proposed milestones**. Release scope depends on testing.
 
 | Version | Focus |
 | --- | --- |
-| **Phase 2** | Complete. See Browser tools for feature scope and limitations. |
+| **Phase 2** | Interface builds v0.7.0–v0.7.8 are available as prereleases. Final testing is pending. |
 | **Native Servo** | Reassess when one native candidate passes all four checks above. |
 
 ## License

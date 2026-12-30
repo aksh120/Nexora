@@ -3,8 +3,17 @@ use crate::app::application::{valid_launch_url, ApplicationPaths};
 use windows::Win32::UI::WindowsAndMessaging::{
     DestroyWindow, GetWindowRect, IsZoomed, MoveWindow, SW_MAXIMIZE, SW_RESTORE,
 };
-#[derive(Default, serde::Serialize, serde::Deserialize)]
+#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 struct Snapshot {
+    aliases:Vec<Option<String>>,
+    locks:Vec<bool>,
+    appearance:Option<crate::ui::theme::Appearance>,
+    vertical:Option<u8>,
+    profile:Option<Profile>,
+    rail:Option<bool>,
+    home:Option<String>,
+    search:Option<String>,
     name: String,
     urls: Vec<String>,
     groups: Vec<Option<usize>>,
@@ -64,6 +73,8 @@ fn capture(tabs: &[crate::tabs::Tab], filter: Option<&str>, side: Option<String>
             snap.selected = snap.urls.len()
         }
         snap.urls.push(t.url.clone());
+        snap.aliases.push(t.alias.clone());
+        snap.locks.push(t.locked);
         snap.groups
             .push(GROUPS.iter().position(|g| Some(*g) == t.group));
         snap.collapsed.push(t.collapsed);
@@ -80,6 +91,8 @@ fn apply(tabs: &mut [crate::tabs::Tab], snap: &Snapshot) -> Option<usize> {
         .filter(|t| !t.is_private && valid_launch_url(&t.url))
         .enumerate()
     {
+        t.alias=snap.aliases.get(i).cloned().flatten();
+        t.locked=snap.locks.get(i).copied().unwrap_or(false);
         t.group = snap
             .groups
             .get(i)
@@ -108,7 +121,8 @@ pub(crate) unsafe fn checkpoint(p: *mut WindowContext) {
         return;
     }
     let mut snap = capture((*p).tab_manager.borrow().tabs(), None, side_url(p));
-    snap.extras=pane_urls(p).into_iter().skip(1).collect(); snap.stacked=(*p).stacked;snap.division=(*p).division;
+    enrich(p,&mut snap);
+    if !(*p).private_window{let _=remember(&snap);}
     let _ = save(LAST, &snap);
 }
 pub(crate) unsafe fn restore(h: HWND) {
@@ -404,7 +418,7 @@ pub(crate) unsafe fn menu(h: HWND, p: *mut WindowContext) {
                 {
                     return;
                 }
-                if a!=4{snap.extras=pane_urls(p).into_iter().skip(1).collect();snap.stacked=(*p).stacked;snap.division=(*p).division;}
+                if a!=4{enrich(p,&mut snap);}
                 snap.name = slot.name.clone();
                 slots[i] = snap;
                 if !save(STORE, &slots) {
@@ -416,15 +430,7 @@ pub(crate) unsafe fn menu(h: HWND, p: *mut WindowContext) {
                     choose(h, "No valid saved pages", &[]);
                     return;
                 }
-                let mut tabs = (*p).tab_manager.borrow_mut();
-                let start = tabs.tab_count();
-                tabs.append_dormant(&slot.urls);
-                let selected = apply(&mut tabs.tabs_mut()[start..], slot);
-                drop(tabs);
-                if let Some(id) = selected {
-                    HostWindow::select_tab(h, p, id)
-                }
-                restore_panes(h,p,slot);
+                open_snapshot(h,p,slot);
             }
             5 => {
                 if let Some(c) = &(*p).chrome {
@@ -685,6 +691,178 @@ unsafe fn restore_panes(h: HWND, p: *mut WindowContext, snap: &Snapshot) {
     for url in snap.side.iter().chain(&snap.extras).take(3) {
         if !split(h, p, url) {
             break;
+        }
+    }
+}
+
+const TIMELINE: &str = "session-timeline.json";
+
+fn timeline_data() -> Vec<Snapshot> {
+    let mut list: Vec<Snapshot> = collection_path(TIMELINE)
+        .and_then(|file| std::fs::read(file).ok())
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
+    list.retain(|s| !s.urls.is_empty() && s.urls.iter().all(|url| valid_launch_url(url)));
+    list.truncate(12);
+    list
+}
+pub(crate) fn clear_timeline() {
+    let _ = save(TIMELINE, &Vec::<Snapshot>::new());
+}
+
+unsafe fn enrich(p: *mut WindowContext, s: &mut Snapshot) {
+    s.extras = pane_urls(p).into_iter().skip(1).collect();
+    s.stacked = (*p).stacked;
+    s.division = (*p).division;
+    s.appearance = Some((*p).layout.appearance);
+    s.vertical = match (*p).layout.orientation {
+        crate::ui::TabOrientation::Horizontal => Some(0),
+        crate::ui::TabOrientation::Vertical { collapsed } => Some(if collapsed { 2 } else { 1 }),
+    };
+    s.profile = Some((*p).profile);
+    s.search = Some((*p).default_search_engine.clone());
+    s.home = Some((*p).homepage.clone());
+    s.rail = Some((*p).library.enabled);
+}
+unsafe fn remember(snap: &Snapshot) -> bool {
+    if snap.urls.is_empty() {
+        return false;
+    }
+    let now = windows::Win32::System::SystemInformation::GetLocalTime();
+    let mut list = timeline_data();
+    let mut item = snap.clone();
+    item.name = format!(
+        "{:04}-{:02}-{:02}  {:02}:{:02}",
+        now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute
+    );
+    list.insert(0, item);
+    list.truncate(12);
+    save(TIMELINE, &list)
+}
+unsafe fn open_snapshot(h: HWND, p: *mut WindowContext, s: &Snapshot) {
+    if (*p).private_window || s.urls.is_empty() || !s.urls.iter().all(|u| valid_launch_url(u)) {
+        return;
+    }
+    let id = {
+        let mut tabs = (*p).tab_manager.borrow_mut();
+        let start = tabs.tab_count();
+        tabs.append_dormant(&s.urls);
+        apply(&mut tabs.tabs_mut()[start..], s)
+    };
+    let Some(id) = id else { return };
+    if let Some(a) = s.appearance {
+        (*p).layout.appearance = a;
+        let base = if crate::ui::design_system::DesignTokens::current_is_dark() {
+            ThemePalette::dark()
+        } else {
+            ThemePalette::light()
+        };
+        (*p).apply_theme(h, a.apply(base));
+    }
+    if let Some(v) = s.vertical {
+        (*p).layout.orientation = if v == 0 {
+            crate::ui::TabOrientation::Horizontal
+        } else {
+            crate::ui::TabOrientation::Vertical { collapsed: v == 2 }
+        };
+        (*p).layout.vertical_offset = 0;
+    }
+    if let Some(enabled) = s.rail {
+        (*p).library.enabled = enabled;
+    }
+    if let Some(profile) = s.profile {
+        (*p).profile = profile;
+        let base = ApplicationPaths::resolve()
+            .map(|paths| {
+                crate::app::config::NexoraConfig::load_or_default(&paths.app_data_dir)
+                    .suspension_timeout_minutes
+            })
+            .unwrap_or(10);
+        (*p).suspension_engine.base_timeout_minutes = profile.policy(base).0;
+    }
+    if let Some(search) = &s.search {
+        (*p).default_search_engine = search.clone()
+    }
+    if let Some(home) = s
+        .home
+        .as_ref()
+        .filter(|u| valid_launch_url(u) || u.as_str() == "nexora://home")
+    {
+        (*p).homepage = home.clone()
+    }
+    (*p).relayout(h, false);
+    HostWindow::select_tab(h, p, id);
+    restore_panes(h, p, s);
+}
+pub(crate) unsafe fn timeline(h: HWND, p: *mut WindowContext) {
+    if (*p).private_window {
+        return;
+    }
+    let mut list = timeline_data();
+    let mut rows = vec!["Save current session".into()];
+    rows.extend(
+        list.iter()
+            .map(|s| format!("{}\t{} tabs", s.name, s.urls.len())),
+    );
+    rows.push("Clear timeline…".into());
+    let n = HostWindow::picker(
+        h,
+        "Session timeline · local time",
+        &rows,
+        "\u{e81c}",
+        &["\u{e74e}"],
+        &[1, rows.len() - 1],
+    );
+    if context(h) != p || n == 0 {
+        return;
+    }
+    if n == 1 {
+        let mut snap = capture((*p).tab_manager.borrow().tabs(), None, side_url(p));
+        enrich(p, &mut snap);
+        if !remember(&snap) {
+            HostWindow::choose(h, "No public tabs to save or storage unavailable", &[]);
+        }
+        return;
+    }
+    if n == rows.len() {
+        if HostWindow::choose(
+            h,
+            "Clear all timeline entries?",
+            &["Clear".into(), "Cancel".into()],
+        ) == 1
+        {
+            clear_timeline();
+        }
+        return;
+    }
+    let i = n - 2;
+    let Some(s) = list.get(i) else { return };
+    let mut entries = vec![
+        "Open session alongside current tabs".into(),
+        "Remove this entry".into(),
+    ];
+    entries.extend(s.urls.iter().map(|u| menu_text(u)));
+    let choice = HostWindow::picker(
+        h,
+        &s.name,
+        &entries,
+        "\u{e774}",
+        &["\u{e777}", "\u{e74d}"],
+        &[2],
+    );
+    if context(h) != p {
+        return;
+    }
+    match choice {
+        1 => open_snapshot(h, p, s),
+        2 => {
+            list.remove(i);
+            let _ = save(TIMELINE, &list);
+        }
+        k => {
+            if let Some(url) = s.urls.get(k.wrapping_sub(3)) {
+                HostWindow::open_tab_at(h, p, false, url.clone())
+            }
         }
     }
 }

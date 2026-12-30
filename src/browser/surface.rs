@@ -147,6 +147,7 @@ const ITEMS: &[Item] = &[
         "Ctrl+Shift+D",
         false,
     ),
+    (5035, "\u{e81c}", "Session timeline", "", true),
     (5034, "\u{e765}", "Shortcuts and gestures", "", false),
     (5033, "\u{e8a9}", "Split view", "", false),
     (5032, "\u{e8a9}", "Toggle tools sidebar", "", true),
@@ -276,7 +277,7 @@ pub(super) unsafe fn menu(hwnd: HWND, x: i32, y: i32, private: bool) -> usize {
     let rows = ITEMS
         .iter()
         .filter_map(|&(id, icon, label, hint, line)| {
-            if private && matches!(id, 5033 | 5025 | 5026 | 5022 | 5023 | IDM_HISTORY | IDM_BOOKMARKS) {
+            if private && matches!(id, 5035 | 5033 | 5025 | 5026 | 5022 | 5023 | IDM_HISTORY | IDM_BOOKMARKS) {
                 return None;
             }
             Some(Row {
