@@ -9,6 +9,13 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.9.1] — Advanced ad and tracker blocking
+
+- In Nexora Shields and tools → Advanced filtering, turn on extra ad exchange and behavioral tracking rules for Standard. Review up to ten recent blocked hostnames and categories per regular tab. No paths or query strings are kept in this list.
+- Replacing custom rules rebuilds the ruleset from defaults so deleted rules do not accumulate. Extended filtering is opt-in and respects the global blocker controls.
+
+**Validation pending.** Untested Phase 4 prerelease. Functional testing and benchmarks are deferred to the final phase.
+
 ## [0.9.0] — Nexora Shields
 
 - Open the browser menu → Nexora Shields and tools → Site controls for filtering status, the current tab’s blocked count and window totals by category. Add or remove an exact-origin exception and reload to apply it.

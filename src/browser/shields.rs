@@ -29,7 +29,8 @@ impl HostWindow {
         let selected = page(p);
         let standard = matches!((*p).webview.as_deref(), Some(BrowserEngine::WebView2(_)));
         let enabled = (&(*p).adblock_engine).enabled;
-        let rows = vec!["Site controls".to_string(), "Website permissions".into()];
+        let mut rows = vec!["Site controls".to_string(), "Website permissions".into()];
+        rows.push("Advanced filtering".into());
         // feature rows
         let action = Self::picker(
             h,
@@ -44,6 +45,40 @@ impl HostWindow {
         }
         match action {
             2 => return Self::permission_center(h, p),
+            3 => {
+                if !standard {
+                    Self::choose(h, "Request blocking requires Standard", &[]);
+                    return;
+                }
+                let mut list = vec![
+                    format!(
+                        "Extended ad and tracker rules\t{}",
+                        if (*p).extended_rules { "On" } else { "Off" }
+                    ),
+                    format!(
+                        "Base and custom rules\t{}",
+                        (*p).adblock_engine.total_rules()
+                    ),
+                ];
+                if let Some((id, _)) = &selected {
+                    if let Some(tab) = (*p).tab_manager.borrow().get_tab(*id) {
+                        list.extend(tab.blocked_hosts.iter().rev().cloned());
+                    }
+                }
+                let toggle = Self::choose(h, "Recent blocks · This tab", &list);
+                if toggle == 1 {
+                    let on = !(*p).extended_rules;
+                    if settings(h, |c| c.extended_rules = on) {
+                        (*p).extended_rules = on;
+                        Self::choose(
+                            h,
+                            "Reload to apply. Extra rules may affect site features.",
+                            &[],
+                        );
+                    }
+                }
+                return;
+            }
             // feature actions
             1 => {}
             _ => return,

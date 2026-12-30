@@ -307,7 +307,20 @@ impl RulesEngine {
 
     /// Evaluates a URL against whitelist, domain hashes, and path patterns.
     /// Runs in under 5 microseconds per evaluation using single-pass Aho-Corasick.
-    pub fn evaluate(&self, url: &str) -> FilterDecision {
+    const EXTRA: &'static [(&'static str, RuleCategory)] = &[
+        ("adsrvr.org",RuleCategory::Ad),("rubiconproject.com",RuleCategory::Ad),
+        ("openx.net",RuleCategory::Ad),("pubmatic.com",RuleCategory::Ad),
+        ("criteo.net",RuleCategory::Ad),("adform.net",RuleCategory::Ad),
+        ("yieldmo.com",RuleCategory::Ad),("casalemedia.com",RuleCategory::Ad),
+        ("smartadserver.com",RuleCategory::Ad),("sharethrough.com",RuleCategory::Ad),
+        ("clarity.ms",RuleCategory::Tracker),("hotjar.io",RuleCategory::Tracker),
+        ("fullstory.com",RuleCategory::Tracker),("mouseflow.com",RuleCategory::Tracker),
+        ("heapanalytics.com",RuleCategory::Tracker),("luckyorange.com",RuleCategory::Tracker),
+        ("quantserve.com",RuleCategory::Tracker),("scorecardresearch.com",RuleCategory::Tracker),
+        ("contentsquare.net",RuleCategory::Tracker),("crazyegg.com",RuleCategory::Tracker),
+    ];
+    pub fn evaluate(&self, url:&str)->FilterDecision{self.evaluate_mode(url,false)}
+    pub fn evaluate_mode(&self, url: &str,extended:bool) -> FilterDecision {
         let (domain, path) = match parse_url_host_and_path(url) {
             Some(res) => res,
             None => return FilterDecision::Allow,
@@ -320,6 +333,13 @@ impl RulesEngine {
             return FilterDecision::Allow;
         }
 
+        if extended && !self.is_domain_in_set(&domain_lower,&self.whitelisted_domains) {
+            for &(host,category) in Self::EXTRA {
+                if domain_lower==host || domain_lower.strip_suffix(host).is_some_and(|s|s.ends_with('.')) {
+                    return FilterDecision::Block{category,matched_rule:host.to_owned()}
+                }
+            }
+        }
         // 2. Telemetry domains check
         if self.is_domain_in_set(&domain_lower, &self.telemetry_domains) {
             return FilterDecision::Block {
@@ -444,6 +464,7 @@ impl RulesEngine {
         let mut filters: HashSet<String> = self.ad_domains.iter()
             .chain(&self.tracker_domains).chain(&self.telemetry_domains).chain(&self.miner_domains)
             .map(|host| format!("*{host}*")).collect();
+        filters.extend(Self::EXTRA.iter().map(|(host,_)|format!("*{host}*")));
         for (path, _) in &self.path_keywords {
             // URI paths are case sensitive, our rules are not. Bound the
             // number of variants even for very long custom keywords.

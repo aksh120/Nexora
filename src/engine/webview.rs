@@ -1853,10 +1853,20 @@ impl WebViewEngine {
                                     }
                                 }
                             }
-                            let (should_block, _) = adblock.should_block(&url_str);
+                            let (should_block, category) = adblock.should_block_mode(&url_str,!ptr.is_null() && (*ptr).extended_rules);
                             if should_block {
                                 if !ptr.is_null(){if let Ok(mut tabs)=(*ptr).tab_manager.try_borrow_mut(){
-                                    if let Some(t)=tabs.get_tab_mut(tab_id){if !t.is_private{crate::diagnostics::stats::block();}t.blocked_count=t.blocked_count.saturating_add(1);}
+                                    if let Some(t)=tabs.get_tab_mut(tab_id){if !t.is_private{
+                                        crate::diagnostics::stats::block();
+                                        if let (Some(cat),Ok(u))=(category,url::Url::parse(&url_str)){
+                                            if let Some(host)=u.host_str(){
+                                                let row=format!("{} · {}",cat.as_str(),host.chars().take(48).collect::<String>());
+                                                t.blocked_hosts.retain(|v|v!=&row);
+                                                if t.blocked_hosts.len()>=10{t.blocked_hosts.remove(0);}
+                                                t.blocked_hosts.push(row);
+                                            }
+                                        }
+                                    }t.blocked_count=t.blocked_count.saturating_add(1);}
                                 }}
                                 let reason = windows::core::HSTRING::from("Blocked by Nexora AdBlock");
                                 let headers = windows::core::HSTRING::from("Content-Type: text/plain\r\n");

@@ -71,6 +71,9 @@ impl AdBlockEngine {
     /// Evaluates whether an outgoing web resource request should be blocked.
     /// Updates atomic performance statistics.
     pub fn should_block(&self, url: &str) -> (bool, Option<RuleCategory>) {
+        self.should_block_mode(url,false)
+    }
+    pub fn should_block_mode(&self,url:&str,extended:bool)->(bool,Option<RuleCategory>){
         if !self.enabled {
             return (false, None);
         }
@@ -78,7 +81,7 @@ impl AdBlockEngine {
         self.total_inspected.fetch_add(1, Ordering::Relaxed);
 
         let decision = if let Ok(guard) = self.rules.read() {
-            guard.evaluate(url)
+            guard.evaluate_mode(url,extended)
         } else {
             FilterDecision::Allow
         };
@@ -107,10 +110,7 @@ impl AdBlockEngine {
                 }
 
                 log::debug!(
-                    "[AdBlock] BLOCKED [{}] {} (rule: {})",
-                    category.as_str(),
-                    url,
-                    matched_rule
+                    "[AdBlock] BLOCKED [{}] rule length {}", category.as_str(), matched_rule.len()
                 );
 
                 (true, Some(category))
@@ -151,6 +151,7 @@ impl AdBlockEngine {
 
     pub fn reload_custom_rules(&self, text: &str) -> (usize, usize) {
         if let Ok(mut guard) = self.rules.write() {
+            *guard=RulesEngine::new();
             guard.reload_custom_rules(text)
         } else {
             (0, 0)

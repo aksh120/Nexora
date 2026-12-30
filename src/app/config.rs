@@ -158,6 +158,8 @@ pub struct NexoraConfig {
     #[serde(default)]
     pub local_statistics:bool,
     #[serde(default)]
+    pub extended_rules:bool,
+    #[serde(default)]
     pub filter_exceptions: std::collections::BTreeSet<String>,
     #[serde(default)]
     pub site_modes: std::collections::BTreeMap<String,StreamingEngineMode>,
@@ -195,6 +197,7 @@ impl Default for NexoraConfig {
             ad_block_enabled: true,
             tracker_protection_enabled: true,
             setup_pending:false,local_statistics:false,
+            extended_rules:false,
             filter_exceptions: Default::default(),
             site_modes: Default::default(),
             streaming_engine_mode: StreamingEngineMode::Standard,
