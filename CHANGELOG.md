@@ -9,6 +9,13 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.8.1] — Tab volume and audio focus
+
+- Open Media center with Ctrl+Shift+M and select Player controls on a regular tab. Volume follows accessible players as they start in this document. Restore site volume returns players to their previous levels where the media bridge is available.
+- Turn on Audio focus per window to pause other playing regular tabs when foreground playback starts. Muted tabs and reported PiP sessions are excluded. Playback signals may include silent videos. Resume paused players manually.
+
+**Validation pending.** This build has not been tested. Benchmarks and functional testing are deferred to the final phase.
+
 ## [0.8.0] — Picture-in-Picture and automatic PiP
 
 - Ctrl+Shift+P targets a playing video first, including accessible embedded videos. If the engine needs a click, use the on-page prompt.

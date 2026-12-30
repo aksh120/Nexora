@@ -181,6 +181,49 @@ impl HostWindow {
     }
 }
 
+impl HostWindow {
+    pub(crate) unsafe fn focus_audio(ptr: *mut WindowContext, source: usize) {
+        if ptr.is_null() || !(*ptr).audio_focus || (*ptr).private_window {
+            return;
+        }
+        let Some(engine) = (*ptr).webview.clone() else {
+            return;
+        };
+        let others: Vec<_> = {
+            let Ok(tabs) = (*ptr).tab_manager.try_borrow() else {
+                return;
+            };
+            if !tabs.get_active_tab().is_some_and(|t| {
+                t.id == source
+                    && !t.is_private
+                    && !t.is_muted
+                    && (t.is_playing_audio || t.media_active)
+            }) {
+                return;
+            }
+            tabs.tabs()
+                .iter()
+                .filter(|t| {
+                    t.id != source
+                        && !t.is_private
+                        && !t.is_suspended()
+                        && !t.is_muted
+                        && (t.is_playing_audio || t.media_active)
+                        && !t.has_active_pip
+                })
+                .map(|t| t.id)
+                .collect()
+        };
+        if others.is_empty() {
+            return;
+        }
+        let script = format!("({CONTROL})('pause');");
+        for id in others {
+            let _ = engine.execute_script_tab(id, &script);
+        }
+    }
+}
+
 const CONTROL: &str = include_str!("media_control.js");
 
 impl HostWindow {
@@ -213,9 +256,17 @@ impl HostWindow {
                 if *muted { " · Muted" } else { "" }
             ));
         }
+        items.push(format!("Audio focus (pause other tabs)\t{}",if (*ptr).audio_focus {"On"}else{"Off"}));
+        let focus=items.len();
         let profile=items.len()+1;
         items.push(format!("Performance profile · {:?} (Streaming available)",(*ptr).profile));
         let choice = HostWindow::picker(hwnd, "Media center · Regular tabs", &items, "\u{e768}", &["\u{e769}"], &[1, profile-1]);
+        if choice==focus {
+            (*ptr).audio_focus=!(*ptr).audio_focus;
+            let id=(*ptr).tab_manager.borrow().get_active_tab().map(|t|t.id);
+            if let Some(id)=id {Self::focus_audio(ptr,id)}
+            return;
+        }
         if choice==profile{Self::profiles(hwnd,ptr);return;}
         let Some(engine) = (*ptr).webview.clone() else {
             return;

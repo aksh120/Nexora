@@ -31,6 +31,42 @@
         if (document.readyState === 'complete') reportLoad();
         else addEventListener('load', reportLoad, {once:true});
     }
+    if (window === top) {
+        // Keep volume local to this document. Do not write the site's mute flag.
+        const initial = new WeakMap();
+        let level;
+        function apply(player) {
+            if (level == null) return;
+            if (!initial.has(player)) initial.set(player,player.volume);
+            try { player.volume = level; } catch {}
+        }
+        function set(value) {
+            if (value != null && (!Number.isFinite(value) || value < 0 || value > 1)) return;
+            level = value;
+            function visit(doc) {
+                if (!doc) return;
+                for (const p of doc.querySelectorAll('audio,video')) {
+                    if (level != null) apply(p);
+                    else if (initial.has(p)) {
+                        try {p.volume = initial.get(p)} catch {}
+                        initial.delete(p);
+                    }
+                }
+                for (const frame of doc.querySelectorAll('iframe,frame')) {
+                    try { visit(frame.contentDocument); } catch {}
+                }
+            }
+            visit(document);
+        }
+        window.__nexoraMix = {set,apply,get level(){return level}};
+        addEventListener('load', e=>{
+            if(level!=null && e.target?.matches?.('iframe,frame'))set(level);
+        },true);
+    }
+    addEventListener('play', e=>{
+        if (!(e.target instanceof HTMLMediaElement))return;
+        try {top.__nexoraMix?.apply(e.target)} catch {}
+    },true);
     const samples = new WeakMap(), playing = new Set(), children = new Map();
     let selected, active, pip = false, lastStats, lastPip;
     function publish() {

@@ -2,7 +2,7 @@
   // This panel owns only page media. It has no browser privileges.
   const id = 'nexora-media-panel';
   const previous = document.getElementById(id);
-  if (previous?.shadowRoot?.getElementById('players')) { previous.remove(); return; }
+  if (previous?.shadowRoot?.getElementById('players')) { previous.shadowRoot.getElementById("close")?.click(); return; }
   const host = document.createElement('div');
   host.id = id;
   host.style.cssText = 'all:initial;position:fixed;right:16px;top:16px;z-index:2147483647';
@@ -25,10 +25,11 @@
     <label><span>Auto PiP when leaving this tab</span><input style="min-width:auto;flex:none" type="checkbox" id="autoPip"></label>
     <p id="pipNotice"></p>
     <label>Tab volume <input id="volume" type="range" min="0" max="100" value="100"><span id="level">—</span></label>
+    <button id="resetVolume">Restore site volume</button>
     <output id="status" role="status"></output><p id="scope"></p>
   </section>`;
   const $ = key => root.getElementById(key);
-  let players = [], current, timer, limit;
+  let players = [], current, timer, limit=window.__nexoraMix?.level;
   const state = window.__nexoraPlayerTools ||= {};
   const canFloat = p => !!(p?.requestPictureInPicture && p.ownerDocument.pictureInPictureEnabled && !p.disablePictureInPicture);
   function autoPip(p) {
@@ -87,7 +88,7 @@
     }
     visit(document);
     if (next.length!==players.length || next.some((v,i)=>v!==players[i])) {
-      if(limit!==undefined) for(const p of next) if(!players.includes(p)) p.volume=limit;
+      if(limit!==undefined) for(const p of next) if(!players.includes(p)){if(window.__nexoraMix)window.__nexoraMix.apply(p);else p.volume=limit;}
       players=next;
       if(!players.includes(current))current=players.find(p=>!p.paused)||players[0];
       $('players').textContent='';
@@ -98,6 +99,7 @@
       });
       $('players').selectedIndex=players.indexOf(current);
     }
+    $('resetVolume').disabled=!window.__nexoraMix || limit==null;
     $('scope').textContent=inaccessible?'Use the embedded player for cross-origin frames.':'Volume applies to accessible players in this tab.';
     for(const key of ['toggle','back','next','volume','players']) $(key).disabled=!current;
     $('pip').disabled=!current?.requestPictureInPicture || !current.ownerDocument.pictureInPictureEnabled || !!current.disablePictureInPicture;
@@ -116,7 +118,12 @@
     $('volume').value=vol;$('level').textContent=vol+'%';
   }
   $('players').onchange=()=>{current=players[$('players').selectedIndex];scan()};
-  $('volume').oninput=()=>{limit=Number($('volume').value)/100;for(const p of players)p.volume=limit;scan()};
+  $('volume').oninput=()=>{limit=Number($('volume').value)/100;
+    if(window.__nexoraMix) window.__nexoraMix.set(limit);
+    else for(const p of players)p.volume=limit;
+    scan();
+  };
+  $('resetVolume').onclick=()=>{limit=undefined;window.__nexoraMix.set();scan()};
   for(const cmd of ['back','next','toggle','pip']) $(cmd).onclick=async()=>{
     const p=current;
     if(!p?.isConnected){scan();return}

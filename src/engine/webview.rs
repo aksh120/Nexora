@@ -1721,6 +1721,7 @@ impl WebViewEngine {
                                     let mut tabs = (*ptr).tab_manager.borrow_mut();
                                     tabs.set_audio_playing(tab_id, playing_bool);
                                     drop(tabs);
+                                    if playing_bool {crate::browser::HostWindow::focus_audio(ptr,tab_id);}
 
                                     let _ = windows::Win32::Graphics::Gdi::InvalidateRect(hwnd_parent, None, false);
                                 }
@@ -2033,6 +2034,7 @@ impl WebViewEngine {
                     }
                 },
                 "form_edited" | "media_active" => unsafe {
+                    let mut started=false;
                     let ptr = windows::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(hwnd,
                         windows::Win32::UI::WindowsAndMessaging::GWLP_USERDATA) as *mut crate::browser::host_window::WindowContext;
                     if !ptr.is_null() {
@@ -2042,10 +2044,12 @@ impl WebViewEngine {
                             else {
                                 // Give replacement sources and short buffering gaps a grace period.
                                 if tab.media_active && !active { tab.touch(); }
+                                started=active && !tab.media_active;
                                 tab.media_active = active;
                             }
                         }
                     }
+                    if started {crate::browser::HostWindow::focus_audio(ptr,tab_id);}
                 },
                 "playback" => unsafe {
                     let ptr = windows::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(hwnd,
