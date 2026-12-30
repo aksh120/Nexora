@@ -32,6 +32,7 @@ impl HostWindow {
         let mut rows = vec!["Site controls".to_string(), "Website permissions".into()];
         rows.push("Advanced filtering".into());
         rows.push("Cookie containers".into());
+        rows.push("Secure DNS, HTTPS and grants".into());
         // feature rows
         let action = Self::picker(
             h,
@@ -122,6 +123,92 @@ impl HostWindow {
                     .is_err()
                 {
                     Self::choose(h, "Could not open a container", &[]);
+                }
+                return;
+            }
+            5 => {
+                let Ok(paths) = ApplicationPaths::resolve() else {
+                    return;
+                };
+                let cfg = NexoraConfig::load_or_default(&paths.app_data_dir);
+                let items = vec![
+                    format!(
+                        "Secure DNS · {} (restart)",
+                        match cfg.dns_choice {
+                            1 => "Cloudflare",
+                            2 => "Google",
+                            _ => "System",
+                        }
+                    ),
+                    format!(
+                        "HTTPS-only navigation · {}",
+                        if (*p).https_only { "On" } else { "Off" }
+                    ),
+                    format!(
+                        "Expire saved grants · {}",
+                        match cfg.grant_hours {
+                            0 => "Never".into(),
+                            n => format!("{n} h"),
+                        }
+                    ),
+                    "Windows network settings".into(),
+                ];
+                let choice = Self::choose(h, "Standard · Connection and privacy", &items);
+                if choice == 4 {
+                    let _ = std::process::Command::new("explorer.exe")
+                        .arg("ms-settings:network-status")
+                        .spawn();
+                    return;
+                }
+                if !standard {
+                    Self::choose(h, "These controls require Standard", &[]);
+                    return;
+                }
+                match choice {
+                    1 => {
+                        let n = Self::choose(
+                            h,
+                            "DNS over HTTPS · Runtime support varies",
+                            &[
+                                "Use system policy".into(),
+                                "Request Cloudflare".into(),
+                                "Request Google".into(),
+                            ],
+                        );
+                        if (1..=3).contains(&n) && settings(h, |c| c.dns_choice = (n - 1) as u8) {
+                            Self::choose(h, "Restart Nexora. Encryption is not verified.", &[]);
+                        }
+                    }
+                    2 => {
+                        let on = !(*p).https_only;
+                        if settings(h, |c| c.https_only = on) {
+                            (*p).https_only = on;
+                            Self::choose(h, "Applies to new top-level website navigations", &[]);
+                        }
+                    }
+                    3 => {
+                        let n = Self::choose(
+                            h,
+                            "Saved Allow rules · Includes existing grants",
+                            &[
+                                "Never expire".into(),
+                                "1 hour".into(),
+                                "24 hours".into(),
+                                "7 days".into(),
+                                "30 days".into(),
+                            ],
+                        );
+                        if let Some(&hours) = [0u64, 1, 24, 168, 720].get(n.wrapping_sub(1)) {
+                            if settings(h, |c| c.grant_hours = hours) {
+                                crate::privacy::permissions::set_lifetime(hours);
+                                if let Ok(db) = crate::storage::db::shared_db() {
+                                    let _ = crate::privacy::PermissionsManager::new(db)
+                                        .get_all_permissions();
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
                 }
                 return;
             }

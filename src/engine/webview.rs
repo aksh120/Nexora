@@ -146,6 +146,14 @@ impl WebViewEngine {
             crate::app::config::StreamingEngineMode::Standard => {}
         }
 
+        if let Some(template)=match cfg.dns_choice{
+            1=>Some("https://cloudflare-dns.com/dns-query"),
+            2=>Some("https://dns.google/dns-query"),
+            _=>None
+        }{
+            browser_args_vec.push("--dns-over-https-mode=secure".into());
+            browser_args_vec.push(format!("--dns-over-https-templates={template}"));
+        }
         let browser_args = browser_args_vec.join(" ");
 
         log::info!("Configuring Microsoft WebView2 Environment:");
@@ -1288,6 +1296,20 @@ impl WebViewEngine {
                     started.set(navigation_id);
                     let ptr = windows::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(hwnd_parent,
                         windows::Win32::UI::WindowsAndMessaging::GWLP_USERDATA) as *mut crate::browser::host_window::WindowContext;
+                    if !ptr.is_null() && (*ptr).https_only {
+                        let mut uri=PWSTR::null();
+                        args.Uri(&mut uri)?;
+                        let address=take_pwstr(uri);
+                        if address.get(..5).is_some_and(|s|s.eq_ignore_ascii_case("http:")){
+                            args.SetCancel(true)?;
+                            if let Ok(mut tabs)=(*ptr).tab_manager.try_borrow_mut(){
+                                if let Some(t)=tabs.get_tab_mut(tab_id){t.page_issue=Some("HTTP blocked by HTTPS-only mode");}
+                                tabs.set_loading(tab_id,false);
+                            }
+                            let _=windows::Win32::Graphics::Gdi::InvalidateRect(hwnd_parent,None,false);
+                            return Ok(());
+                        }
+                    }
                     if !ptr.is_null() {
                         if let Some(t) = (*ptr).tab_manager.borrow_mut().get_tab_mut(tab_id) {
                             t.playback = None;

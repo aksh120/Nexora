@@ -86,7 +86,21 @@ pub struct PermissionsManager {
     db: Arc<SqliteConnection>,
 }
 
+static HOURS:std::sync::atomic::AtomicU64=std::sync::atomic::AtomicU64::new(0);
+pub fn set_lifetime(hours:u64){
+    HOURS.store(hours.min(87600),std::sync::atomic::Ordering::Relaxed);
+
+}
 impl PermissionsManager {
+    fn expire(&self)->Result<()>{
+        let hours=HOURS.load(std::sync::atomic::Ordering::Relaxed);
+        if hours!=0{
+            let now=SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+            self.db.execute_with_params("DELETE FROM site_permissions WHERE state='allow' AND updated_at<=?",
+                &[SqliteValue::Integer(now.saturating_sub(hours*3600) as i64)])?;
+        }
+        Ok(())
+    }
     pub fn new(db: Arc<SqliteConnection>) -> Self {
         Self { db }
     }
@@ -110,6 +124,7 @@ impl PermissionsManager {
     /// Retrieve the permission state for a specific origin and permission kind.
     /// If no explicit rule has been saved, returns the recommended privacy-conscious default.
     pub fn get_permission(&self, origin: &str, kind: PermissionKind) -> Result<PermissionState> {
+        self.expire()?;
         let norm_origin = Self::normalize_origin(origin);
 
         let rows = self.db.query(
@@ -204,6 +219,7 @@ impl PermissionsManager {
 
     /// Lists all explicit permission records stored in the database
     pub fn get_all_permissions(&self) -> Result<Vec<SitePermission>> {
+        self.expire()?;
         self.db.query(
             "SELECT origin, permission_type, state, updated_at FROM site_permissions ORDER BY origin ASC;",
             &[],

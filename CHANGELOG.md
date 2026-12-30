@@ -9,6 +9,13 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.9.3] — Secure DNS preferences, HTTPS-only mode and grant expiry
+
+- In Shields → Secure DNS, HTTPS and grants, Standard can reject top-level HTTP navigation and expire Nexora’s saved Allow rules after one hour, a day, a week or 30 days. Expired grants are removed on access. Existing connections and separate runtime permissions are unaffected.
+- Choose system DNS or request Cloudflare or Google DNS over HTTPS at Standard startup. Restart to apply. The runtime can ignore these switches, so encrypted resolution is unconfirmed. Windows network settings are available from the same menu.
+
+**Validation pending.** Untested Phase 4 prerelease. Functional testing and benchmarks are deferred to the final phase.
+
 ## [0.9.2] — Cookie containers and automatic cleanup
 
 - Send the active address to Work, Personal or Temporary from Nexora Shields and tools. Each container uses its own process, cookies, browser data and tab labels. A running container receives subsequent links in its existing engine.

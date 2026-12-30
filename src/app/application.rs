@@ -214,6 +214,7 @@ impl Application {
 
         // Load configuration
         let mut config = NexoraConfig::load_or_default(&paths.app_data_dir);
+        crate::privacy::permissions::set_lifetime(config.grant_hours);
         crate::diagnostics::stats::enable(config.local_statistics);
         if let Some(mode) = site_mode() {config.streaming_engine_mode = mode;}
         if container().is_some(){
