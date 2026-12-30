@@ -107,6 +107,8 @@ mod personalize;
 mod tab_peek;
 #[path="rail.rs"]
 pub mod rail;
+#[path="bindings.rs"]
+pub mod bindings;
 #[path="private_window.rs"]
 pub(crate) mod private_window;
 pub struct WindowContext {
@@ -141,6 +143,8 @@ pub struct WindowContext {
     pub drag_start_y: i32,
     pub is_dragging_tab: bool,
     pub drag_tab_idx: Option<usize>,
+    bindings:bindings::Bindings,
+    gesture:Option<(i32,i32)>,
     library:rail::Library,
     rail_hover:Option<usize>,
     preview_window: HWND,
@@ -505,6 +509,7 @@ impl HostWindow {
                 drag_start_y: 0,
                 is_dragging_tab: false,
                 drag_tab_idx: None,
+                bindings:app_cfg.bindings,gesture:None,
                 library:app_cfg.library,rail_hover:None,
                 preview_window: HWND::default(),
                 hovered_tab_id: None,
@@ -1331,6 +1336,7 @@ impl HostWindow {
                                 if GetWindowLongPtrW(hwnd,GWLP_USERDATA)!=ptr as isize{return LRESULT(0)}
                                 match cmd {
                                     5027 => {let _=tools::palette::open(hwnd);}
+                                    5034 => Self::bindings_menu(hwnd,ptr),
                                     5033 => tools::workspace::panes(hwnd,ptr),
                                     5032 => Self::toggle_tools(hwnd,ptr),
                                     5031 => Self::tab_layout(hwnd,ptr),
@@ -1513,7 +1519,28 @@ impl HostWindow {
                 }
                 LRESULT(0)
             }
+            windows::Win32::UI::WindowsAndMessaging::WM_RBUTTONDOWN if !ptr.is_null() && (*ptr).bindings.gestures && !(*ptr).fullscreen.is_fullscreen()=>{
+                (*ptr).gesture=Some((lparam.0 as i16 as i32,(lparam.0>>16) as i16 as i32));
+                let _=SetCapture(hwnd);
+                LRESULT(0)
+            }
+            windows::Win32::UI::WindowsAndMessaging::WM_CAPTURECHANGED if !ptr.is_null()=>{
+                (*ptr).gesture=None;
+                LRESULT(0)
+            }
             WM_RBUTTONUP => {
+                if !ptr.is_null(){
+                    if let Some((sx,sy))=(*ptr).gesture.take(){
+                        let _=ReleaseCapture();
+                        let dx=lparam.0 as i16 as i32-sx;let dy=(lparam.0>>16) as i16 as i32-sy;
+                        if dx.abs().max(dy.abs())>=42 {
+                            let slot=if dx.abs()>dy.abs(){if dx<0{9}else{10}}else if dy<0{11}else{12};
+                            let cmd=(*ptr).bindings.actions[slot];
+                            if cmd!=0 {let _=SendMessageW(hwnd,WM_TOOL_SHORTCUT,WPARAM(cmd),LPARAM(0));}
+                            return LRESULT(0)
+                        }
+                    }
+                }
                 if !ptr.is_null() {
                     if (*ptr).fullscreen.is_fullscreen() {
                         return LRESULT(0);
@@ -2113,6 +2140,14 @@ impl HostWindow {
                         5 => {let _=tools::palette::open(hwnd);},
                         6 => Self::action_open_tab(hwnd,ptr,true),
                         7 => Self::action_open_tab(hwnd,ptr,false),
+                        8 => Self::toggle_tools(hwnd,ptr),
+                        9 => Self::action_go_back(hwnd,ptr),
+                        10 => Self::action_go_forward(hwnd,ptr),
+                        11 => Self::action_reload(hwnd,ptr),
+                        12 => Self::action_toggle_mute(hwnd,ptr),
+                        13 => Self::open_tab_at(hwnd,ptr,(*ptr).private_window,"nexora://home".into()),
+                        14 => Self::tab_layout(hwnd,ptr),
+                        15 => Self::profiles(hwnd,ptr),
                         _ => {}
                     }
                 }

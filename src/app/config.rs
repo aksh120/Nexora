@@ -139,6 +139,8 @@ pub struct NexoraConfig {
     #[serde(default)]
     pub profile: crate::browser::host_window::tools::Profile,
     #[serde(default)]
+    pub bindings: crate::browser::host_window::bindings::Bindings,
+    #[serde(default)]
     pub library: crate::browser::host_window::rail::Library,
     #[serde(default)]
     pub home_layout: serde_json::Value,
@@ -182,6 +184,7 @@ impl Default for NexoraConfig {
             hardware_acceleration: true,
             smart_suspension: true,
             profile: Default::default(),
+            bindings: Default::default(),
             library:Default::default(),
             home_layout: Default::default(),
             appearance: Default::default(),

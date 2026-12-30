@@ -509,6 +509,12 @@ pub(super) fn remember_window(tabs: &[crate::tabs::Tab]) {
 
 impl HostWindow {
     pub(crate) unsafe fn tool_shortcut(key: u32) -> Option<usize> {
+        if (0x31..=0x39).contains(&key) && GetKeyState(VK_CONTROL.0 as i32)<0 && GetKeyState(VK_SHIFT.0 as i32)<0 && GetKeyState(VK_MENU.0 as i32)>=0 {
+            let h=private_window::target(windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow())?;
+            let ctx=(GetWindowLongPtrW(h,GWLP_USERDATA) as *const WindowContext).as_ref()?;
+            let cmd=ctx.bindings.actions[(key-0x31) as usize];
+            return (cmd>0 && cmd<=15).then_some(cmd);
+        }
         shortcut(
             key,
             GetKeyState(VK_CONTROL.0 as i32) < 0,

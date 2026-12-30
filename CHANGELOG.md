@@ -9,6 +9,13 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.7.7] — Mouse gestures and custom shortcuts
+
+- Assign Ctrl+Shift+1 through Ctrl+Shift+9 to browser actions in Shortcuts and gestures. Built-in shortcuts remain available.
+- Enable right-button gestures on the tab strip or toolbar. Drag at least 42 pixels to trigger one of four configurable directions. Ordinary right clicks still open the context menu. Website gestures remain under site control. Optional engines may consume keys when a webpage has focus.
+
+**Validation pending.** This build has not been tested. Benchmarks and functional testing are deferred to the final phase.
+
 ## [0.7.6] — Multi-pane split view
 
 - Open Split view from a regular window to add up to three independently navigable companion windows from public tab addresses. Two panes can stack or sit side by side. Three and four use a tiled layout.
