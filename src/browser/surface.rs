@@ -147,6 +147,7 @@ const ITEMS: &[Item] = &[
         "Ctrl+Shift+D",
         false,
     ),
+    (5033, "\u{e8a9}", "Split view", "", false),
     (5032, "\u{e8a9}", "Toggle tools sidebar", "", true),
     (5031, "\u{e8a9}", "Tab layout", "", false),
     (5030, "\u{e790}", "Customize browser", "", true),
@@ -274,7 +275,7 @@ pub(super) unsafe fn menu(hwnd: HWND, x: i32, y: i32, private: bool) -> usize {
     let rows = ITEMS
         .iter()
         .filter_map(|&(id, icon, label, hint, line)| {
-            if private && matches!(id, 5025 | 5026 | 5022 | 5023 | IDM_HISTORY | IDM_BOOKMARKS) {
+            if private && matches!(id, 5033 | 5025 | 5026 | 5022 | 5023 | IDM_HISTORY | IDM_BOOKMARKS) {
                 return None;
             }
             Some(Row {

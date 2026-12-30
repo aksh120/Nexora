@@ -111,6 +111,7 @@ pub mod rail;
 pub(crate) mod private_window;
 pub struct WindowContext {
     pub(crate) private_window:bool,
+    extras:Vec<HWND>, stacked:bool,division:i32,tile_area:RECT,sync_scroll:bool,
     pub(crate) side: Option<HWND>,
     parent_pane: Option<HWND>,
     before_split: RECT,
@@ -478,7 +479,7 @@ impl HostWindow {
             let omnibox_brush = CreateSolidBrush(theme.omnibox_bg);
 
             let context = Box::new(WindowContext {
-                private_window:false,side:None,parent_pane:None,before_split:RECT::default(),was_zoomed:false,
+                private_window:false,extras:Vec::new(),stacked:false,division:50,tile_area:RECT::default(),sync_scroll:false,side:None,parent_pane:None,before_split:RECT::default(),was_zoomed:false,
                 layout,
                 theme,
                 tab_manager,
@@ -774,6 +775,12 @@ impl HostWindow {
                         }
                     }
                 }
+                if msg.message==WM_MOUSEWHEEL && msg.wParam.0&12==0 {
+                    use windows::Win32::UI::WindowsAndMessaging::{GetAncestor,GA_ROOT};
+                    if let Some(h)=private_window::target(GetAncestor(msg.hwnd,GA_ROOT)){
+                        tools::workspace::scroll(h,(msg.wParam.0>>16) as i16);
+                    }
+                }
                 if msg.message == WM_KEYDOWN {
                     if matches!(msg.wParam.0,13|27|38|40) && tools::palette::key(windows::Win32::UI::WindowsAndMessaging::GetAncestor(msg.hwnd,windows::Win32::UI::WindowsAndMessaging::GA_ROOT),msg.wParam.0){continue;}
                     if let Some(action) = Self::tool_shortcut(msg.wParam.0 as u32) {
@@ -938,6 +945,7 @@ impl HostWindow {
             WM_EXITSIZEMOVE => {
                 if !ptr.is_null() {
                     (*ptr).is_interactive_resizing = false;
+                    tools::workspace::resized(hwnd,ptr);
                     let mut rect = RECT::default();
                     if GetClientRect(hwnd, &mut rect).is_ok() {
                         let width = rect.right - rect.left;
@@ -1323,6 +1331,7 @@ impl HostWindow {
                                 if GetWindowLongPtrW(hwnd,GWLP_USERDATA)!=ptr as isize{return LRESULT(0)}
                                 match cmd {
                                     5027 => {let _=tools::palette::open(hwnd);}
+                                    5033 => tools::workspace::panes(hwnd,ptr),
                                     5032 => Self::toggle_tools(hwnd,ptr),
                                     5031 => Self::tab_layout(hwnd,ptr),
                                     5030 => Self::customize(hwnd,ptr),

@@ -9,6 +9,13 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.7.6] — Multi-pane split view
+
+- Open Split view from a regular window to add up to three independently navigable companion windows from public tab addresses. Two panes can stack or sit side by side. Three and four use a tiled layout.
+- Resize the first window from its inner edge to redistribute space. Save workspace snapshots to retain pane addresses and proportions. Linked scrolling forwards mouse-wheel input received by the host. Engine-owned input and nested scroll areas can behave independently.
+
+**Validation pending.** This build has not been tested. Benchmarks and functional testing are deferred to the final phase.
+
 ## [0.7.5] — Universal tools sidebar
 
 - Toggle tools sidebar opens a right-hand rail for tabs, resource monitoring, downloads, a simple two-number calculator and a monthly calendar. Narrow windows use icons.

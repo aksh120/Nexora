@@ -11,6 +11,9 @@ struct Snapshot {
     collapsed: Vec<bool>,
     selected: usize,
     side: Option<String>,
+    #[serde(default)] extras:Vec<String>,
+    #[serde(default)] stacked:bool,
+    #[serde(default)] division:i32,
 }
 const STORE: &str = "workspace-layouts.json";
 const LAST: &str = "last-layout.json";
@@ -104,7 +107,8 @@ pub(crate) unsafe fn checkpoint(p: *mut WindowContext) {
     if (*p).parent_pane.is_some() {
         return;
     }
-    let snap = capture((*p).tab_manager.borrow().tabs(), None, side_url(p));
+    let mut snap = capture((*p).tab_manager.borrow().tabs(), None, side_url(p));
+    snap.extras=pane_urls(p).into_iter().skip(1).collect(); snap.stacked=(*p).stacked;snap.division=(*p).division;
     let _ = save(LAST, &snap);
 }
 pub(crate) unsafe fn restore(h: HWND) {
@@ -121,14 +125,17 @@ pub(crate) unsafe fn restore(h: HWND) {
     if apply((*p).tab_manager.borrow_mut().tabs_mut(), &snap).is_none() {
         return;
     }
-    if let Some(url) = snap.side {
-        split(h, p, &url);
-    }
+    restore_panes(h,p,&snap);
 }
 pub(crate) unsafe fn detach(p: *mut WindowContext) -> bool {
     if let Some(main) = (*p).parent_pane {
         if let Some(owner) = context(main).as_mut() {
-            owner.side = None;
+            owner.extras.retain(|w|context(*w)!=p);
+            if owner.side.is_some_and(|w|context(w)==p){
+                owner.side=if owner.extras.is_empty(){None}else{Some(owner.extras.remove(0))};
+            }
+            if owner.side.is_some(){if !owner.is_closing.load(Ordering::SeqCst){tile(main,owner);}return true;}
+            owner.sync_scroll=false;
             if !owner.is_closing.load(Ordering::SeqCst) {
                 let r = owner.before_split;
                 let zoomed = owner.was_zoomed;
@@ -147,13 +154,14 @@ pub(crate) unsafe fn detach(p: *mut WindowContext) -> bool {
         }
         return true;
     }
+    for w in std::mem::take(&mut (*p).extras){let _=DestroyWindow(w);}
     if let Some(side) = (*p).side.take() {
         let _ = DestroyWindow(side);
     }
     false
 }
 pub(crate) unsafe fn split(h: HWND, p: *mut WindowContext, url: &str) -> bool {
-    if !valid_launch_url(url) || (*p).side.is_some() || (*p).parent_pane.is_some() {
+    if !valid_launch_url(url) || (*p).private_window || (*p).extras.len()>=2 || (*p).parent_pane.is_some() {
         return false;
     }
     let mode = (*p).streaming_engine_mode;
@@ -183,8 +191,7 @@ pub(crate) unsafe fn split(h: HWND, p: *mut WindowContext, url: &str) -> bool {
     (*q).session_manager = None;
     let mut r = RECT::default();
     let _ = GetWindowRect(h, &mut r);
-    (*p).before_split = r;
-    (*p).was_zoomed = IsZoomed(h).as_bool();
+    if (*p).side.is_none(){(*p).before_split=r;(*p).tile_area=r;(*p).was_zoomed=IsZoomed(h).as_bool();}
     if win.init_chrome().is_err() {
         let _ = DestroyWindow(side);
         return false;
@@ -207,16 +214,13 @@ pub(crate) unsafe fn split(h: HWND, p: *mut WindowContext, url: &str) -> bool {
     };
     win.set_webview(Rc::new(engine));
     win.update_omnibox_url(url);
-    (*p).side = Some(side);
-    if (*p).was_zoomed {
+    if (*p).side.is_none(){(*p).side=Some(side)}else{(*p).extras.push(side)}
+    if (*p).was_zoomed && (*p).extras.is_empty() {
         let _ = ShowWindow(h, SW_RESTORE);
         let _ = GetWindowRect(h, &mut (*p).before_split);
     }
-    let width = (r.right - r.left) / 2;
-    let height = r.bottom - r.top;
-    let _ = MoveWindow(h, r.left, r.top, width, height, true);
-    let _ = MoveWindow(side, r.left + width, r.top, width, height, true);
     win.show();
+    tile(h,p);
     true
 }
 
@@ -318,8 +322,8 @@ pub(crate) unsafe fn menu(h: HWND, p: *mut WindowContext) {
             t.collapsed = false
         }
     } else if cmd == 3 {
-        if let Some(side) = (*p).side {
-            let _ = DestroyWindow(side);
+        if (*p).side.is_some() {
+            close_sides(p);
             return;
         }
         let url = (*p)
@@ -400,6 +404,7 @@ pub(crate) unsafe fn menu(h: HWND, p: *mut WindowContext) {
                 {
                     return;
                 }
+                if a!=4{snap.extras=pane_urls(p).into_iter().skip(1).collect();snap.stacked=(*p).stacked;snap.division=(*p).division;}
                 snap.name = slot.name.clone();
                 slots[i] = snap;
                 if !save(STORE, &slots) {
@@ -419,9 +424,7 @@ pub(crate) unsafe fn menu(h: HWND, p: *mut WindowContext) {
                 if let Some(id) = selected {
                     HostWindow::select_tab(h, p, id)
                 }
-                if let Some(url) = &slot.side {
-                    split(h, p, url);
-                }
+                restore_panes(h,p,slot);
             }
             5 => {
                 if let Some(c) = &(*p).chrome {
@@ -487,4 +490,201 @@ fn restores_public_selection_and_layout() {
     let selected = apply(tm.tabs_mut(), &snap);
     assert_eq!(selected, Some(tm.tabs()[1].id));
     assert!(tm.tabs()[1].collapsed);
+}
+
+unsafe fn pane_urls(p: *mut WindowContext) -> Vec<String> {
+    (*p).side
+        .into_iter()
+        .chain((*p).extras.iter().copied())
+        .filter_map(|w| {
+            let ctx = context(w).as_ref()?;
+            let tabs = ctx.tab_manager.borrow();
+            tabs.get_active_tab()
+                .filter(|t| !t.is_private && valid_launch_url(&t.url))
+                .map(|t| t.url.clone())
+        })
+        .collect()
+}
+unsafe fn tile(h: HWND, p: *mut WindowContext) {
+    let mut windows = vec![h];
+    windows.extend((*p).side);
+    windows.extend((*p).extras.iter().copied());
+    let n = windows.len();
+    if n < 2 {
+        return;
+    }
+    let frame = (*p).tile_area;
+    let w = frame.right - frame.left;
+    let height = frame.bottom - frame.top;
+    let first = (w * (*p).division / 100).clamp(w.min(400), (w - 400).max(w.min(400)));
+    let mid = height * (*p).division / 100;
+    for (i, window) in windows.into_iter().enumerate() {
+        let (x, y, cw, ch) = match (n, i) {
+            (2, 0) if (*p).stacked => (0, 0, w, mid),
+            (2, 1) if (*p).stacked => (0, mid, w, height - mid),
+            (2, 0) | (3, 0) => (0, 0, first, height),
+            (2, 1) => (first, 0, w - first, height),
+            (3, 2) => (first, height / 2, w - first, height - height / 2),
+            _ => {
+                let right = i % 2 == 1;
+                let lower = i > 1;
+                (
+                    if right { first } else { 0 },
+                    if lower { height / 2 } else { 0 },
+                    if right { w - first } else { first },
+                    if lower {
+                        height - height / 2
+                    } else {
+                        height / 2
+                    },
+                )
+            }
+        };
+        if IsZoomed(window).as_bool() {
+            let _ = ShowWindow(window, SW_RESTORE);
+        }
+        let _ = MoveWindow(
+            window,
+            frame.left + x,
+            frame.top + y,
+            cw.max(1),
+            ch.max(1),
+            true,
+        );
+    }
+}
+pub(crate) unsafe fn resized(h: HWND, p: *mut WindowContext) {
+    if (*p).side.is_none() || IsZoomed(h).as_bool() {
+        return;
+    }
+    let mut r = RECT::default();
+    if GetWindowRect(h, &mut r).is_err() {
+        return;
+    }
+    let a = (*p).tile_area;
+    if (r.left - a.left).abs() > 8 || (r.top - a.top).abs() > 8 {
+        return;
+    }
+    let (size, span) = if (*p).stacked && (*p).extras.is_empty() {
+        (r.bottom - r.top, a.bottom - a.top)
+    } else {
+        (r.right - r.left, a.right - a.left)
+    };
+    (*p).division = (size * 100 / span.max(1)).clamp(28, 72);
+    tile(h, p);
+}
+unsafe fn close_sides(p: *mut WindowContext) {
+    let children = std::mem::take(&mut (*p).extras);
+    for side in children {
+        let _ = DestroyWindow(side);
+    }
+    if let Some(side) = (*p).side {
+        let _ = DestroyWindow(side);
+    }
+}
+pub(crate) unsafe fn panes(h: HWND, p: *mut WindowContext) {
+    if (*p).private_window {
+        return;
+    }
+    if (*p).parent_pane.is_some() {
+        HostWindow::choose(h, "Manage split view from the first window", &[]);
+        return;
+    }
+    let tabs = (*p)
+        .tab_manager
+        .borrow()
+        .tabs()
+        .iter()
+        .filter(|t| !t.is_private && valid_launch_url(&t.url))
+        .map(|t| (menu_text(&t.title), t.url.clone()))
+        .collect::<Vec<_>>();
+    let mut actions = vec![
+        "Side by side".into(),
+        "Stack vertically · two panes".into(),
+        "Equal widths".into(),
+        if (*p).sync_scroll {
+            "Unlink scrolling"
+        } else {
+            "Link scrolling"
+        }
+        .into(),
+        "Close extra panes".into(),
+    ];
+    for (title, _) in &tabs {
+        actions.push(format!("Add · {title}"));
+    }
+    let n = HostWindow::picker(
+        h,
+        "Split view · up to four panes",
+        &actions,
+        "\u{e8a9}",
+        &["\u{e8a9}", "\u{e8a4}", "\u{e7f8}", "\u{e71b}", "\u{e711}"],
+        &[5],
+    );
+    if context(h) != p {
+        return;
+    }
+    match n {
+        1 | 2 => {
+            (*p).stacked = n == 2;
+            tile(h, p);
+        }
+        3 => {
+            (*p).division = 50;
+            tile(h, p);
+        }
+        4 => {
+            (*p).sync_scroll = !(*p).sync_scroll;
+        }
+        5 => close_sides(p),
+        _ => {
+            if let Some((_, url)) = tabs.get(n.wrapping_sub(6)) {
+                if !split(h, p, url) {
+                    HostWindow::choose(
+                        h,
+                        "Cannot add pane. Close an existing pane or enlarge the window.",
+                        &[],
+                    );
+                }
+            }
+        }
+    }
+}
+pub(crate) unsafe fn scroll(h: HWND, delta: i16) {
+    let Some(ctx) = context(h).as_ref() else {
+        return;
+    };
+    let main = ctx.parent_pane.unwrap_or(h);
+    let Some(root) = context(main).as_ref() else {
+        return;
+    };
+    if !root.sync_scroll || root.private_window {
+        return;
+    }
+    let script = format!("window.scrollBy(0,{})", -i32::from(delta));
+    for pane in std::iter::once(main)
+        .chain(root.side)
+        .chain(root.extras.iter().copied())
+        .filter(|w| *w != h)
+    {
+        if let Some(e) = context(pane).as_ref().and_then(|c| c.webview.as_ref()) {
+            let _ = e.execute_script(&script);
+        }
+    }
+}
+unsafe fn restore_panes(h: HWND, p: *mut WindowContext, snap: &Snapshot) {
+    if (*p).side.is_some() {
+        return;
+    }
+    (*p).stacked = snap.stacked;
+    (*p).division = if snap.division == 0 {
+        50
+    } else {
+        snap.division.clamp(28, 72)
+    };
+    for url in snap.side.iter().chain(&snap.extras).take(3) {
+        if !split(h, p, url) {
+            break;
+        }
+    }
 }
