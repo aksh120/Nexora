@@ -98,22 +98,7 @@ impl PipWindow {
     }
 
     pub fn generate_pip_script() -> &'static str {
-        r#"
-        (function() {
-            const video = document.querySelector('video');
-            if (!video) return { success: false, reason: "no_video" };
-            if (document.pictureInPictureElement) {
-                document.exitPictureInPicture();
-                return { success: true, action: "exited" };
-            } else if (document.pictureInPictureEnabled) {
-                video.requestPictureInPicture()
-                    .then(() => {})
-                    .catch((err) => console.error("PiP request failed:", err));
-                return { success: true, action: "requested" };
-            }
-            return { success: false, reason: "pip_unsupported" };
-        })();
-        "#
+        include_str!("pip.js")
     }
 
     unsafe extern "system" fn pip_wnd_proc(

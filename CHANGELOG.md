@@ -9,6 +9,14 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.8.0] — Picture-in-Picture and automatic PiP
+
+- Ctrl+Shift+P targets a playing video first, including accessible embedded videos. If the engine needs a click, use the on-page prompt.
+- Open Media center → a regular tab → Player controls and automatic PiP to opt in for the selected video. Leaving the tab requests PiP. Returning closes only the automatically opened player. Page changes reset the choice.
+- Requires the renderer’s Picture-in-Picture API and permission. Some engines, cross-origin frames and sites block automatic entry.
+
+**Validation pending.** This build has not been tested. Benchmarks and functional testing are deferred to the final phase.
+
 ## [0.7.8] — Workspace preferences and session timeline
 
 - Save and reopen workspaces with tab names, locks, groups, pane layout, search provider, homepage, toolbar theme, sidebar and performance profile. Restoring applies these settings to the current window. Workspaces share browser storage.

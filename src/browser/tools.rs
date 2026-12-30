@@ -236,7 +236,7 @@ impl HostWindow {
                 "Forward 10 seconds",
                 "Mute / unmute",
                 "Switch to tab",
-                "Open player selector, volume and quality",
+                "Player controls and automatic PiP",
             ]
             .map(String::from);
             match HostWindow::picker(hwnd, title, &actions, "\u{e768}", &["\u{e768}","\u{e769}","\u{e892}","\u{e893}","\u{e767}","\u{e8a5}","\u{e713}"], &[4]) {
@@ -643,6 +643,7 @@ fn shortcut(key: u32, ctrl: bool, shift: bool, alt: bool) -> Option<usize> {
         return None;
     }
     match (key, ctrl, shift) {
+        (0x50, true, true) => Some(16),
         (0x4b, true, false) => Some(5),
         (0x4e,true,true)=>Some(6),
         (0x54,true,false)=>Some(7),

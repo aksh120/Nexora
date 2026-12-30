@@ -2159,6 +2159,7 @@ impl HostWindow {
                         13 => Self::open_tab_at(hwnd,ptr,(*ptr).private_window,"nexora://home".into()),
                         14 => Self::tab_layout(hwnd,ptr),
                         15 => Self::profiles(hwnd,ptr),
+                        16 => if let Some(engine)=&(*ptr).webview{let _=engine.trigger_pip();},
                         _ => {}
                     }
                 }

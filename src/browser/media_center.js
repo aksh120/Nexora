@@ -22,11 +22,57 @@
     <p id="quality"></p>
     <nav><button id="back">−10s</button><button id="toggle">Play</button><button id="next">+10s</button>
       <button id="pip">Picture in picture</button></nav>
+    <label><span>Auto PiP when leaving this tab</span><input style="min-width:auto;flex:none" type="checkbox" id="autoPip"></label>
+    <p id="pipNotice"></p>
     <label>Tab volume <input id="volume" type="range" min="0" max="100" value="100"><span id="level">—</span></label>
     <output id="status" role="status"></output><p id="scope"></p>
   </section>`;
   const $ = key => root.getElementById(key);
   let players = [], current, timer, limit;
+  const state = window.__nexoraPlayerTools ||= {};
+  const canFloat = p => !!(p?.requestPictureInPicture && p.ownerDocument.pictureInPictureEnabled && !p.disablePictureInPicture);
+  function autoPip(p) {
+    state.stopAuto?.();
+    if (!canFloat(p)) return;
+    const doc = p.ownerDocument;
+    let opened = false, pending = false, live = true;
+    async function visibility() {
+      if (!doc.hidden || !live) {
+        if (opened && doc.pictureInPictureElement === p) {
+          opened = false;
+          try { await doc.exitPictureInPicture(); } catch {}
+        }
+        return;
+      }
+      if (pending || p.paused || p.ended || !p.isConnected || doc.pictureInPictureElement || doc.fullscreenElement) return;
+      pending = true;
+      try {
+        await p.requestPictureInPicture();
+        opened = true;
+        state.pipNotice = '';
+        if (!live || !doc.hidden) await visibility();
+      } catch {
+        state.pipNotice = 'Automatic PiP was blocked. Use the PiP button on this page.';
+      } finally { pending = false; }
+    }
+    function left() { opened = false; }
+    state.autoPlayer = p;
+    state.stopAuto = () => {
+      live = false;
+      doc.removeEventListener('visibilitychange', visibility);
+      p.removeEventListener('leavepictureinpicture', left);
+      state.autoPlayer = state.stopAuto = null;
+      state.pipNotice = '';
+      visibility();
+    };
+    doc.addEventListener('visibilitychange', visibility);
+    p.addEventListener('leavepictureinpicture', left);
+  }
+  $('autoPip').onchange = () => {
+    if ($('autoPip').checked) autoPip(current);
+    else state.stopAuto?.();
+    scan();
+  };
   const prior = document.activeElement;
   function scan() {
     if (!host.isConnected) { clearInterval(timer); return; }
@@ -55,6 +101,11 @@
     $('scope').textContent=inaccessible?'Use the embedded player for cross-origin frames.':'Volume applies to accessible players in this tab.';
     for(const key of ['toggle','back','next','volume','players']) $(key).disabled=!current;
     $('pip').disabled=!current?.requestPictureInPicture || !current.ownerDocument.pictureInPictureEnabled || !!current.disablePictureInPicture;
+    if(state.autoPlayer && !state.autoPlayer.isConnected)state.stopAuto?.();
+    $('pip').textContent=current && current.ownerDocument.pictureInPictureElement===current?'Exit PiP':'Picture-in-Picture';
+    $('autoPip').disabled=!canFloat(current);
+    $('autoPip').checked=!!current && state.autoPlayer===current;
+    $('pipNotice').textContent=state.pipNotice || (state.autoPlayer?'Automatic for the selected video until it is replaced or you navigate.':'');
     if($('pip').disabled)$('scope').textContent+=' Picture in picture is unavailable for this player or engine.';
     if(!current){$('quality').textContent='No accessible media on this page.';return}
     const q=current.getVideoPlaybackQuality?.();
