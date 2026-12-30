@@ -9,6 +9,13 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.7.1] — Toolbar customization and themes
+
+- Open Customize browser to choose Nexora Original, Midnight, OLED Black, Carbon, Arctic, Forest or Amethyst. Follow Settings restores the configured light or dark appearance.
+- Show or hide Downloads, Private window and Task Manager, reverse their order or use compact spacing. Toolbar preferences persist for regular windows. Private changes last only for the window.
+
+**Validation pending.** This build has not been tested. Benchmarks and functional testing are deferred to the final phase.
+
 ## [0.7.0] — Unified browser surfaces
 
 - Internal pages now use the same graphite surfaces, text hierarchy and selection colors as native panels. Menu selections have a visible edge marker, and supported Windows 11 windows request rounded corners.

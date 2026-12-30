@@ -162,3 +162,40 @@ mod tests {
         log::info!("System is dark mode: {}", is_dark);
     }
 }
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Appearance {
+    pub palette: u8,
+    pub hidden: u8,
+    pub reverse: bool,
+    pub compact: bool,
+}
+impl Appearance {
+    pub fn apply(self, base: ThemePalette) -> ThemePalette {
+        let mut p = match self.palette {
+            0 => return base,
+            5 => ThemePalette::light(),
+            _ => ThemePalette::dark(),
+        };
+        let (bg, accent) = match self.palette {
+            1 => (rgb(25, 20, 24), rgb(244, 63, 94)),
+            2 => (rgb(12, 22, 43), rgb(119, 171, 255)),
+            3 => (rgb(0, 0, 0), rgb(224, 228, 238)),
+            4 => (rgb(28, 28, 30), rgb(186, 190, 198)),
+            5 => (rgb(241, 247, 255), rgb(34, 86, 195)),
+            6 => (rgb(12, 30, 25), rgb(107, 215, 163)),
+            7 => (rgb(28, 20, 42), rgb(193, 150, 255)),
+            _ => return base,
+        };
+        p.accent_color = accent;
+        p.tab_bar_bg = bg;
+        p.toolbar_bg = bg;
+        p.tab_inactive_bg = bg;
+        p.window_bg = bg;
+        let mix = |v: u32| ((bg.0 >> v & 255u32) * 4u32 + (accent.0 >> v & 255u32)) / 5u32;
+        p.tab_active_bg = rgb(mix(0) as u8, mix(8) as u8, mix(16) as u8);
+        p.button_hover_bg = p.tab_active_bg;
+        p
+    }
+}

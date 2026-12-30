@@ -147,7 +147,8 @@ const ITEMS: &[Item] = &[
         "Ctrl+Shift+D",
         false,
     ),
-    (IDM_SETTINGS, "\u{e713}", "Settings", "Ctrl+,", true),
+    (5030, "\u{e790}", "Customize browser", "", true),
+    (IDM_SETTINGS, "\u{e713}", "Settings", "Ctrl+,", false),
     (IDM_EXIT, "\u{e7e8}", "Close window", "Alt+F4", false),
 ];
 #[derive(Default)]

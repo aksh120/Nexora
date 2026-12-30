@@ -26,6 +26,7 @@ impl Default for TabOrientation {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BrowserLayout {
+    pub appearance: crate::ui::theme::Appearance,
     pub window_width: i32,
     pub window_height: i32,
     pub orientation: TabOrientation,
@@ -34,6 +35,7 @@ pub struct BrowserLayout {
 impl BrowserLayout {
     pub fn new(width: i32, height: i32) -> Self {
         Self {
+            appearance:Default::default(),
             window_width: width.max(400),
             window_height: height.max(200),
             orientation: TabOrientation::Horizontal,
@@ -286,7 +288,10 @@ impl BrowserLayout {
     pub fn utility(&self, slot:i32)->(i32,i32,i32,i32){
         let (x,y,w,h)=self.menu_button_rect();
         if x-self.reload_button_rect().0<420 {return (-60,-60,0,0)}
-        (x-36*slot,y,w,h)
+        let a=self.appearance;
+        if a.hidden & (1<<slot)!=0 {return (-60,-60,0,0)}
+        let rank=(1..=3).filter(|&i| a.hidden & (1u8<<i)==0 && (if a.reverse{i>=slot}else{i<=slot})).count() as i32;
+        (x-(if a.compact{31}else{36})*rank,y,w,h)
     }
 
     pub fn menu_button_rect(&self) -> (i32, i32, i32, i32) {
@@ -306,8 +311,7 @@ impl BrowserLayout {
     pub fn omnibox_rect(&self) -> (i32,i32,i32,i32) {
         let (x,y,w,h)=self.home_button_rect();
         let left=x+w+8;
-        let home=self.utility(3);
-        let end=if home.2>0{home.0}else{self.menu_button_rect().0};
+        let end=(1..=3).map(|i|self.utility(i)).filter(|r|r.2>0).map(|r|r.0).min().unwrap_or(self.menu_button_rect().0);
         (left,y,(end-6-left).max(48),h)
     }
 }

@@ -101,6 +101,8 @@ const ZOOM_LEVELS: [f64; 11] = [0.50, 0.67, 0.75, 0.80, 0.90, 1.00, 1.10, 1.25, 
 
 #[path="surface.rs"]
 pub(crate) mod surface;
+#[path="personalize.rs"]
+mod personalize;
 #[path="private_window.rs"]
 pub(crate) mod private_window;
 pub struct WindowContext {
@@ -446,6 +448,9 @@ impl HostWindow {
             let app_cfg = crate::app::application::ApplicationPaths::resolve()
                 .map(|p| crate::app::config::NexoraConfig::load_or_default(&p.app_data_dir))
                 .unwrap_or_default();
+            layout.appearance=app_cfg.appearance;
+            let theme=layout.appearance.apply(theme);
+            ThemePalette::apply_to_window(hwnd,theme.is_dark);
             if app_cfg.vertical_tabs {
                 layout.orientation = crate::ui::layout::TabOrientation::Vertical {
                     collapsed: app_cfg.vertical_tabs_collapsed,
@@ -927,7 +932,7 @@ impl HostWindow {
                         let width = rect.right - rect.left;
                         let height = rect.bottom - rect.top;
                         let orient = (*ptr).layout.orientation;
-                        (*ptr).layout = BrowserLayout::new(width, height).with_orientation(orient);
+                        (*ptr).layout = BrowserLayout{window_width:width.max(400),window_height:height.max(200),orientation:orient,..(*ptr).layout};
                         (*ptr).relayout(hwnd, false);
                     }
                 }
@@ -940,7 +945,7 @@ impl HostWindow {
                         let width = rect.right - rect.left;
                         let height = rect.bottom - rect.top;
                         let orient = (*ptr).layout.orientation;
-                        (*ptr).layout = BrowserLayout::new(width, height).with_orientation(orient);
+                        (*ptr).layout = BrowserLayout{window_width:width.max(400),window_height:height.max(200),orientation:orient,..(*ptr).layout};
 
                         let is_fs = (*ptr).fullscreen.is_fullscreen();
                         let tab_count = (*ptr).tab_manager.borrow().tab_count();
@@ -1285,6 +1290,7 @@ impl HostWindow {
                                 if GetWindowLongPtrW(hwnd,GWLP_USERDATA)!=ptr as isize{return LRESULT(0)}
                                 match cmd {
                                     5027 => {let _=tools::palette::open(hwnd);}
+                                    5030 => Self::customize(hwnd,ptr),
                                     5028 => Self::open_tab_at(hwnd,ptr,(*ptr).private_window,"nexora://downloads".into()),
                                     IDM_NEW_TAB => {
                                         Self::action_open_tab(hwnd, ptr, false);
