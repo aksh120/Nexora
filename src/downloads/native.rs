@@ -42,7 +42,13 @@ impl Transfers {
                 let mut total = -1;
                 let _ = op.TotalBytesToReceive(&mut total);
                 crate::diagnostics::stats::download();
-                let id = owner.manager.start_download("",path,total);
+                let mut uri=PWSTR::null();
+                let origin=if op.Uri(&mut uri).is_ok(){
+                    url::Url::parse(&take_pwstr(uri)).ok()
+                        .filter(|u|matches!(u.scheme(),"https"|"http"))
+                        .map(|u|u.origin().ascii_serialization()).unwrap_or_default()
+                }else{String::new()};
+                let id=owner.manager.start_download(&origin,path,total);
                 owner.live.borrow_mut().insert(id,op.clone());
                 let changed = Rc::downgrade(&owner);
                 let state = StateChangedEventHandler::create(Box::new(move |sender,_| {

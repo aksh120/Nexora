@@ -1971,7 +1971,24 @@ impl WebViewEngine {
             version: Option<String>,
         }
 
+        if msg_str.len()>1_048_576{return}
         let parsed: std::result::Result<IpcPayload, _> = serde_json::from_str(msg_str);
+        if let Ok(payload)=&parsed{
+            if matches!(payload.action.as_str(),"settings_status"|"save_setting"|"compact_wal"|"clear_cache"|"reset_defaults"|"restart_browser"|"save_custom_adblock_rules"|"trigger_update"|"check_for_updates"){
+                unsafe{
+                    use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW,GWLP_USERDATA};
+                    let ptr=GetWindowLongPtrW(hwnd,GWLP_USERDATA) as *mut crate::browser::host_window::WindowContext;
+                    if ptr.is_null() || (*ptr).private_window{return}
+                    let allowed=(*ptr).tab_manager.try_borrow().ok().is_some_and(|tabs|
+                        tabs.get_tab(tab_id).is_some_and(|t|!t.is_private && t.url.trim_end_matches('/')=="nexora://settings"));
+                    if !allowed{return}
+                    if let Some(crate::engine::BrowserEngine::WebView2(engine))=(*ptr).webview.as_deref(){
+                        let Some(s)=sender else{return};
+                        if !engine.tab_views.try_borrow().ok().is_some_and(|views|views.get(&tab_id).is_some_and(|v|v.is_internal_page && v.current_url.trim_end_matches('/')=="nexora://settings" && &v.webview==s)){return}
+                    }
+                }
+            }
+        }
         match parsed {
             Ok(payload) => match payload.action.as_str() {
                 "private_address" => unsafe {
@@ -1979,7 +1996,7 @@ impl WebViewEngine {
                     use crate::browser::host_window::{private_window,WindowContext,WM_TOOL_SHORTCUT};
                     if private_window::is_private(hwnd){
                         let p=GetWindowLongPtrW(hwnd,GWLP_USERDATA) as *mut WindowContext;
-                        if (*p).tab_manager.borrow().get_active_tab().is_some_and(|t|t.id==tab_id&&Self::home_url(&t.url)){
+                        if !p.is_null() && (*p).tab_manager.borrow().get_active_tab().is_some_and(|t|t.id==tab_id&&Self::home_url(&t.url)){
                             let _=PostMessageW(hwnd,WM_TOOL_SHORTCUT,windows::Win32::Foundation::WPARAM(2),windows::Win32::Foundation::LPARAM(0));
                         }
                     }
@@ -2311,7 +2328,16 @@ impl WebViewEngine {
                 "restart_browser" => {
                     log::info!("[IPC Action] Restarting browser on user request...");
                     if let Ok(exe_path) = std::env::current_exe() {
-                        let _ = std::process::Command::new(exe_path).arg("--restart").spawn();
+                        let mut command=std::process::Command::new(exe_path);
+                        let args:Vec<_>=std::env::args().skip(1).take(2).collect();
+                        if crate::app::application::container().is_some(){
+                            command.args(args.iter().take(1));
+                            if let Some(mode)=args.get(1).filter(|v|matches!(v.as_str(),"standard"|"ultralight"|"servo")){command.arg(mode);}
+                        }else if crate::app::application::site_mode().is_some(){
+                            command.args(args.iter().take(1));
+                        }
+                        if command.arg("--restart").spawn().is_err(){return}
+                    }else{return
                     }
                     unsafe {
                         let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
@@ -2353,23 +2379,6 @@ impl WebViewEngine {
                             }
                             if let Some(e)=&(*ptr).webview{let _=e.execute_script_tab(tab_id,&format!("showToast('Saved {doms} domain and {pths} path rules. Filtering requires Standard.')"));}
                             log::info!("[IPC Action] Reloaded custom adblock rules into host: {} domains, {} paths", doms, pths);
-                        }
-                    }
-                }
-                "open_file" => {
-                    if let Some(target) = payload.url.or_else(|| payload.value.as_ref().and_then(|v| v.as_str()).map(String::from)) {
-                        log::info!("[IPC Action] Opening file via ShellExecute: {}", target);
-                        let wide_target = windows::core::HSTRING::from(target.as_str());
-                        let wide_op = windows::core::HSTRING::from("open");
-                        unsafe {
-                            windows::Win32::UI::Shell::ShellExecuteW(
-                                hwnd,
-                                windows::core::PCWSTR(wide_op.as_ptr()),
-                                windows::core::PCWSTR(wide_target.as_ptr()),
-                                windows::core::PCWSTR::null(),
-                                windows::core::PCWSTR::null(),
-                                windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
-                            );
                         }
                     }
                 }

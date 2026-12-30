@@ -37,14 +37,13 @@ impl HostWindow {
         rows.push("Notes, highlights and screenshots".into());
         rows.push("Recommend an engine".into());
         rows.push("Website profiles".into());
-        // feature rows
         let action = Self::picker(
             h,
             "Nexora Shields and tools",
             &rows,
             "\u{e83d}",
-            &["\u{e72e}", "\u{e774}"],
-            &[2],
+            &["\u{e72e}", "\u{e774}", "\u{e71c}", "\u{e8b7}", "\u{e72e}", "\u{e736}", "\u{e70b}", "\u{e945}", "\u{e77b}"],
+            &[2,5,7],
         );
         if page(p) != selected {
             return;
@@ -484,7 +483,6 @@ impl HostWindow {
                 }
                 return;
             }
-            // feature actions
             1 => {}
             _ => return,
         }

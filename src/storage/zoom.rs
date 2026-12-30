@@ -42,6 +42,9 @@ impl ZoomManager {
         } else if origin != "nexora://" {
             crate::storage::db::shared_db().ok().and_then(|db| Self::new(db).get_zoom(&origin).ok().flatten())
         } else { None }.unwrap_or(1.0);
+        let value=if !tab.is_private{
+            (*ptr).website_profiles.get(&origin).map(|v|v.0.clamp(25,500) as f64/100.).unwrap_or(value)
+        }else{value};
         tab.set_zoom(value);
         drop(tabs);
         if let Some(engine) = &(*ptr).webview { let _ = engine.set_tab_zoom(id, value); }

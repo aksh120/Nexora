@@ -9,6 +9,13 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.9.9] — Accessibility, security and stability review
+
+- [Phase 4 source review](https://github.com/aksh120/Nexora/blob/v0.9.9/PHASE4_REVIEW.md) documents the scope, changes and remaining checks. Improved keyboard focus, menu grouping and download status announcements.
+- Preserve container identity on restart, restrict settings operations to settings tabs, retire the unused file-opening message and keep only the source origin for public download metadata. Website zoom profiles take priority on Standard page restore.
+
+**Validation pending.** Untested Phase 4 prerelease. Functional testing and benchmarks are deferred to the final phase.
+
 ## [0.9.8] — Website browsing profiles
 
 - Open Website profiles under Nexora Shields and tools. Save current zoom and mute settings or choose Reading, Focus or Streaming. Streaming also protects tabs from ordinary suspension. Engine and permissions shortcuts are available here.

@@ -13,6 +13,7 @@
   root.innerHTML=`<style>
     nav{position:sticky;top:0;display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:12px;background:inherit;background-color:var(--paper,#17181a);padding:12px;border-bottom:1px solid #8886}
     button,select{padding:7px 12px;border:1px solid #8888;background:transparent;color:inherit;border-radius:6px;font:15px system-ui}
+    :focus-visible{outline:3px solid currentColor;outline-offset:3px}
     option{background:Canvas;color:CanvasText}
     article{font:21px/1.7 Georgia,serif;max-width:66ch;margin:3rem auto;padding:0 5vw 20vh;overflow-wrap:anywhere}
     h1,h2,h3,h4{line-height:1.25}pre{white-space:pre-wrap}small{font:14px system-ui}
@@ -35,7 +36,7 @@
   find('small').textContent=location.hostname+' · '+Math.ceil(body.textContent.split(/\s+/).length/220)+' min read';
   let size=21,wide=false,sans=false;
   const before=document.activeElement;
-  const close=()=>{host.remove();before?.focus?.({preventScroll:true})};
+  const close=()=>{if(host.open)host.close();host.remove();before?.focus?.({preventScroll:true})};
   find('#exit').onclick=close;
   host.oncancel=close;
   host.addEventListener('keydown',e=>{if(e.key==='Escape')close()});

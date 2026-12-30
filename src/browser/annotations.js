@@ -1,4 +1,5 @@
 (() => {
+  const prior=document.activeElement;
   const old=document.getElementById('nx-annotations');
   if(old?.shadowRoot?.getElementById('done')){old.shadowRoot.getElementById('done').click();return}
   const host=document.createElement('aside');
@@ -32,7 +33,7 @@
   document.addEventListener('selectionchange',save);
   const render=()=>{
     const list=find('ol');list.textContent='';
-    for(const m of document.querySelectorAll('mark[data-nx-highlight]')){
+    for(const m of Array.from(document.querySelectorAll('mark[data-nx-highlight]')).slice(0,100)){
       const row=document.createElement('li'),jump=document.createElement('button'),remove=document.createElement('button');
       jump.textContent=(m.textContent||'').slice(0,64)+(m.title?' · '+m.title.slice(0,200):'');
       jump.onclick=()=>m.scrollIntoView({block:'center'});
@@ -50,7 +51,7 @@
       getSelection().removeAllRanges();find('#comment').value='';find('output').textContent='';render();
     }catch{find('output').textContent='Select a shorter passage without crossing formatting boundaries.'}
   };
-  find('#done').onclick=()=>{document.removeEventListener('selectionchange',save);host.remove()};
+  find('#done').onclick=()=>{document.removeEventListener('selectionchange',save);host.remove();prior?.focus?.({preventScroll:true})};
   root.addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Escape')find('#done').click()});
   document.documentElement.appendChild(host);render();find('#comment').focus();
 })();

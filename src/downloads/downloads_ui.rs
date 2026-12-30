@@ -257,7 +257,7 @@ impl DownloadsUi {
           <select aria-label="Sort transfers" id="order" onchange="filterTransfers()"><option>Newest</option><option>Largest</option><option>Name</option></select>
           <button class="btn btn-sm" id="pause" onclick="bulk('pause')">Pause visible</button>
           <button class="btn btn-sm" id="resume" onclick="bulk('resume')">Resume visible</button>
-          <output id="summary"></output>
+          <output aria-live="polite" id="summary"></output>
         </div>
         <p>{support}</p>
     </div>
@@ -286,7 +286,8 @@ impl DownloadsUi {
                 if(!c.hidden){{shown++;bytes+=Number(c.dataset.bytes)}}
                 c.parentNode.appendChild(c);
             }}
-            byId('summary').textContent=shown+' of '+rows.length+' · '+(bytes/1048576).toFixed(1)+' MB known';
+            const summary=shown+' of '+rows.length+' · '+(bytes/1048576).toFixed(1)+' MB known';
+            if(byId('summary').textContent!==summary)byId('summary').textContent=summary;
             for(const cmd of ['pause','resume']){{
                 byId(cmd).hidden=!{live};
                 byId(cmd).disabled=!targets(cmd).length;
