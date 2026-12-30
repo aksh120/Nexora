@@ -1,6 +1,6 @@
 [package]
 name = "nexora"
-version = "0.8.1"
+version = "0.8.2"
 edition = "2021"
 authors = ["Akshat Apoorv"]
 description = "Ultra-Lightweight, Streaming-First Desktop Browser"

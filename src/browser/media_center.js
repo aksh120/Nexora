@@ -25,6 +25,11 @@
     <label><span>Auto PiP when leaving this tab</span><input style="min-width:auto;flex:none" type="checkbox" id="autoPip"></label>
     <p id="pipNotice"></p>
     <label>Tab volume <input id="volume" type="range" min="0" max="100" value="100"><span id="level">—</span></label>
+    <label>Seek <input id="seek" type="range" min="0" step="0.1"><span id="duration"></span></label>
+    <nav><button id="mute">Mute</button><button id="loop">Loop off</button>
+      <select id="speed" style="width:auto;margin:0" aria-label="Speed"></select></nav>
+    <nav style="margin-top:8px"><button id="cinema">Cinema</button>
+      <button id="full">Fullscreen</button><button id="capture">Save frame</button></nav>
     <button id="resetVolume">Restore site volume</button>
     <output id="status" role="status"></output><p id="scope"></p>
   </section>`;
@@ -74,9 +79,64 @@
     else state.stopAuto?.();
     scan();
   };
+  let cinemaPlayer, restore=[];
+  function exitCinema(){
+    for(const undo of restore.splice(0))undo();
+    cinemaPlayer=null;
+    $('cinema').textContent='Cinema';
+  }
+  function cinema(p){
+    if(cinemaPlayer){exitCinema();return}
+    cinemaPlayer=p;
+    $('cinema').textContent='Exit cinema';
+    for(let element=p;element;){
+      const doc=element.ownerDocument;
+      const style=doc.createElement('style');
+      style.textContent='[data-nexora-cinema]{position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;margin:0!important;object-fit:contain!important;background:black!important;z-index:2147483646!important}';
+      doc.documentElement.appendChild(style);
+      element.setAttribute('data-nexora-cinema','');
+      const escape=e=>{if(e.key==='Escape')exitCinema()};
+      doc.addEventListener('keydown',escape,true);
+      const item=element;
+      restore.push(()=>{item.removeAttribute('data-nexora-cinema');style.remove();doc.removeEventListener('keydown',escape,true)});
+      element=doc.defaultView.frameElement;
+    }
+  }
+  function capture(p){
+    if(p.mediaKeys || !p.videoWidth || p.videoWidth*p.videoHeight>33554432)throw Error();
+    const c=document.createElement('canvas');
+    c.width=p.videoWidth;c.height=p.videoHeight;
+    c.getContext('2d').drawImage(p,0,0);
+    c.toBlob(blob=>{
+      if(!blob){$('status').textContent='Frame unavailable';return}
+      const a=document.createElement('a');
+      a.href=URL.createObjectURL(blob);a.download='Nexora-'+Math.floor(p.currentTime)+'s.png';
+      a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+    });
+  }
+  for(const speed of [.25,.5,.75,1,1.25,1.5,1.75,2,2.5,3])$('speed').add(new Option(speed+'×',speed));
+  function playback(p){
+    if(cinemaPlayer && cinemaPlayer!==p)exitCinema();
+    for(const key of ['mute','loop','speed'])$(key).disabled=!p;
+    $('full').disabled=!p?.requestFullscreen || !p.ownerDocument.fullscreenEnabled;
+    $('cinema').disabled=p?.localName!=='video';
+    $('capture').disabled=!p?.videoWidth || !!p.mediaKeys;
+    const seek=$('seek');
+    seek.disabled=!p?.seekable.length;
+    if(!p)return;
+    $('loop').textContent=p.loop?'Loop on':'Loop off';
+    $('mute').textContent=p.muted?'Unmute':'Mute';
+    if(root.activeElement!==$('speed'))$('speed').value=p.playbackRate;
+    $('duration').textContent=Number.isFinite(p.duration)?Math.floor(p.duration)+'s':'Live';
+    if(!seek.disabled && !seek.matches(':active')){
+      seek.min=p.seekable.start(0);seek.max=p.seekable.end(p.seekable.length-1);seek.value=p.currentTime;
+    }
+  }
+  $('speed').onchange=()=>{try{current.playbackRate=Number($('speed').value)}catch{$('status').textContent='Speed unavailable'}};
+  $('seek').onchange=()=>{if(current)current.currentTime=Number($('seek').value)};
   const prior = document.activeElement;
   function scan() {
-    if (!host.isConnected) { clearInterval(timer); return; }
+    if (!host.isConnected) { exitCinema();clearInterval(timer); return; }
     let inaccessible=false;
     const next=[];
     function visit(doc) {
@@ -109,6 +169,7 @@
     $('autoPip').checked=!!current && state.autoPlayer===current;
     $('pipNotice').textContent=state.pipNotice || (state.autoPlayer?'Automatic for the selected video until it is replaced or you navigate.':'');
     if($('pip').disabled)$('scope').textContent+=' Picture in picture is unavailable for this player or engine.';
+    playback(current);
     if(!current){$('quality').textContent='No accessible media on this page.';return}
     const q=current.getVideoPlaybackQuality?.();
     $('quality').textContent=(current.videoHeight?current.videoWidth+' × '+current.videoHeight:'Audio or loading')+
@@ -124,12 +185,17 @@
     scan();
   };
   $('resetVolume').onclick=()=>{limit=undefined;window.__nexoraMix.set();scan()};
-  for(const cmd of ['back','next','toggle','pip']) $(cmd).onclick=async()=>{
+  for(const cmd of ['back','next','toggle','pip','loop','mute','cinema','capture','full']) $(cmd).onclick=async()=>{
     const p=current;
     if(!p?.isConnected){scan();return}
     $('status').textContent='';
     try{
       if(cmd==='toggle'){if(p.paused)await p.play();else p.pause()}
+      else if(cmd==='loop')p.loop=!p.loop;
+      else if(cmd==='mute')p.muted=!p.muted;
+      else if(cmd==='cinema')cinema(p);
+      else if(cmd==='capture')capture(p);
+      else if(cmd==='full')await p.requestFullscreen();
       else if(cmd==='pip'){
         if(p.ownerDocument.pictureInPictureElement===p) await p.ownerDocument.exitPictureInPicture();
         else await p.requestPictureInPicture();
@@ -140,7 +206,7 @@
     }catch(_){$('status').textContent='This action was unavailable. Try the player’s own controls.'}
     scan();
   };
-  $('close').onclick=()=>{clearInterval(timer);host.remove();prior?.focus?.({preventScroll:true})};
+  $('close').onclick=()=>{exitCinema();clearInterval(timer);host.remove();prior?.focus?.({preventScroll:true})};
   root.addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Escape')$('close').click()});
   document.documentElement.appendChild(host);
   scan();timer=setInterval(scan,1000);$('close').focus();

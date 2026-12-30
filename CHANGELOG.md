@@ -9,6 +9,13 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.8.2] — Cinema mode and playback controls
+
+- In Player controls, use Cinema to expand video in place. Escape restores the page. Seek, loop, mute, choose 0.25× to 3× speed and request fullscreen for the selected player.
+- Save frame downloads a PNG when canvas access is allowed. Protected content, cross-origin restrictions and site layout can limit these features.
+
+**Validation pending.** This build has not been tested. Benchmarks and functional testing are deferred to the final phase.
+
 ## [0.8.1] — Tab volume and audio focus
 
 - Open Media center with Ctrl+Shift+M and select Player controls on a regular tab. Volume follows accessible players as they start in this document. Restore site volume returns players to their previous levels where the media bridge is available.
