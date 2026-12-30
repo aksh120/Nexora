@@ -35,6 +35,7 @@ impl HostWindow {
         rows.push("Secure DNS, HTTPS and grants".into());
         rows.push("Reader, translation and reading list".into());
         rows.push("Notes, highlights and screenshots".into());
+        rows.push("Recommend an engine".into());
         // feature rows
         let action = Self::picker(
             h,
@@ -339,6 +340,85 @@ impl HostWindow {
                         }
                     }
                     _ => {}
+                }
+                return;
+            }
+            8 => {
+                use crate::app::config::StreamingEngineMode as Mode;
+                let Some((id, _)) = selected else {
+                    Self::choose(h, "Open a site for a recommendation", &[]);
+                    return;
+                };
+                let Some((address, issue, playing, frames, blocks)) =
+                    (*p).tab_manager.borrow().get_tab(id).map(|t| {
+                        (
+                            t.url.clone(),
+                            t.page_issue,
+                            t.media_active || t.is_playing_audio,
+                            t.playback,
+                            t.blocked_count,
+                        )
+                    })
+                else {
+                    return;
+                };
+                let current = (*p).streaming_engine_mode;
+                let stressed = frames.is_some_and(|(total, dropped, _)| {
+                    total >= 300 && dropped.saturating_mul(20) >= total
+                });
+                let video = url::Url::parse(&address)
+                    .ok()
+                    .and_then(|u| u.host_str().map(|s| s.to_owned()))
+                    .is_some_and(|host| {
+                        ["youtube.com", "twitch.tv", "vimeo.com", "youtu.be"]
+                            .iter()
+                            .any(|&suffix| host == suffix || host.ends_with(&format!(".{suffix}")))
+                    });
+                let (target, reason) = match current {
+                    Mode::Ultralight if issue.is_some() || stressed || playing || video => {
+                        (Mode::Servo, "Native media path without WebView2")
+                    }
+                    Mode::Servo if issue.is_some() || stressed => {
+                        (Mode::Standard, "Try Standard for compatibility")
+                    }
+                    Mode::Standard if issue.is_some() || stressed => {
+                        (Mode::Servo, "Try a different renderer")
+                    }
+                    _ if playing || video => (current, "Keep the current media session"),
+                    _ => (current, "No failure signal · Keep this engine"),
+                };
+                let mut list = vec![
+                    reason.to_string(),
+                    format!("Current renderer · {}", (*p).engine_label(id)),
+                ];
+                if let Some(msg) = issue {
+                    list.push(tools::menu_text(msg))
+                }
+                if let Some((total, dropped, wait)) = frames {
+                    list.push(format!("Dropped {dropped}/{total} · Wait {wait} ms"));
+                }
+                if blocks > 0 {
+                    list.push(format!("{blocks} requests blocked · Check Shields"))
+                }
+                let handoff = current != target && crate::app::application::container().is_none();
+                if handoff {
+                    list.push(format!("Review opening in {}", target.display_name()));
+                }
+                list.push("Website engine settings".into());
+                let answer =
+                    Self::choose(h, &format!("Suggested · {}", target.display_name()), &list);
+                let same = (*p)
+                    .tab_manager
+                    .borrow()
+                    .get_active_tab()
+                    .is_some_and(|t| t.id == id && !t.is_private && t.url == address);
+                if !same {
+                    return;
+                }
+                if answer == list.len() {
+                    Self::engines(h, p);
+                } else if handoff && answer + 1 == list.len() {
+                    Self::handoff(h, p, &address, target, false);
                 }
                 return;
             }

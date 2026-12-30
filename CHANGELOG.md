@@ -9,6 +9,13 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.9.7] — Engine recommendations
+
+- Select Recommend an engine for a local suggestion based on renderer issues, media activity, known video hosts and the current frame sample. A drop rate of at least 5% over 300 or more frames prompts a compatibility suggestion.
+- Review the reason and decide whether to reopen the address or remember a website engine. No automatic switches, no WebView2 suggestion from Option 1 and no container handoff.
+
+**Validation pending.** Untested Phase 4 prerelease. Functional testing and benchmarks are deferred to the final phase.
+
 ## [0.9.6] — Notes, annotations and screenshots
 
 - In Shields → Notes, highlights and screenshots, add local notes, highlight selected text in three colors and attach comments. Reopen the panel to jump to highlights or remove them.
