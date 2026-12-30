@@ -15,3 +15,5 @@ pub use suspension::SmartSuspensionEngine;
 pub use lazy_restore::{LazyRestorePipeline, LazyRestorePlan};
 pub use stress_benchmarks::{BenchmarkMetric, StressBenchmarkReport, StressBenchmarkRunner};
 pub use baseline::{measure_engine_baseline, run_baseline_suite, BaselineSuiteReport, EngineBaselineReport, ScrollFrameStats};
+
+pub mod timing;

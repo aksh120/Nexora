@@ -2200,11 +2200,14 @@ impl HostWindow {
     }
 
     unsafe fn activate_tab(hwnd: HWND, engine: &Rc<BrowserEngine>, tab: usize, bounds: RECT) {
+        let warm = engine.has_tab_view(tab);
+        let started = std::time::Instant::now();
         let result = match engine.as_ref() {
             BrowserEngine::WebView2(view) => view.activate(engine,tab,bounds),
             _ => engine.switch_to_tab(tab,bounds),
         };
         if result.is_err() { Self::tab_failed(hwnd,tab); }
+        else if !private_window::is_private(hwnd) { crate::performance::timing::record(started,warm); }
     }
 
     pub(crate) fn tab_failed(hwnd: HWND, tab: usize) {

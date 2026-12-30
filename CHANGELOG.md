@@ -9,6 +9,13 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.6.6] — Tab activation metrics
+
+- Diagnostics and its export report median and 95th percentile host activation times for the last 128 warm switches and 128 create or restore requests. Private windows are excluded. These timings exclude asynchronous rendering.
+- Run `scripts/phase1_benchmarks.ps1` during final validation to collect all three engine reports in `target/phase1-benchmarks.json`. Existing benchmark numbers are historical.
+
+**Validation pending.** This build has not been tested. Phase 1 benchmarks and functional testing are deferred to the final phase.
+
 ## [0.6.5] — Private windows, Task Manager and menus
 
 - **Private windows.** Press Ctrl+Shift+N to open a separate window with a purple Private badge and a dedicated start page. Ctrl+T and the plus button keep new tabs in that private window. Closing it leaves regular windows open.

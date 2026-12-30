@@ -137,6 +137,7 @@ impl DiagnosticsUi {
         let shared_css = DesignTokens::shared_css(DesignTokens::current_is_dark());
 
         // Memory calculations
+        let activation = crate::performance::timing::summary();
         let host_ws_mb = snapshot.host_memory_bytes as f64 / (1024.0 * 1024.0);
         let host_peak_mb = snapshot.host_peak_ws_bytes as f64 / (1024.0 * 1024.0);
         let host_pagefile_mb = snapshot.host_pagefile_bytes as f64 / (1024.0 * 1024.0);
@@ -477,6 +478,7 @@ impl DiagnosticsUi {
         </div>
     </header>
 
+    <p><strong>Tab activation (host only)</strong> · {activation}</p>
     <div class="kpi-strip">
         <div class="kpi-card">
             <div class="kpi-label">Host working set</div>
@@ -687,6 +689,7 @@ impl DiagnosticsUi {
         setInterval(refreshTabs,3000);
         const diagData = {{
             nexora_version: "{version}",
+            host_activation: "{activation}",
             timestamp: new Date().toISOString(),
             memory: {{
                 host_working_set_mb: {host_ws_mb:.1},
