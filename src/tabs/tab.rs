@@ -25,6 +25,8 @@ pub struct HistoryEntry {
 #[derive(Debug, Clone)]
 pub struct Tab {
     pub id: usize,
+    pub alias: Option<String>,
+    pub locked: bool,
     pub title: String,
     pub url: String,
     pub state: TabState,
@@ -86,6 +88,7 @@ impl Tab {
 
         Self {
             id,
+            alias:None, locked:false,
             title: display_title.to_string(),
             url: url.to_string(),
             state: TabState::Active,
@@ -286,7 +289,9 @@ impl Tab {
     }
 
     pub fn strip_title(&self) -> String {
-        match self.group { Some(group) => format!("[{group}] {}", self.title), None => self.title.clone() }
+        let title=self.alias.as_ref().unwrap_or(&self.title);
+        let lock=if self.locked{"🔒 "}else{""};
+        match self.group { Some(group) => format!("{lock}[{group}] {title}"), None => format!("{lock}{title}") }
     }
 
     pub fn is_active(&self) -> bool {

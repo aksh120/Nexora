@@ -221,6 +221,16 @@ pub(crate) unsafe fn split(h: HWND, p: *mut WindowContext, url: &str) -> bool {
 }
 
 pub(crate) unsafe fn rename(h: HWND, p: *mut WindowContext, text: &str) -> bool {
+    if let Some(arg)=text.strip_prefix(":tabname "){
+        let (id,name)=arg.split_once(' ').unwrap_or((arg,""));
+        let mut tabs=(*p).tab_manager.borrow_mut();
+        if let Some(tab)=id.parse().ok().and_then(|id|tabs.get_tab_mut(id)){
+            let label=menu_text(name.trim());
+            tab.alias=(!label.is_empty()).then_some(label);
+        }
+        if let Some(c)=&(*p).chrome{c.set_omnibox_text(tabs.get_active_tab().map(|t|t.url.as_str()).unwrap_or(""))}
+        drop(tabs);(*p).invalidate_chrome(h);return true;
+    }
     let Some(arg) = text.strip_prefix(":workspace ") else {
         return false;
     };

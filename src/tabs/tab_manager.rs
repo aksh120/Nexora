@@ -386,7 +386,7 @@ impl TabManager {
         let mut closed_ids = Vec::new();
         let mut remaining = Vec::new();
         for tab in self.tabs.drain(..) {
-            if tab.id == keep_id {
+            if tab.id == keep_id || tab.locked {
                 remaining.push(tab);
             } else {
                 Self::record_close(&mut self.recent,&tab);
@@ -394,6 +394,7 @@ impl TabManager {
             }
         }
         self.tabs = remaining;
+        for tab in &mut self.tabs { if tab.id!=keep_id && tab.is_active(){tab.state=TabState::Inactive;} }
         self.active_tab_id = Some(keep_id);
         if let Some(tab) = self.get_active_tab_mut() {
             tab.state = TabState::Active;
@@ -410,7 +411,7 @@ impl TabManager {
         let mut closed_ids = Vec::new();
         let mut kept = Vec::new();
         for (i, tab) in self.tabs.drain(..).enumerate() {
-            if i <= pivot_idx {
+            if i <= pivot_idx || tab.locked {
                 kept.push(tab);
             } else {
                 Self::record_close(&mut self.recent,&tab);

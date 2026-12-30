@@ -9,6 +9,13 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.7.3] — Tab previews, names and locks
+
+- Hover a regular tab for its title, site, activity and available text excerpt. The preview never takes focus. Tab dragging redraws browser controls only.
+- Right-click to rename a tab using the address field or lock it against tab-close commands, including bulk close. Clear the name to restore the website title. Closing the entire window still works.
+
+**Validation pending.** This build has not been tested. Benchmarks and functional testing are deferred to the final phase.
+
 ## [0.7.2] — Personalized Home and widgets
 
 - Customize Home offers a search-only layout, 12- or 24-hour clock, font choices, a daily focus field and independent visibility controls for shortcuts, bookmarks, date and browser status.

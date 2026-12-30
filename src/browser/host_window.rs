@@ -103,6 +103,8 @@ const ZOOM_LEVELS: [f64; 11] = [0.50, 0.67, 0.75, 0.80, 0.90, 1.00, 1.10, 1.25, 
 pub(crate) mod surface;
 #[path="personalize.rs"]
 mod personalize;
+#[path="tab_peek.rs"]
+mod tab_peek;
 #[path="private_window.rs"]
 pub(crate) mod private_window;
 pub struct WindowContext {
@@ -136,6 +138,7 @@ pub struct WindowContext {
     pub drag_start_y: i32,
     pub is_dragging_tab: bool,
     pub drag_tab_idx: Option<usize>,
+    preview_window: HWND,
     pub hovered_tab_id: Option<usize>,
     pub hover_timer_active: bool,
     pub bookmark_bar:Option<Vec<crate::storage::BookmarkEntry>>,
@@ -496,6 +499,7 @@ impl HostWindow {
                 drag_start_y: 0,
                 is_dragging_tab: false,
                 drag_tab_idx: None,
+                preview_window: HWND::default(),
                 hovered_tab_id: None,
                 hover_timer_active: false,
                 bookmark_bar:None,filter_exceptions:app_cfg.filter_exceptions,site_modes: app_cfg.site_modes,
@@ -1063,7 +1067,7 @@ impl HostWindow {
                                 chrome.drag_source_idx = Some(from_idx);
                                 chrome.drag_insert_idx = Some(insert_idx);
                             }
-                            let _ = InvalidateRect(hwnd, None, false);
+                            (*ptr).invalidate_chrome(hwnd);
                             return LRESULT(0);
                         }
                     }
@@ -1075,11 +1079,13 @@ impl HostWindow {
                         // Tab Hover Preview timer
                         if let ChromeHitResult::Tab(tab_id) = hit {
                             if (*ptr).hovered_tab_id != Some(tab_id) {
+                                tab_peek::hide(ptr);
                                 (*ptr).hovered_tab_id = Some(tab_id);
                                 let _ = SetTimer(hwnd, IDT_TAB_HOVER_PREVIEW, 450, None);
                                 (*ptr).hover_timer_active = true;
                             }
-                        } else if (*ptr).hover_timer_active {
+                        } else if (*ptr).hovered_tab_id.is_some() {
+                            tab_peek::hide(ptr);
                             let _ = KillTimer(hwnd, IDT_TAB_HOVER_PREVIEW);
                             (*ptr).hover_timer_active = false;
                             (*ptr).hovered_tab_id = None;
@@ -1094,7 +1100,8 @@ impl HostWindow {
             }
             WM_MOUSELEAVE => {
                 if !ptr.is_null() {
-                    if (*ptr).hover_timer_active {
+                    if (*ptr).hovered_tab_id.is_some() {
+                        tab_peek::hide(ptr);
                         let _ = KillTimer(hwnd, IDT_TAB_HOVER_PREVIEW);
                         (*ptr).hover_timer_active = false;
                         (*ptr).hovered_tab_id = None;
@@ -1109,6 +1116,9 @@ impl HostWindow {
             }
             WM_LBUTTONDOWN => {
                 if !ptr.is_null() {
+                    tab_peek::hide(ptr);
+                    let _=KillTimer(hwnd,IDT_TAB_HOVER_PREVIEW);
+                    (*ptr).hovered_tab_id=None;
                     if (*ptr).fullscreen.is_fullscreen() {
                         return LRESULT(0);
                     }
@@ -1970,12 +1980,7 @@ impl HostWindow {
                 } else if !ptr.is_null() && wparam.0 == IDT_TAB_HOVER_PREVIEW {
                     let _ = KillTimer(hwnd, IDT_TAB_HOVER_PREVIEW);
                     (*ptr).hover_timer_active = false;
-                    if let Some(hovered_id) = (*ptr).hovered_tab_id {
-                        let tabs = (*ptr).tab_manager.borrow();
-                        if let Some(t) = tabs.get_tab(hovered_id) {
-                            log::debug!("[Tab Preview Card] Hovered Tab #{}: '{}' ({})", t.id, t.title, t.url);
-                        }
-                    }
+                    tab_peek::open(hwnd,ptr);
                 } else if !ptr.is_null() && wparam.0 == IDT_PAGE_LOADER {
                     let mut should_continue = false;
                     if let Some(ref mut chrome) = (*ptr).chrome {
@@ -2425,6 +2430,8 @@ impl HostWindow {
             use surface::Row;
             let rows = vec![
                 Row::new(IDM_NEW_TAB, "\u{e710}", "New tab\tCtrl+T"),
+                Row::new(3011, "\u{e70f}", "Rename tab…"),
+                Row::new(3012, "\u{e72e}", if (*ptr).tab_manager.borrow().get_tab(tab_id).is_some_and(|t|t.locked) {"Unlock tab"} else {"Lock tab"}),
                 Row::new(IDM_TAB_DUPLICATE, "\u{e8c8}", "Duplicate tab"),
                 if is_pinned { Row::new(IDM_TAB_UNPIN, "\u{e77a}", "Unpin tab") }
                 else { Row::new(IDM_TAB_PIN, "\u{e718}", "Pin tab") },
@@ -2438,6 +2445,19 @@ impl HostWindow {
             ];
             match surface::popup(hwnd, pt, rows, 280, false) {
                 IDM_NEW_TAB => Self::action_open_tab(hwnd,ptr,false),
+                3011 => {
+                    if let Some(c)=&(*ptr).chrome{
+                        let prefix=format!(":tabname {tab_id} ");
+                        let _=SetFocus(c.hwnd_omnibox);
+                        let name=(*ptr).tab_manager.borrow().get_tab(tab_id).map(|t|t.alias.clone().unwrap_or_else(||t.title.clone())).unwrap_or_default();
+                        c.set_omnibox_text(&format!("{prefix}{name}"));
+                        SendMessageW(c.hwnd_omnibox,EM_SETSEL,WPARAM(prefix.len()),LPARAM(-1));
+                    }
+                }
+                3012 => {
+                    if let Some(t)=(*ptr).tab_manager.borrow_mut().get_tab_mut(tab_id){t.locked=!t.locked;}
+                    (*ptr).invalidate_chrome(hwnd);
+                }
                 IDM_TAB_DUPLICATE => {
                     let mut tabs = (*ptr).tab_manager.borrow_mut();
                     if let Some(new_id) = tabs.duplicate_tab(tab_id) {
@@ -2532,6 +2552,9 @@ impl HostWindow {
     }
 
     unsafe fn close_tabs(hwnd: HWND, ptr: *mut WindowContext, id: usize, action: usize) {
+        if action==IDM_TAB_CLOSE_TAB && (*ptr).tab_manager.borrow().get_tab(id).is_some_and(|tab|tab.locked){
+            Self::choose(hwnd,"Unlock this tab before closing it",&[]);return;
+        }
         let (closed, next, count) = {
             let mut tabs = (*ptr).tab_manager.borrow_mut();
             let closed = match action {
