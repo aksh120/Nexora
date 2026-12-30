@@ -9,6 +9,13 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.8.4] — Subtitle controls and playback statistics
+
+- Select native subtitle tracks in Player controls, adjust size, text and background colors, and move loaded cues up to ten seconds earlier or later. Reset restores original cue times for accessible tracks. Custom captions remain site-controlled.
+- See resolution, estimated presented FPS, frame totals, drop rate, buffered seconds ahead and observed waiting time for the selected player. Measurements depend on the engine and page.
+
+**Validation pending.** This build has not been tested. Benchmarks and functional testing are deferred to the final phase.
+
 ## [0.8.3] — Equalizer and speaker selection
 
 - In Media center → Player controls → Sound and output, adjust bass, voice and treble by up to 12 dB, choose a preset, bypass effects or use compression to even out volume.

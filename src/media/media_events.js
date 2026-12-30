@@ -68,6 +68,10 @@
         try {top.__nexoraMix?.apply(e.target)} catch {}
     },true);
     const samples = new WeakMap(), playing = new Set(), children = new Map();
+    window.__nexoraWaitingMs = player => {
+        const s = samples.get(player);
+        if (s && s.src === player.currentSrc) return s.buffered + (s.since === null ? 0 : performance.now()-s.since);
+    };
     let selected, active, pip = false, lastStats, lastPip;
     function publish() {
         for (const p of playing) {

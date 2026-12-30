@@ -45,6 +45,16 @@
       <select id="sink" aria-label="Audio output" disabled><option value="">System default</option></select>
       <output id="audioMsg" role="status"></output>
     </details>
+    <details><summary>Subtitles</summary>
+      <select id="track" aria-label="Subtitle track"></select>
+      <label>Size<select id="size" style="width:65%"><option value="">Site default</option><option>16px</option><option>22px</option><option>30px</option><option>40px</option></select></label>
+      <label>Text<select id="ink" style="width:65%"><option value="">Site default</option><option>white</option><option>yellow</option><option>cyan</option></select></label>
+      <label>Background<select id="paper" style="width:65%"><option value="">Site default</option><option>black</option><option value="#0009">Translucent</option><option>transparent</option></select></label>
+      <label>Delay<input id="delay" type="range" min="-10" max="10" step="0.1"><span id="shift"></span></label>
+      <button id="resetCaptions">Reset style and delay</button>
+      <p id="cueNote"></p>
+    </details>
+    <details><summary>Playback statistics</summary><p style="white-space:pre-line" id="stats"></p></details>
     <output id="status" role="status"></output><p id="scope"></p>
   </section>`;
   const $ = key => root.getElementById(key);
@@ -238,6 +248,102 @@
     catch{$('audioMsg').textContent='Output switch unavailable.'}
     sound(current);
   };
+  const captions=state.captions ||= new WeakMap();
+  const offsets=state.offsets ||= new WeakMap();
+  const originals=state.originals ||= new WeakMap();
+  let tracks=[], lastSample;
+  function timing(track,delay){
+    if(!track?.cues)return;
+    try{
+      for(const cue of Array.from(track.cues)){
+        if(!originals.has(cue))originals.set(cue,[cue.startTime,cue.endTime]);
+        const [start,end]=originals.get(cue);
+        if(!Number.isFinite(end))continue;
+        if(delay>0)cue.endTime=end+delay;
+        cue.startTime=Math.max(0,start+delay);
+        cue.endTime=Math.max(0,end+delay);
+      }
+      offsets.set(track,delay);
+    }catch{$('status').textContent='This track restricts subtitle timing.'}
+  }
+  const activeTrack=()=>tracks.find(t=>t.mode==='showing');
+  const styles=['size','ink','paper'];
+  function styleCues(){
+    if(!current)return;
+    const doc=current.ownerDocument;
+    const config=captions.get(current)||{style:doc.createElement('style'),id:'nx'+Math.random().toString(36).slice(2)};
+    config.values=styles.map(k=>$(k).value);
+    const [size,color,background]=config.values;
+    if(!size&&!color&&!background){
+      config.style.remove();current.removeAttribute('data-nx-cues');captions.delete(current);return;
+    }
+    current.setAttribute('data-nx-cues',config.id);
+    config.style.textContent='video[data-nx-cues="'+config.id+'"]::cue{'+
+      (size?'font-size:'+size+'!important;':'')+(color?'color:'+color+'!important;':'')+
+      (background?'background-color:'+background+'!important;':'')+'}';
+    doc.documentElement.appendChild(config.style);
+    captions.set(current,config);
+  }
+  for(const k of styles)$(k).onchange=styleCues;
+  $('track').onchange=()=>{
+    const choice=Number($('track').value);
+    tracks.forEach((t,i)=>t.mode=i===choice?'showing':'disabled');
+    subtitles(current);
+  };
+  $('delay').oninput=()=>{$('shift').textContent=$('delay').value+'s'};
+  $('delay').onchange=()=>timing(activeTrack(),Number($('delay').value));
+  $('resetCaptions').onclick=()=>{
+    for(const k of styles)$(k).value='';
+    styleCues();
+    for(const t of tracks)if(offsets.has(t))timing(t,0);
+    subtitles(current);
+  };
+  function subtitles(p){
+    const list=Array.from(p?.textTracks||[]).filter(t=>['subtitles','captions'].includes(t.kind));
+    const select=$('track');
+    if(!select.options.length||list.length!==tracks.length||list.some((t,i)=>t!==tracks[i])){
+      tracks=list;
+      select.replaceChildren(new Option(tracks.length?'Off':'No native subtitles','-1'));
+      tracks.forEach((t,i)=>select.add(new Option(t.label||t.language||'Track '+(i+1),i)));
+    }
+    const t=activeTrack();
+    select.disabled=!tracks.length;
+    if(root.activeElement!==select)select.value=tracks.indexOf(t);
+    styles.forEach((k,i)=>{
+      $(k).disabled=!p;
+      if(root.activeElement!==$(k))$(k).value=captions.get(p)?.values[i]||'';
+    });
+    $('delay').disabled=!t?.cues?.length;
+    if(!$('delay').matches(':active')){
+      $('delay').value=offsets.get(t)||0;
+      $('shift').textContent=$('delay').value+'s';
+    }
+    $('cueNote').textContent=tracks.length?'Delay changes loaded cues only. Positive values show subtitles later.':'Use the site controls for custom subtitles.';
+  }
+  function statistics(p){
+    if(!p){$('stats').textContent='No player';lastSample=null;return}
+    const q=p.getVideoPlaybackQuality?.(), now=performance.now();
+    let ahead=0;
+    for(let i=0;i<p.buffered.length;i++)if(p.buffered.start(i)<=p.currentTime && p.currentTime<=p.buffered.end(i))ahead=p.buffered.end(i)-p.currentTime;
+    const wait=p.ownerDocument.defaultView.__nexoraWaitingMs?.(p);
+    let fps='Unavailable';
+    if(q){
+      const frames=q.totalVideoFrames-q.droppedVideoFrames;
+      if(lastSample?.p!==p||lastSample.src!==p.currentSrc||frames<lastSample.frames)lastSample={p,src:p.currentSrc,now,frames,fps};
+      if(now-lastSample.now>=800){
+        fps=((frames-lastSample.frames)*1000/(now-lastSample.now)).toFixed(1);
+        lastSample={p,src:p.currentSrc,now,frames,fps};
+      }else fps=lastSample.fps;
+    }
+    $('stats').textContent=[
+      'Resolution · '+(p.videoHeight?p.videoWidth+' × '+p.videoHeight:'Unavailable'),
+      'Presented FPS · '+fps,
+      'Total frames · '+(q?.totalVideoFrames??'Unavailable'),
+      'Dropped · '+(q?q.droppedVideoFrames+(q.totalVideoFrames?' ('+(100*q.droppedVideoFrames/q.totalVideoFrames).toFixed(2)+'%)':''):'Unavailable'),
+      'Buffered ahead · '+ahead.toFixed(1)+'s',
+      'Waiting time · '+(Number.isFinite(wait)?(wait/1000).toFixed(2)+'s':'Unavailable')
+    ].join('\n');
+  }
   const prior = document.activeElement;
   function scan() {
     if (!host.isConnected) { exitCinema();clearInterval(timer); return; }
@@ -275,6 +381,7 @@
     if($('pip').disabled)$('scope').textContent+=' Picture in picture is unavailable for this player or engine.';
     playback(current);
     sound(current);
+    subtitles(current);statistics(current);
     if(!current){$('quality').textContent='No accessible media on this page.';return}
     const q=current.getVideoPlaybackQuality?.();
     $('quality').textContent=(current.videoHeight?current.videoWidth+' × '+current.videoHeight:'Audio or loading')+
