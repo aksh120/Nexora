@@ -80,6 +80,7 @@ impl TabManager {
             if let Some(tab) = self.get_tab_mut(active_id) {
                 if tab.state == TabState::Active {
                     tab.state = TabState::Inactive;
+                    tab.touch();
                 }
             }
         }
@@ -152,6 +153,7 @@ impl TabManager {
             if let Some(tab) = self.get_tab_mut(curr_id) {
                 if tab.state == TabState::Active {
                     tab.state = TabState::Inactive;
+                    tab.touch();
                 }
             }
         }
@@ -161,7 +163,11 @@ impl TabManager {
             if tab.state == TabState::Suspended {
                 log::info!("Waking suspended tab #{} upon user switch", target_id);
             }
+            tab.recent_returns = if !tab.is_suspended() && tab.last_accessed.elapsed().as_secs() < 120 {
+                (tab.recent_returns + 1).min(5)
+            } else { tab.recent_returns.saturating_sub(1) };
             tab.state = TabState::Active;
+            tab.suspension_reason = None;
             tab.touch();
         }
 

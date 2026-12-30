@@ -157,9 +157,12 @@ impl Monitor {
 
 pub(crate) fn budget(profile: Profile) -> (usize, u64) {
     let (_, n, s) = profile.policy(0);
-    let pressure = crate::performance::pressure::MemoryPressureMonitor::new()
-        .current_pressure_level()
-        .ok();
+    use crate::performance::MemoryPressureMonitor;
+    let Ok(info) = MemoryPressureMonitor::query_system_memory() else { return (n, s) };
+    let pressure = Some(MemoryPressureMonitor::new().evaluate_pressure(&info));
+    // Leave 1 GiB for other apps. The slot estimate is a soft ceiling.
+    let slots = (info.avail_phys_bytes.saturating_sub(1 << 30) / (320 << 20)) as usize;
+    let n = n.min(slots.saturating_add(1));
     if pressure.as_ref().is_some_and(|p| p.is_critical()) {
         (n.min(2), s.min(30))
     } else if pressure.is_some_and(|p| p.is_under_pressure()) {

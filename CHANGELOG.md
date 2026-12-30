@@ -9,6 +9,13 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.6.7] — Adaptive memory and tab sleep
+
+- Warm tab budgets now scale with available RAM. Idle time starts when a tab leaves the foreground. Frequently revisited tabs earn up to three minutes of protection, and pressure sweeps release at most two candidates at a time.
+- Standard mode protects pages after a trusted top-level form edit until navigation. This does not cover every embedded editor or guarantee recovery of unsaved work.
+
+**Validation pending.** This build has not been tested. Phase 1 benchmarks and functional testing are deferred to the final phase.
+
 ## [0.6.6] — Tab activation metrics
 
 - Diagnostics and its export report median and 95th percentile host activation times for the last 128 warm switches and 128 create or restore requests. Private windows are excluded. These timings exclude asynchronous rendering.

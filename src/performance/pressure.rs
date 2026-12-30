@@ -167,9 +167,8 @@ impl MemoryGovernor {
             .iter()
             .filter(|t| {
                 Some(t.id) != active_id
-                    && !t.is_pinned
-                    && !t.is_playing_audio
-                    && !t.has_active_pip
+                    && t.can_be_suspended()
+                    && t.last_accessed.elapsed().as_secs() >= t.idle_grace_secs()
                     && !t.is_suspended()
             })
             .map(|t| (t.id, t.last_accessed))
@@ -182,7 +181,7 @@ impl MemoryGovernor {
         }
 
         let mut suspended_count = 0;
-        for (id, _) in candidates {
+        for (id, _) in candidates.into_iter().take(2) {
             if tab_manager.suspend_tab(id) {
                 if let Some(t) = tab_manager.get_tab_mut(id) { t.suspension_reason = Some("Memory pressure"); }
                 suspended_count += 1;

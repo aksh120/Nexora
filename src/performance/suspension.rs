@@ -61,7 +61,7 @@ impl SmartSuspensionEngine {
 
             // Check idle duration
             let idle_duration = now.saturating_duration_since(tab.last_accessed);
-            if idle_duration >= timeout_duration {
+            if idle_duration >= timeout_duration.max(Duration::from_secs(tab.idle_grace_secs())) {
                 if tab.suspend() {
                     log::info!(
                         "SmartSuspension: Suspended tab #{} '{}' (idle for {}s, pressure: {:?})",
@@ -72,6 +72,7 @@ impl SmartSuspensionEngine {
                     );
                     tab.suspension_reason = Some("Idle timeout");
                     suspended_ids.push(tab.id);
+                    if suspended_ids.len() >= 2 { break; }
                 }
             }
         }

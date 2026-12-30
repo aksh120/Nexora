@@ -39,6 +39,8 @@ pub struct Tab {
     pub zoom_factor: f64,
     pub has_active_pip: bool,
     pub media_active: bool,
+    pub edited_form: bool,
+    pub recent_returns: u8,
     pub preserve_background_work: bool,
     pub collapsed: bool,
     pub group: Option<&'static str>,
@@ -96,6 +98,8 @@ impl Tab {
             zoom_factor: 1.0,
             has_active_pip: false,
             media_active: false,
+            edited_form: false,
+            recent_returns: 0,
             preserve_background_work: false,
             collapsed:false,
             group: None,
@@ -291,7 +295,7 @@ impl Tab {
 
     pub fn can_be_suspended(&self) -> bool {
         !self.is_active() && !self.is_playing_audio && !self.is_loading && !self.is_pinned
-            && !self.has_active_pip && !self.media_active && !self.preserve_background_work
+            && !self.edited_form && !self.has_active_pip && !self.media_active && !self.preserve_background_work
     }
 
     pub fn toggle_mute(&mut self) -> bool {
@@ -335,6 +339,10 @@ impl Tab {
             self.suspension_reason = None;
             self.last_accessed = Instant::now();
         }
+    }
+
+    pub fn idle_grace_secs(&self) -> u64 {
+        30 + u64::from(self.recent_returns) * 30
     }
 
     pub fn touch(&mut self) {

@@ -1856,7 +1856,8 @@ impl HostWindow {
                     let mut tabs = (*ptr).tab_manager.borrow_mut();
                     if let Some(engine) = (*ptr).webview.as_ref() {
                         for tab in tabs.tabs_mut() {
-                            tab.preserve_background_work = engine.protects_background_work(tab.id)
+                            tab.preserve_background_work = tab.last_accessed.elapsed().as_secs() < tab.idle_grace_secs()
+                                || engine.protects_background_work(tab.id)
                                 || ((*ptr).profile == tools::Profile::Streaming && (tab.media_active || tab.has_active_pip));
                         }
                     }

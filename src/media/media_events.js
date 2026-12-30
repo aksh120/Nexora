@@ -2,6 +2,16 @@
     if (window.__nexoraMediaEvents) return;
     window.__nexoraMediaEvents = true;
     const send = (action, value) => window.chrome?.webview?.postMessage(JSON.stringify({action, value}));
+    // No field names or values cross the bridge. Protect edited pages until navigation.
+    if (window === top) {
+        const edited = event => {
+            if (!event.isTrusted || !(event.target?.isContentEditable ||
+                event.target?.matches?.('input,textarea,select'))) return;
+            send('form_edited', true);
+            removeEventListener('input', edited, true);
+        };
+        addEventListener('input', edited, true);
+    }
     const samples = new WeakMap(), playing = new Set(), children = new Map();
     let selected, active, pip = false, lastStats, lastPip;
     function publish() {
