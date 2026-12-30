@@ -153,7 +153,7 @@ impl HostWindow {
             Profile::BatterySaver,
             Profile::Streaming,
         ];
-        let items = ["Balanced", "Performance", "Battery Saver", "Streaming"]
+        let mut items = ["Balanced", "Performance", "Battery Saver", "Streaming"]
             .iter()
             .zip(choices)
             .map(|(name, mode)| {
@@ -164,7 +164,9 @@ impl HostWindow {
                 }
             })
             .collect::<Vec<_>>();
+        items.push(format!("Resource limits\t{}",(*ptr).budget_reason));
         let index = HostWindow::picker(hwnd, "Performance profile", &items, "\u{e945}", &["\u{e9d9}","\u{e945}","\u{e83f}","\u{e768}"], &[]);
+        if index==5 { Self::resource_limits(hwnd,ptr); return; }
         let Some(&mode) = choices.get(index.wrapping_sub(1)) else {
             return;
         };
@@ -961,6 +963,115 @@ impl HostWindow {
                 let _ = InvalidateRect(hwnd, None, false);
             }
             _ => {}
+        }
+    }
+}
+
+impl HostWindow {
+    unsafe fn resource_limits(hwnd: HWND, ptr: *mut WindowContext) {
+        let Ok(paths) = crate::app::application::ApplicationPaths::resolve() else {
+            return;
+        };
+        loop {
+            let mut limits = (*ptr).limits;
+            let toggle = |x| if x { "On" } else { "Off" };
+            let items = [
+                format!("Gaming mode · this window\\t{}", toggle((*ptr).gaming)),
+                format!(
+                    "Auto gaming · fullscreen apps\\t{}",
+                    toggle(limits.auto_game)
+                ),
+                format!("Save power on battery\\t{}", toggle(limits.on_battery)),
+                format!(
+                    "RAM target\\t{}",
+                    if limits.mib == 0 {
+                        "Off".into()
+                    } else {
+                        format!("{} MiB", limits.mib)
+                    }
+                ),
+                format!(
+                    "Warm tab limit\\t{}",
+                    if limits.warm == 0 {
+                        "Profile".into()
+                    } else {
+                        limits.warm.to_string()
+                    }
+                ),
+                "Reset limits".into(),
+            ];
+            let choice = Self::picker(
+                hwnd,
+                "Resource limits",
+                &items,
+                "\u{e945}",
+                &[
+                    "\u{e7fc}", "\u{e740}", "\u{e83f}", "\u{e9d9}", "\u{e8a5}", "\u{e777}",
+                ],
+                &[3, 5],
+            );
+            if GetWindowLongPtrW(hwnd, GWLP_USERDATA) != ptr as isize {
+                return;
+            }
+            match choice {
+                1 => {
+                    (*ptr).gaming = !(*ptr).gaming;
+                    continue;
+                }
+                2 => limits.auto_game = !limits.auto_game,
+                3 => limits.on_battery = !limits.on_battery,
+                4 | 5 => {
+                    let choices = if choice == 4 {
+                        [0, 512, 1024, 2048, 4096, 8192]
+                    } else {
+                        [0, 1, 2, 4, 6, 8]
+                    };
+                    let labels = choices.map(|v| {
+                        if v == 0 {
+                            "Use profile".into()
+                        } else if choice == 4 {
+                            format!("{v} MiB")
+                        } else {
+                            format!("{v} tabs")
+                        }
+                    });
+                    let index = Self::choose(
+                        hwnd,
+                        if choice == 4 {
+                            "Soft RAM target"
+                        } else {
+                            "Maximum warm tabs"
+                        },
+                        &labels,
+                    );
+                    if GetWindowLongPtrW(hwnd, GWLP_USERDATA) != ptr as isize {
+                        return;
+                    }
+                    let Some(&v) = choices.get(index.wrapping_sub(1)) else {
+                        continue;
+                    };
+                    if choice == 4 {
+                        limits.mib = v
+                    } else {
+                        limits.warm = v
+                    }
+                }
+                6 => {
+                    limits = Default::default();
+                    (*ptr).gaming = false;
+                }
+                _ => return,
+            }
+            if !(*ptr).private_window {
+                let mut cfg =
+                    crate::app::config::NexoraConfig::load_or_default(&paths.app_data_dir);
+                cfg.limits = limits;
+                if cfg.save(&paths.app_data_dir).is_err() {
+                    Self::choose(hwnd, "Could not save resource limits", &[]);
+                    return;
+                }
+            }
+            (*ptr).limits = limits;
         }
     }
 }

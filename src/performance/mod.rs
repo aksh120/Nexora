@@ -17,3 +17,4 @@ pub use stress_benchmarks::{BenchmarkMetric, StressBenchmarkReport, StressBenchm
 pub use baseline::{measure_engine_baseline, run_baseline_suite, BaselineSuiteReport, EngineBaselineReport, ScrollFrameStats};
 
 pub mod timing;
+pub mod limits;

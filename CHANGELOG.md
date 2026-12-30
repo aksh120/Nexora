@@ -9,6 +9,13 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.6.12] — Gaming mode, battery saver and resource limits
+
+- Open Performance profile → Resource limits to enable window-only Gaming mode, automatic fullscreen detection, battery saving, a soft RAM target or a warm tab cap. Automatic gaming mode also triggers for other applications covering a full monitor.
+- These controls reduce background view budgets when Smart suspension is enabled. RAM is sampled off the UI thread. Active tabs and protected work may exceed targets. Saved limits apply to the current and newly opened windows. Private changes stay local to that window.
+
+**Validation pending.** This build has not been tested. Phase 1 benchmarks and functional testing are deferred to the final phase.
+
 ## [0.6.11] — Website performance and renderer recovery
 
 - Open site controls → Website performance for available page load timing, reported transfer size, resource counts, blocked requests and video counters. These are page-reported measurements, not a complete network trace.

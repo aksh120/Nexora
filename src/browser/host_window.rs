@@ -118,6 +118,9 @@ pub struct WindowContext {
     pub default_search_engine: String,
     pub is_closing: Arc<AtomicBool>,
     pub(crate) profile: tools::Profile,
+    limits: crate::performance::limits::Limits,
+    gaming: bool,
+    budget_reason: &'static str,
     pub suspension_engine: SmartSuspensionEngine,
     pub recovery_manager: Option<Arc<crate::storage::CrashRecoveryManager>>,
     pub pending_links: std::collections::VecDeque<(usize, String)>,
@@ -472,6 +475,9 @@ impl HostWindow {
                 default_search_engine: default_search.to_string(),
                 is_closing: is_closing.clone(),
                 profile: app_cfg.profile,
+                limits: app_cfg.limits,
+                gaming: false,
+                budget_reason: "Normal",
                 suspension_engine,
                 recovery_manager: None,
                 session_manager: None,
@@ -1860,6 +1866,10 @@ impl HostWindow {
                         }
                     }
                     let enabled = (*ptr).suspension_engine.enabled;
+                    let (keep,idle,reason) = if enabled {
+                        (*ptr).limits.apply(tools::task_window::budget((*ptr).profile),(*ptr).gaming)
+                    } else { (usize::MAX, u64::MAX, "Sleep disabled") };
+                    (*ptr).budget_reason=reason;
                     let reclaimed = if enabled { (*ptr).memory_governor.check_and_reclaim(&mut tabs) } else {0};
                     if reclaimed > 0 {
                         log::info!("MemoryGovernor: Reclaimed {} background tabs under memory pressure", reclaimed);
@@ -1868,7 +1878,6 @@ impl HostWindow {
                     // Standard can park excess controllers in place without reloading.
                     // Use the same exclusions as the pressure sweep and keep recent views hot.
                     if enabled && matches!((*ptr).webview.as_deref(), Some(BrowserEngine::WebView2(_))) {
-                        let (keep, idle) = tools::task_window::budget((*ptr).profile);
                         let mut live = 0usize;
                         let mut candidates = Vec::new();
                         for tab in tabs.tabs().iter().filter(|t| !t.is_suspended()) {
@@ -1946,8 +1955,7 @@ impl HostWindow {
                                 }
                             }
                         }
-                        let (max_warm,min_idle_secs)=tools::task_window::budget((*ptr).profile);
-                        if enabled { webview.hibernate_idle_tabs(max_warm, min_idle_secs); }
+                        if enabled { webview.hibernate_idle_tabs(keep, idle); }
                     }
 
                     if (reclaimed > 0 || !suspended.is_empty()) && (*ptr).memory_governor.config.auto_trim_working_set {
