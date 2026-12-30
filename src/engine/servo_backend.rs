@@ -1818,7 +1818,7 @@ impl ServoBackend {
                         let body = req.split("\r\n\r\n").nth(1).unwrap_or("").trim().to_string();
                         if !body.is_empty() {
                             let action = serde_json::from_str::<serde_json::Value>(&body).unwrap_or_default();
-                            if !internal_pages && !matches!(action["action"].as_str(),Some("media_active"|"playback"|"pip_state")) { continue; }
+                            if !internal_pages && !matches!(action["action"].as_str(),Some("media_active"|"playback"|"pip_state"|"page_metrics")) { continue; }
                             if let Ok(val) = serde_json::from_str::<serde_json::Value>(&body) {
                                 if val.get("type").and_then(|v| v.as_str()) == Some("servo_meta") {
                                     let url = val.get("url").and_then(|v| v.as_str()).unwrap_or("").to_string();

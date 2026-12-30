@@ -6,11 +6,11 @@
 
 **A Windows x64 browser built in Rust and Win32 with three rendering modes.**
 
-[![Release](https://img.shields.io/badge/release-v0.6.10-crimson.svg)](https://github.com/aksh120/Nexora/releases/tag/v0.6.10)
+[![Release](https://img.shields.io/badge/release-v0.6.11-crimson.svg)](https://github.com/aksh120/Nexora/releases/tag/v0.6.11)
 [![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078d4.svg)](#install-or-update)
 [![License](https://img.shields.io/badge/license-MIT-gray.svg)](LICENSE)
 
-[**Download v0.6.10 for Windows**](https://github.com/aksh120/Nexora/releases/download/v0.6.10/Nexora-Setup-v0.6.10.exe) · [Changelog](CHANGELOG.md) · [Benchmarks](#benchmarks) · [Build](#build-from-source) · [Roadmap](#roadmap)
+[**Download v0.6.11 for Windows**](https://github.com/aksh120/Nexora/releases/download/v0.6.11/Nexora-Setup-v0.6.11.exe) · [Changelog](CHANGELOG.md) · [Benchmarks](#benchmarks) · [Build](#build-from-source) · [Roadmap](#roadmap)
 
 </div>
 
@@ -18,20 +18,20 @@ Nexora combines a native tab bar, address bar and window controls with a choice 
 
 ## Install or update
 
-1. Download [Nexora-Setup-v0.6.10.exe](https://github.com/aksh120/Nexora/releases/download/v0.6.10/Nexora-Setup-v0.6.10.exe) from [GitHub Releases](https://github.com/aksh120/Nexora/releases). Setup includes both optional runtimes. Standard requires the Microsoft Edge WebView2 Runtime.
+1. Download [Nexora-Setup-v0.6.11.exe](https://github.com/aksh120/Nexora/releases/download/v0.6.11/Nexora-Setup-v0.6.11.exe) from [GitHub Releases](https://github.com/aksh120/Nexora/releases). Setup includes both optional runtimes. Standard requires the Microsoft Edge WebView2 Runtime.
 2. Close Nexora and run the installer. The default installation folder is `%LOCALAPPDATA%\Programs\Nexora`. If upgrading from v0.1.4 or earlier, use the downloaded installer directly and skip the old in-app updater.
 3. To switch engines, open `nexora://settings`, find **Browser Engine Architecture**, choose a mode and restart Nexora. The choice applies to the whole browser.
 
 <details>
-<summary>Verify the v0.6.10 installer with PowerShell</summary>
+<summary>Verify the v0.6.11 installer with PowerShell</summary>
 
 Run this in the folder containing the download.
 
 ```powershell
-(Get-FileHash .\Nexora-Setup-v0.6.10.exe -Algorithm SHA256).Hash
+(Get-FileHash .\Nexora-Setup-v0.6.11.exe -Algorithm SHA256).Hash
 ```
 
-Compare the output with the SHA-256 in the [release notes](https://github.com/aksh120/Nexora/releases/tag/v0.6.10).
+Compare the output with the SHA-256 in the [release notes](https://github.com/aksh120/Nexora/releases/tag/v0.6.11).
 
 </details>
 
@@ -45,7 +45,14 @@ Compare the output with the SHA-256 in the [release notes](https://github.com/ak
 
 The Rust host manages the Win32 interface, tab state, bookmarks, history and session recovery. SQLite stores browsing records. Nexora can release inactive views and recreate them when selected. A reloaded page may lose unsaved state.
 
-## What changed in v0.6.10 — Streaming and embedded media
+## What changed in v0.6.11 — Website performance and renderer recovery
+
+- Open site controls → Website performance for available page load timing, reported transfer size, resource counts, blocked requests and video counters. These are page-reported measurements, not a complete network trace.
+- Choose Rebuild this tab to recreate the current view after confirmation. The browser reopens the address and requests scroll restoration where supported. Unsaved page state and playback can be lost.
+
+**Validation pending.** This build has not been tested. Phase 1 benchmarks and functional testing are deferred to the final phase.
+
+## Previous release (0.6.10) — Streaming and embedded media
 
 - Embedded players refresh their playback state after iframe navigation. The media bridge batches DOM cleanup and skips identical playback reports to reduce work on busy pages without redirecting clicks.
 - A grace period protects tabs during media transitions. Servo serializes background mute updates with direct user changes to reduce stale audio commands. Playback results remain unmeasured.
@@ -344,10 +351,10 @@ Use Windows x64, PowerShell, Git and a current stable Rust toolchain with Cargo.
 ```powershell
 git clone https://github.com/aksh120/Nexora.git
 Set-Location Nexora
-git switch --detach v0.6.10
+git switch --detach v0.6.11
 ```
 
-The repository excludes the runtime binaries. Before building, supply the WebView2 loader and the runtime folders for the modes you plan to use. A matching v0.6.10 installation contains these files. Keep the DLLs and resource subfolders together.
+The repository excludes the runtime binaries. Before building, supply the WebView2 loader and the runtime folders for the modes you plan to use. A matching v0.6.11 installation contains these files. Keep the DLLs and resource subfolders together.
 
 | Project path | Required for |
 | --- | --- |
@@ -360,7 +367,7 @@ The repository excludes the runtime binaries. Before building, supply the WebVie
 .\target\release\Nexora.exe
 ```
 
-To package both optional engines, close the browser and run `.\build_installer.ps1 -SkipAppBuild` after the release build. The script stamps the icon and version resources and writes `dist/Nexora-Setup-v0.6.10.exe`.
+To package both optional engines, close the browser and run `.\build_installer.ps1 -SkipAppBuild` after the release build. The script stamps the icon and version resources and writes `dist/Nexora-Setup-v0.6.11.exe`.
 
 ## Tests and reproduction
 

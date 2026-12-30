@@ -9,6 +9,13 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.6.11] — Website performance and renderer recovery
+
+- Open site controls → Website performance for available page load timing, reported transfer size, resource counts, blocked requests and video counters. These are page-reported measurements, not a complete network trace.
+- Choose Rebuild this tab to recreate the current view after confirmation. The browser reopens the address and requests scroll restoration where supported. Unsaved page state and playback can be lost.
+
+**Validation pending.** This build has not been tested. Phase 1 benchmarks and functional testing are deferred to the final phase.
+
 ## [0.6.10] — Streaming and embedded media
 
 - Embedded players refresh their playback state after iframe navigation. The media bridge batches DOM cleanup and skips identical playback reports to reduce work on busy pages without redirecting clicks.

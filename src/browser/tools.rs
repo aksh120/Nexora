@@ -722,6 +722,8 @@ impl HostWindow {
              rows.push(format!("{} in {}{}",if issue.is_some(){"Retry address"}else{"Reopen address"},m.display_name(),if preferred{" · remembered"}else{""}));
            }
         }
+        rows.push("Website performance".into());
+        let inspector=rows.len();
         let heading=format!("{} · {}",(*ptr).engine_label(id),issue.unwrap_or(&origin));
         let choice=HostWindow::picker(hwnd,&heading,&rows, "\u{e774}", &["\u{e8a3}","\u{e71f}","\u{e777}","\u{e7f1}","\u{e774}","\u{e73d}","\u{e72e}"], &[3]);
         if !(*ptr)
@@ -730,6 +732,10 @@ impl HostWindow {
             .get_active_tab()
             .is_some_and(|t| t.id == id && t.url == url)
         {
+            return;
+        }
+        if choice==inspector {
+            Self::inspect_page(hwnd, ptr, id, &url);
             return;
         }
         if let Some(&mode)=options.get(choice.wrapping_sub(fallback)){
@@ -874,4 +880,87 @@ fn safe_handoff() {
         false,
         "https://a.test"
     ));
+}
+
+impl HostWindow {
+    unsafe fn inspect_page(hwnd: HWND, ptr: *mut WindowContext, id: usize, url: &str) {
+        use surface::Row;
+        let mut rows = vec![Row::new(0, "\u{e9d9}", "Website performance")];
+        {
+            let tabs = (*ptr).tab_manager.borrow();
+            let Some(tab) = tabs.get_tab(id) else { return };
+            rows.push(Row::new(0, "\u{e774}", (*ptr).engine_label(id)));
+            if let Some(issue) = tab.page_issue {
+                rows.push(Row::new(0, "\u{e7ba}", issue));
+            }
+            if let Some((ms, count, bytes)) = tab.page_metrics {
+                rows.push(Row::new(0, "\u{e916}", &format!("Load · {ms} ms")));
+                rows.push(Row::new(
+                    0,
+                    "\u{e896}",
+                    &format!("{count} resources · {} KiB reported", bytes / 1024),
+                ));
+            } else {
+                rows.push(Row::new(0, "\u{e916}", "Load metrics unavailable"));
+            }
+            if let Some((total, dropped, buffer)) = tab.playback {
+                rows.push(Row::new(
+                    0,
+                    "\u{e768}",
+                    &format!("Frames dropped · {dropped} of {total}"),
+                ));
+                rows.push(Row::new(0, "\u{e823}", &format!("Buffering · {buffer} ms")));
+            }
+            rows.push(Row::new(
+                0,
+                "\u{e73d}",
+                &format!("Blocked requests · {}", tab.blocked_count),
+            ));
+        }
+        rows.push(Row::new(1, "\u{e9d9}", "Open Task Manager").group());
+        rows.push(Row::new(2, "\u{e72c}", "Rebuild this tab…"));
+        let mut pt = POINT::default();
+        let _ = windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut pt);
+        match surface::popup(hwnd, pt, rows, 340, true) {
+            1 => Self::tasks(hwnd, ptr),
+            2 => {
+                if Self::choose(hwnd,"Reopen the current address in a fresh view? Unsaved changes and playback will be lost.",&["Rebuild tab".into(),"Cancel".into()])!=1{return}
+                if GetWindowLongPtrW(hwnd, GWLP_USERDATA) != ptr as isize {
+                    return;
+                }
+                let Some(engine) = (*ptr).webview.clone() else {
+                    return;
+                };
+                {
+                    let mut tabs = (*ptr).tab_manager.borrow_mut();
+                    if tabs.active_tab_id() != Some(id) {
+                        return;
+                    }
+                    let Some(tab) = tabs.get_tab_mut(id).filter(|t| t.url == url) else {
+                        return;
+                    };
+                    tab.pending_restore_scroll = Some(tab.scroll_position);
+                    tab.page_issue = None;
+                    tab.page_metrics = None;
+                    tab.playback = None;
+                    tab.preview_excerpt = None;
+                }
+                engine.close_tab_view(id);
+                let (left, top, w, h) = (*ptr).current_webview_rect();
+                Self::activate_tab(
+                    hwnd,
+                    &engine,
+                    id,
+                    RECT {
+                        left,
+                        top,
+                        right: left + w,
+                        bottom: top + h,
+                    },
+                );
+                let _ = InvalidateRect(hwnd, None, false);
+            }
+            _ => {}
+        }
+    }
 }

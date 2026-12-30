@@ -20,6 +20,17 @@
             send('page_excerpt', (p.textContent || '').slice(0, 180));
         }
     });
+    if (window === top) {
+        const reportLoad = () => setTimeout(() => {
+            const nav = performance.getEntriesByType?.('navigation')?.[0];
+            if (!nav?.loadEventEnd) return;
+            const resources = performance.getEntriesByType('resource');
+            const bytes = resources.reduce((total,r) => total + (r.transferSize || 0), nav.transferSize || 0);
+            send('page_metrics', [Math.round(nav.loadEventEnd),resources.length,bytes]);
+        }, 0);
+        if (document.readyState === 'complete') reportLoad();
+        else addEventListener('load', reportLoad, {once:true});
+    }
     const samples = new WeakMap(), playing = new Set(), children = new Map();
     let selected, active, pip = false, lastStats, lastPip;
     function publish() {
