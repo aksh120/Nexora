@@ -174,6 +174,9 @@ impl HostWindow {
     }
     pub(super) unsafe fn rail_action(h: HWND, p: *mut WindowContext, n: usize) {
         if (*p).media_sidebar && !(*p).private_window {return Self::media_action(h,p,n)}
+        Self::library_menu(h,p,n);
+    }
+    pub(super) unsafe fn library_menu(h:HWND,p:*mut WindowContext,n:usize){
         let input = |s: &str| {
             if let Some(c) = &(*p).chrome {
                 let _ = SetFocus(c.hwnd_omnibox);

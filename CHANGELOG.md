@@ -9,6 +9,13 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.9.5] — Reader view, translation and reading list
+
+- Open Shields → Reader, translation and reading list for a plain-text reading view with font, size, column width and paper controls. Close it to return to the original page. Reading list uses your local saved pages.
+- Translation asks before sending the HTTPS host and path to Google Translate in another tab. Query strings and fragments are removed. Use only on public pages. Dynamic content and signed-in pages may not translate.
+
+**Validation pending.** Untested Phase 4 prerelease. Functional testing and benchmarks are deferred to the final phase.
+
 ## [0.9.4] — Advanced download manager
 
 - In Downloads, filter by transfer status and filename or host, sort by size, name or recency and view estimated time remaining, known file sizes and the number of matching transfers.

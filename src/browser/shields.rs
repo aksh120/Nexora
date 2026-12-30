@@ -33,6 +33,7 @@ impl HostWindow {
         rows.push("Advanced filtering".into());
         rows.push("Cookie containers".into());
         rows.push("Secure DNS, HTTPS and grants".into());
+        rows.push("Reader, translation and reading list".into());
         // feature rows
         let action = Self::picker(
             h,
@@ -209,6 +210,95 @@ impl HostWindow {
                         }
                     }
                     _ => {}
+                }
+                return;
+            }
+            6 => {
+                let choice = Self::choose(
+                    h,
+                    "Reading tools",
+                    &[
+                        "Toggle reader view".into(),
+                        "Translate a public page…".into(),
+                        "Reading list".into(),
+                    ],
+                );
+                if choice == 3 {
+                    Self::library_menu(h, p, 11);
+                    return;
+                }
+                let Some((id, _)) = selected else {
+                    Self::choose(h, "Open a webpage first", &[]);
+                    return;
+                };
+                if page(p) != selected {
+                    return;
+                }
+                if choice == 1 {
+                    if let Some(engine) = (*p).webview.clone() {
+                        if engine
+                            .execute_script_tab(id, include_str!("reader.js"))
+                            .is_err()
+                        {
+                            Self::choose(h, "Reader unavailable for this page", &[]);
+                        }
+                    }
+                } else if choice == 2 {
+                    let Some(mut source) = (*p)
+                        .tab_manager
+                        .borrow()
+                        .get_tab(id)
+                        .and_then(|t| url::Url::parse(&t.url).ok())
+                    else {
+                        return;
+                    };
+                    if !source.username().is_empty()
+                        || source.password().is_some()
+                        || source.scheme() != "https"
+                        || !source
+                            .domain()
+                            .is_some_and(|d| d.contains('.') && !d.ends_with(".local"))
+                    {
+                        Self::choose(h, "Translation needs a public HTTPS address", &[]);
+                        return;
+                    }
+                    source.set_fragment(None);
+                    source.set_query(None);
+                    let languages = [
+                        ("English", "en"),
+                        ("Hindi", "hi"),
+                        ("Spanish", "es"),
+                        ("French", "fr"),
+                        ("German", "de"),
+                        ("Japanese", "ja"),
+                        ("Portuguese", "pt"),
+                        ("Arabic", "ar"),
+                        ("Chinese", "zh-CN"),
+                    ];
+                    let choices = languages
+                        .iter()
+                        .map(|(label, _)| label.to_string())
+                        .collect::<Vec<_>>();
+                    let n = Self::choose(h, "Send host and path to Google Translate?", &choices);
+                    if let Some((_, code)) = languages.get(n.wrapping_sub(1)) {
+                        if Self::choose(
+                            h,
+                            &tools::menu_text(source.as_str()),
+                            &["Send public URL".into(), "Cancel".into()],
+                        ) != 1
+                        {
+                            return;
+                        }
+                        if let Ok(mut dest) =
+                            url::Url::parse("https://translate.google.com/translate")
+                        {
+                            dest.query_pairs_mut()
+                                .append_pair("sl", "auto")
+                                .append_pair("tl", code)
+                                .append_pair("u", source.as_str());
+                            Self::open_tab_at(h, p, false, dest.to_string());
+                        }
+                    }
                 }
                 return;
             }
