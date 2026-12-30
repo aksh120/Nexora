@@ -652,12 +652,12 @@ impl BrowserChrome {
                 // 2. Vertical Left Tab Sidebar
                 if let Some(sidebar) = layout.vertical_sidebar_rect() {
                     if Self::hit_test_rect(x, y, sidebar) {
-                        if let Some(new_tab_rect) = layout.vertical_new_tab_button_rect(tabs.len()) {
+                        if let Some(new_tab_rect) = layout.vertical_new_tab_button_rect(tabs.iter().filter(|t|!t.hidden_in_strip()).count()) {
                             if Self::hit_test_rect(x, y, new_tab_rect) {
                                 return ChromeHitResult::NewTab;
                             }
                         }
-                        let vrects = layout.calculate_vertical_tab_rects(tabs.len());
+                        let vrects = layout.visible_vertical(tabs);
                         for (i, (tx, ty, tw, th)) in vrects.iter().enumerate() {
                             if i >= tabs.len() {
                                 break;
@@ -844,12 +844,13 @@ impl BrowserChrome {
 
             // 5. Render Tabs & New Tab Button (Horizontal Strip OR Vertical Left Sidebar)
             if is_vertical {
-                let vrects = layout.calculate_vertical_tab_rects(tabs.len());
+                let vrects = layout.visible_vertical(tabs);
                 for (i, tab) in tabs.iter().enumerate() {
                     if i >= vrects.len() {
                         break;
                     }
                     let (tx, ty, tw, th) = vrects[i];
+                    if tw==0 {continue;}
                     let is_active = Some(tab.id) == active_tab_id;
                     let is_hovered = self.hovered_item == ChromeHitResult::Tab(tab.id);
 
@@ -992,7 +993,7 @@ impl BrowserChrome {
                 }
 
                 // Vertical "+ New Tab" Button
-                if let Some(new_tab) = layout.vertical_new_tab_button_rect(tabs.len()) {
+                if let Some(new_tab) = layout.vertical_new_tab_button_rect(tabs.iter().filter(|t|!t.hidden_in_strip()).count()) {
                     let is_new_tab_hovered = self.hovered_item == ChromeHitResult::NewTab;
                     let nb_brush = if is_new_tab_hovered {
                         gdi.brush_hover

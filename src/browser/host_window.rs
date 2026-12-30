@@ -1014,6 +1014,10 @@ impl HostWindow {
                     let x = (lparam.0 & 0xffff) as i16 as i32;
                     let y = ((lparam.0 >> 16) & 0xffff) as i16 as i32;
 
+                    if (*ptr).layout.appearance.auto_hide && x<48 && matches!((*ptr).layout.orientation,crate::ui::TabOrientation::Vertical{collapsed:true}){
+                        (*ptr).layout.orientation=crate::ui::TabOrientation::Vertical{collapsed:false};
+                        (*ptr).relayout(hwnd,false);
+                    }
                     // Tab Drag and Drop handling
                     if let Some(from_idx) = (*ptr).drag_tab_idx {
                         let is_vertical = matches!((*ptr).layout.orientation, crate::ui::layout::TabOrientation::Vertical { .. });
@@ -1030,7 +1034,7 @@ impl HostWindow {
 
                             let mut insert_idx = from_idx;
                             if is_vertical {
-                                let vrects = (*ptr).layout.calculate_vertical_tab_rects(tabs.tabs().len());
+                                let vrects = (*ptr).layout.visible_vertical(tabs.tabs());
                                 for (i, (_tx, ty, _tw, th)) in vrects.iter().enumerate() {
                                     let mid = ty + th / 2;
                                     if y < mid {
@@ -1100,6 +1104,10 @@ impl HostWindow {
             }
             WM_MOUSELEAVE => {
                 if !ptr.is_null() {
+                    if (*ptr).layout.appearance.auto_hide && !(*ptr).is_dragging_tab && matches!((*ptr).layout.orientation,crate::ui::TabOrientation::Vertical{collapsed:false}){
+                        (*ptr).layout.orientation=crate::ui::TabOrientation::Vertical{collapsed:true};
+                        (*ptr).relayout(hwnd,false);
+                    }
                     if (*ptr).hovered_tab_id.is_some() {
                         tab_peek::hide(ptr);
                         let _ = KillTimer(hwnd, IDT_TAB_HOVER_PREVIEW);
@@ -1300,6 +1308,7 @@ impl HostWindow {
                                 if GetWindowLongPtrW(hwnd,GWLP_USERDATA)!=ptr as isize{return LRESULT(0)}
                                 match cmd {
                                     5027 => {let _=tools::palette::open(hwnd);}
+                                    5031 => Self::tab_layout(hwnd,ptr),
                                     5030 => Self::customize(hwnd,ptr),
                                     5028 => Self::open_tab_at(hwnd,ptr,(*ptr).private_window,"nexora://downloads".into()),
                                     IDM_NEW_TAB => {
@@ -1462,7 +1471,7 @@ impl HostWindow {
 
                         if let (Some(from), Some(to)) = (from_opt, to_opt) {
                             let mut tabs = (*ptr).tab_manager.borrow_mut();
-                            tabs.move_tab(from, to);
+                            tabs.move_tab(from, if to>from {to-1}else{to});
                             drop(tabs);
                         }
 
@@ -1501,6 +1510,17 @@ impl HostWindow {
             }
             WM_MOUSEWHEEL => {
                 if !ptr.is_null() {
+                    if (*ptr).layout.vertical_sidebar_width()>0 && wparam.0&8==0 {
+                        let mut pt=POINT{x:lparam.0 as i16 as i32,y:(lparam.0>>16) as i16 as i32};
+                        let _=windows::Win32::Graphics::Gdi::ScreenToClient(hwnd,&mut pt);
+                        if pt.x>=0 && pt.x<(*ptr).layout.vertical_sidebar_width(){
+                            let count=(*ptr).tab_manager.borrow().tabs().iter().filter(|t|!t.hidden_in_strip()).count();
+                            let slots=(((*ptr).layout.window_height-90)/40).max(1) as usize;
+                            let offset=(*ptr).layout.vertical_offset;
+                            (*ptr).layout.vertical_offset=(if (wparam.0>>16) as i16>0{offset.saturating_sub(2)}else{offset+2}).min(count.saturating_sub(slots));
+                            (*ptr).invalidate_chrome(hwnd);return LRESULT(0)
+                        }
+                    }
                     let ctrl_pressed = (GetKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000) != 0;
                     if ctrl_pressed {
                         let delta = ((wparam.0 >> 16) & 0xffff) as i16;
@@ -2430,6 +2450,7 @@ impl HostWindow {
             use surface::Row;
             let rows = vec![
                 Row::new(IDM_NEW_TAB, "\u{e710}", "New tab\tCtrl+T"),
+                Row::new(3013,"\u{e8f1}","Fold / expand site island"),
                 Row::new(3011, "\u{e70f}", "Rename tab…"),
                 Row::new(3012, "\u{e72e}", if (*ptr).tab_manager.borrow().get_tab(tab_id).is_some_and(|t|t.locked) {"Unlock tab"} else {"Lock tab"}),
                 Row::new(IDM_TAB_DUPLICATE, "\u{e8c8}", "Duplicate tab"),
@@ -2445,6 +2466,14 @@ impl HostWindow {
             ];
             match surface::popup(hwnd, pt, rows, 280, false) {
                 IDM_NEW_TAB => Self::action_open_tab(hwnd,ptr,false),
+                3013=>{
+                    let mut tabs=(*ptr).tab_manager.borrow_mut();
+                    if tabs.get_tab(tab_id).is_some_and(|t|t.island.is_none()){tabs.islands(true);}
+                    if let Some((id,fold))=tabs.get_tab(tab_id).and_then(|t|t.island.map(|id|(id,!t.island_folded))){
+                        for t in tabs.tabs_mut(){if t.island==Some(id){t.island_folded=fold;}}
+                    }
+                    drop(tabs);(*ptr).invalidate_chrome(hwnd);
+                }
                 3011 => {
                     if let Some(c)=&(*ptr).chrome{
                         let prefix=format!(":tabname {tab_id} ");

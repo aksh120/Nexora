@@ -83,3 +83,55 @@ impl HostWindow {
         }
     }
 }
+
+impl HostWindow {
+    pub(super) unsafe fn tab_layout(h: HWND, p: *mut WindowContext) {
+        use crate::ui::TabOrientation::*;
+        let n = Self::choose(
+            h,
+            "Tab layout",
+            &[
+                "Horizontal",
+                "Vertical · compact",
+                "Vertical · regular",
+                "Vertical · wide",
+                "Auto-hide vertical tabs",
+                "Group similar sites into islands",
+                "Dissolve site islands",
+            ]
+            .map(String::from),
+        );
+        if n == 0 {
+            return;
+        }
+        if n >= 6 {
+            (*p).tab_manager.borrow_mut().islands(n == 6);
+            (*p).layout.vertical_offset = 0;
+            (*p).invalidate_chrome(h);
+            return;
+        }
+        (*p).layout.vertical_offset = 0;
+        (*p).layout.orientation = if n == 1 {
+            Horizontal
+        } else {
+            Vertical { collapsed: n == 5 }
+        };
+        (*p).layout.appearance.auto_hide = n == 5;
+        (*p).layout.appearance.rail_width = match n {
+            2 => 180,
+            4 => 320,
+            _ => 240,
+        };
+        if !(*p).private_window {
+            if let Ok(paths) = crate::app::application::ApplicationPaths::resolve() {
+                let mut cfg =
+                    crate::app::config::NexoraConfig::load_or_default(&paths.app_data_dir);
+                cfg.vertical_tabs = n != 1;
+                cfg.vertical_tabs_collapsed = n == 5;
+                cfg.appearance = (*p).layout.appearance;
+                let _ = cfg.save(&paths.app_data_dir);
+            }
+        }
+        (*p).relayout(h, true);
+    }
+}

@@ -112,6 +112,7 @@ impl TabManager {
 
         Self::record_close(&mut self.recent,&self.tabs[index]);
         self.tabs.remove(index);
+        for t in &mut self.tabs{if t.island==Some(id){t.island=None;t.island_folded=false;}}
         log::info!("Closed tab #{}", id);
 
         if self.tabs.is_empty() {
@@ -354,6 +355,18 @@ impl TabManager {
     }
 
     // --- Drag and Drop Tab Reordering ---
+    pub fn islands(&mut self,on:bool) {
+        for t in &mut self.tabs { t.island=None;t.island_folded=false; }
+        if !on{return}
+        let key=|t:&Tab|if t.is_pinned || t.is_private || t.group.is_some(){None}else{
+            url::Url::parse(&t.url).ok().filter(|u|matches!(u.scheme(),"http"|"https")).and_then(|u|u.host_str().map(String::from))
+        };
+        let mut sites=std::collections::HashMap::new();
+        for (i,t) in self.tabs.iter().enumerate(){if let Some(site)=key(t){sites.entry(site).or_insert((i,t.id,0usize)).2+=1;}}
+        for t in &mut self.tabs{if let Some((_,id,n))=key(t).and_then(|k|sites.get(&k)){if *n>1{t.island=Some(*id);}}}
+        self.tabs.sort_by_key(|t|(!t.is_pinned,key(t).and_then(|k|sites.get(&k)).map(|v|v.0).unwrap_or(usize::MAX)));
+    }
+
     pub fn move_tab(&mut self, from_index: usize, to_index: usize) -> bool {
         if from_index >= self.tabs.len() || to_index >= self.tabs.len() || from_index == to_index {
             return false;

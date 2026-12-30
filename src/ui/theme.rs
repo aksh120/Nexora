@@ -166,6 +166,8 @@ mod tests {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct Appearance {
+    pub rail_width:i32,
+    pub auto_hide:bool,
     pub palette: u8,
     pub hidden: u8,
     pub reverse: bool,

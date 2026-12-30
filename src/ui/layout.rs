@@ -26,6 +26,7 @@ impl Default for TabOrientation {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BrowserLayout {
+    pub vertical_offset:usize,
     pub appearance: crate::ui::theme::Appearance,
     pub window_width: i32,
     pub window_height: i32,
@@ -35,6 +36,7 @@ pub struct BrowserLayout {
 impl BrowserLayout {
     pub fn new(width: i32, height: i32) -> Self {
         Self {
+            vertical_offset:0,
             appearance:Default::default(),
             window_width: width.max(400),
             window_height: height.max(200),
@@ -50,7 +52,7 @@ impl BrowserLayout {
     pub fn vertical_sidebar_width(&self) -> i32 {
         match self.orientation {
             TabOrientation::Horizontal => 0,
-            TabOrientation::Vertical { collapsed } => if collapsed { 48 } else { 240 },
+            TabOrientation::Vertical { collapsed } => if collapsed {48} else {let preferred=self.appearance.rail_width; (if preferred==0{240}else{preferred}).clamp(152,380).min((self.window_width-420).max(96))},
         }
     }
 
@@ -72,7 +74,7 @@ impl BrowserLayout {
         match self.orientation {
             TabOrientation::Horizontal => None,
             TabOrientation::Vertical { collapsed } => {
-                let w = if collapsed { 48 } else { 240 };
+                let w = if collapsed {48} else {let preferred=self.appearance.rail_width; (if preferred==0{240}else{preferred}).clamp(152,380).min((self.window_width-420).max(96))};
                 let y = TOOLBAR_HEIGHT;
                 let h = (self.window_height - TOOLBAR_HEIGHT).max(0);
                 Some((0, y, w, h))
@@ -102,7 +104,7 @@ impl BrowserLayout {
         match self.orientation {
             TabOrientation::Horizontal => (0, 0, self.window_width, TAB_BAR_HEIGHT),
             TabOrientation::Vertical { collapsed } => {
-                let w = if collapsed { 48 } else { 240 };
+                let w = if collapsed {48} else {let preferred=self.appearance.rail_width; (if preferred==0{240}else{preferred}).clamp(152,380).min((self.window_width-420).max(96))};
                 (0, 0, w, TOOLBAR_HEIGHT)
             }
         }
@@ -112,7 +114,7 @@ impl BrowserLayout {
         match self.orientation {
             TabOrientation::Horizontal => (0, TAB_BAR_HEIGHT, self.window_width, TOOLBAR_HEIGHT),
             TabOrientation::Vertical { collapsed } => {
-                let sidebar_w = if collapsed { 48 } else { 240 };
+                let sidebar_w = if collapsed {48} else {let preferred=self.appearance.rail_width; (if preferred==0{240}else{preferred}).clamp(152,380).min((self.window_width-420).max(96))};
                 (sidebar_w, 0, self.window_width - sidebar_w, TOOLBAR_HEIGHT)
             }
         }
@@ -125,7 +127,7 @@ impl BrowserLayout {
                 (0, TOP_CHROME_HEIGHT, self.window_width, h)
             }
             TabOrientation::Vertical { collapsed } => {
-                let sidebar_w = if collapsed { 48 } else { 240 };
+                let sidebar_w = if collapsed {48} else {let preferred=self.appearance.rail_width; (if preferred==0{240}else{preferred}).clamp(152,380).min((self.window_width-420).max(96))};
                 let x = sidebar_w;
                 let y = TOOLBAR_HEIGHT;
                 let w = (self.window_width - sidebar_w).max(0);
@@ -133,6 +135,21 @@ impl BrowserLayout {
                 (x, y, w, h)
             }
         }
+    }
+
+    pub fn visible_vertical(&self,tabs:&[Tab])->Vec<(i32,i32,i32,i32)>{
+        let rects=self.calculate_vertical_tab_rects(tabs.len());
+        let mut visible=rects.into_iter();
+        let mut i=0;
+        let offset=self.vertical_offset.min(tabs.iter().filter(|t|!t.hidden_in_strip()).count().saturating_sub(1));
+        tabs.iter().map(|t|{
+            if t.hidden_in_strip(){return (0,0,0,0)}
+            i+=1;
+            if i<=offset{return (0,0,0,0)}
+            let (x,y,w,h)=visible.next().unwrap_or_default();
+            
+            if y+h>self.window_height-45{(0,0,0,0)}else{(x,y,w,h)}
+        }).collect()
     }
 
     pub fn calculate_vertical_tab_rects(&self, tab_count: usize) -> Vec<(i32, i32, i32, i32)> {
@@ -196,7 +213,7 @@ impl BrowserLayout {
         if tabs.is_empty() {
             return Vec::new();
         }
-        let hidden=|tab:&Tab|tab.collapsed&&!tab.is_active()&&!tab.is_pinned;
+        let hidden=|tab:&Tab|tab.hidden_in_strip();
         let pinned_count = tabs.iter().filter(|t| t.is_pinned).count();
         let normal_count = tabs.iter().filter(|t|!t.is_pinned&&!hidden(t)).count();
 

@@ -25,6 +25,8 @@ pub struct HistoryEntry {
 #[derive(Debug, Clone)]
 pub struct Tab {
     pub id: usize,
+    pub island: Option<usize>,
+    pub island_folded:bool,
     pub alias: Option<String>,
     pub locked: bool,
     pub title: String,
@@ -88,6 +90,7 @@ impl Tab {
 
         Self {
             id,
+            island:None, island_folded:false,
             alias:None, locked:false,
             title: display_title.to_string(),
             url: url.to_string(),
@@ -288,8 +291,10 @@ impl Tab {
         Some((entry, departing_engine))
     }
 
+    pub fn hidden_in_strip(&self)->bool { (self.collapsed || self.island_folded && self.island!=Some(self.id)) && !self.is_active() && !self.is_pinned }
     pub fn strip_title(&self) -> String {
         let title=self.alias.as_ref().unwrap_or(&self.title);
+        let title=if self.island==Some(self.id){format!("{} {}",if self.island_folded{"▸"}else{"▾"},title)}else{title.clone()};
         let lock=if self.locked{"🔒 "}else{""};
         match self.group { Some(group) => format!("{lock}[{group}] {title}"), None => format!("{lock}{title}") }
     }

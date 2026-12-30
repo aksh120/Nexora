@@ -9,6 +9,13 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.7.4] — Vertical layouts and site islands
+
+- Tab layout offers three vertical widths, an auto-hide option, wheel scrolling and a return to horizontal tabs. Collapsed workspace rows no longer occupy space in the vertical list.
+- Group similar sites into islands gathers ungrouped regular tabs by hostname. Use the tab context menu to fold or expand an island. Pinned and active tabs stay visible. Dissolve islands removes these temporary groupings.
+
+**Validation pending.** This build has not been tested. Benchmarks and functional testing are deferred to the final phase.
+
 ## [0.7.3] — Tab previews, names and locks
 
 - Hover a regular tab for its title, site, activity and available text excerpt. The preview never takes focus. Tab dragging redraws browser controls only.
