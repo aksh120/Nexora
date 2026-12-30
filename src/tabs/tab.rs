@@ -45,6 +45,8 @@ pub struct Tab {
     pub media_active: bool,
     pub edited_form: bool,
     pub recent_returns: u8,
+    pub profile_origin:Option<(String,(u16,bool,bool),f64,bool)>,
+    pub profile_awake:bool,
     pub preserve_background_work: bool,
     pub collapsed: bool,
     pub group: Option<&'static str>,
@@ -109,6 +111,7 @@ impl Tab {
             media_active: false,
             edited_form: false,
             recent_returns: 0,
+            profile_origin:None,profile_awake:false,
             preserve_background_work: false,
             collapsed:false,
             group: None,
@@ -310,7 +313,7 @@ impl Tab {
 
     pub fn can_be_suspended(&self) -> bool {
         !self.is_active() && !self.is_playing_audio && !self.is_loading && !self.is_pinned
-            && !self.edited_form && !self.has_active_pip && !self.media_active && !self.preserve_background_work
+            && !self.edited_form && !self.has_active_pip && !self.media_active && !self.preserve_background_work && !self.profile_awake
     }
 
     pub fn toggle_mute(&mut self) -> bool {

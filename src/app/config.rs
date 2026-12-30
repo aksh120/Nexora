@@ -158,6 +158,8 @@ pub struct NexoraConfig {
     #[serde(default)]
     pub local_statistics:bool,
     #[serde(default)]
+    pub website_profiles:std::collections::BTreeMap<String,(u16,bool,bool)>,
+    #[serde(default)]
     pub dns_choice:u8,
     #[serde(default)]
     pub https_only:bool,
@@ -203,6 +205,7 @@ impl Default for NexoraConfig {
             ad_block_enabled: true,
             tracker_protection_enabled: true,
             setup_pending:false,local_statistics:false,
+            website_profiles:Default::default(),
             dns_choice:0,https_only:false,grant_hours:0,
             extended_rules:false,
             filter_exceptions: Default::default(),

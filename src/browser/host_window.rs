@@ -155,6 +155,7 @@ pub struct WindowContext {
     pub hovered_tab_id: Option<usize>,
     pub hover_timer_active: bool,
     pub bookmark_bar:Option<Vec<crate::storage::BookmarkEntry>>,
+    pub website_profiles:std::collections::BTreeMap<String,(u16,bool,bool)>,
     pub https_only:bool,
     pub extended_rules:bool,
     pub filter_exceptions: std::collections::BTreeSet<String>,
@@ -523,7 +524,7 @@ impl HostWindow {
                 preview_window: HWND::default(),
                 hovered_tab_id: None,
                 hover_timer_active: false,
-                bookmark_bar:None,https_only:app_cfg.https_only,extended_rules:app_cfg.extended_rules,filter_exceptions:app_cfg.filter_exceptions,site_modes: app_cfg.site_modes,
+                bookmark_bar:None,website_profiles:app_cfg.website_profiles,https_only:app_cfg.https_only,extended_rules:app_cfg.extended_rules,filter_exceptions:app_cfg.filter_exceptions,site_modes: app_cfg.site_modes,
                 streaming_engine_mode,
                 is_interactive_resizing: false,
                 last_resize_time: None,
@@ -1976,6 +1977,7 @@ impl HostWindow {
                     return LRESULT(0)
                 }
                 if !ptr.is_null() && wparam.0 == IDT_SUSPENSION_TIMER {
+                    Self::apply_profiles(ptr);
                     let mut tabs = (*ptr).tab_manager.borrow_mut();
                     if let Some(engine) = (*ptr).webview.as_ref() {
                         for tab in tabs.tabs_mut() {

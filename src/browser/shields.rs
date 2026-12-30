@@ -36,6 +36,7 @@ impl HostWindow {
         rows.push("Reader, translation and reading list".into());
         rows.push("Notes, highlights and screenshots".into());
         rows.push("Recommend an engine".into());
+        rows.push("Website profiles".into());
         // feature rows
         let action = Self::picker(
             h,
@@ -422,6 +423,67 @@ impl HostWindow {
                 }
                 return;
             }
+            9 => {
+                let Some((id, key)) = selected else {
+                    Self::choose(h, "Open a site to manage its profile", &[]);
+                    return;
+                };
+                let Some((zoom, muted)) = (*p)
+                    .tab_manager
+                    .borrow()
+                    .get_tab(id)
+                    .map(|t| (t.zoom_factor, t.is_muted))
+                else {
+                    return;
+                };
+                let saved = (*p).website_profiles.get(&key).copied();
+                let mut list = vec![
+                    format!(
+                        "Save current · {:.0}% · {}",
+                        zoom * 100.,
+                        if muted { "Muted" } else { "Sound on" }
+                    ),
+                    "Reading · 125% and mute".into(),
+                    "Focus · 100% and mute".into(),
+                    "Streaming · 100% and keep awake".into(),
+                    "Remove profile".into(),
+                    "Website engine".into(),
+                    "Permissions".into(),
+                ];
+                if let Some((z, m, a)) = saved {
+                    list.push(format!(
+                        "Saved {z}% · {} · {}",
+                        if m { "Mute" } else { "Sound on" },
+                        if a { "Awake" } else { "Normal sleep" }
+                    ))
+                }
+                let n = Self::choose(h, &tools::menu_text(&key), &list);
+                if page(p) != Some((id, key.clone())) {
+                    return;
+                }
+                let value = match n {
+                    1 => Some(((zoom * 100.).round() as u16, muted, false)),
+                    2 => Some((125, true, false)),
+                    3 => Some((100, true, false)),
+                    4 => Some((100, false, true)),
+                    5 => None,
+                    6 => return Self::engines(h, p),
+                    7 => return Self::permission_center(h, p),
+                    _ => return,
+                };
+                let mut profiles = (*p).website_profiles.clone();
+                if let Some(v) = value {
+                    profiles.insert(key.clone(), v);
+                } else {
+                    profiles.remove(&key);
+                }
+                if settings(h, |cfg| cfg.website_profiles = profiles.clone()) {
+                    (*p).website_profiles = profiles;
+                    Self::apply_profiles(p);
+                    Self::choose(h, "Profile saved · Regular tabs only", &[]);
+                }
+                return;
+            }
             // feature actions
             1 => {}
             _ => return,
@@ -496,6 +558,65 @@ impl HostWindow {
                 (*p).filter_exceptions.insert(origin);
             }
             Self::choose(h, "Saved. Reload the page to apply.", &[]);
+        }
+    }
+}
+
+impl HostWindow {
+    pub(super) unsafe fn apply_profiles(p: *mut WindowContext) {
+        if (*p).private_window {
+            return;
+        }
+        let Some(engine) = (*p).webview.clone() else {
+            return;
+        };
+        let mut changes = Vec::new();
+        {
+            let Ok(mut tabs) = (*p).tab_manager.try_borrow_mut() else {
+                return;
+            };
+            for tab in tabs.tabs_mut() {
+                if tab.is_private || tab.is_suspended() || tab.is_loading {
+                    continue;
+                }
+                if (*p).website_profiles.is_empty() && tab.profile_origin.is_none() {
+                    continue;
+                }
+                let key = filter_origin(&tab.url);
+                let next = key
+                    .as_ref()
+                    .and_then(|k| (*p).website_profiles.get(k))
+                    .copied();
+                if tab.profile_origin.as_ref().map(|v| (&v.0, v.1)) == key.as_ref().zip(next) {
+                    continue;
+                }
+                let mut changed = false;
+                if let Some((_, (z, m, _), old_z, old_m)) = tab.profile_origin.take() {
+                    if tab.is_muted == m {
+                        tab.is_muted = old_m
+                    }
+                    if (tab.zoom_factor - z as f64 / 100.).abs() < 0.001 {
+                        tab.set_zoom(old_z)
+                    }
+                    tab.profile_awake = false;
+                    changed = true;
+                }
+                if let (Some(origin), Some((zoom, mute, awake))) = (key, next) {
+                    tab.profile_origin =
+                        Some((origin, (zoom, mute, awake), tab.zoom_factor, tab.is_muted));
+                    tab.set_zoom(zoom.clamp(25, 500) as f64 / 100.);
+                    tab.is_muted = mute;
+                    tab.profile_awake = awake;
+                    changed = true;
+                }
+                if changed {
+                    changes.push((tab.id, tab.zoom_factor, tab.is_muted));
+                }
+            }
+        }
+        for (id, zoom, muted) in changes {
+            let _ = engine.set_tab_zoom(id, zoom);
+            engine.set_tab_muted(id, muted);
         }
     }
 }

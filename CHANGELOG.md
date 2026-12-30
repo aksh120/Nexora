@@ -9,6 +9,13 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.9.8] — Website browsing profiles
+
+- Open Website profiles under Nexora Shields and tools. Save current zoom and mute settings or choose Reading, Focus or Streaming. Streaming also protects tabs from ordinary suspension. Engine and permissions shortcuts are available here.
+- Profiles use exact origins and exclude private tabs. Changes apply immediately to loaded tabs in this window and on the next five-second maintenance pass after navigation. Audio can start before that pass.
+
+**Validation pending.** Untested Phase 4 prerelease. Functional testing and benchmarks are deferred to the final phase.
+
 ## [0.9.7] — Engine recommendations
 
 - Select Recommend an engine for a local suggestion based on renderer issues, media activity, known video hosts and the current frame sample. A drop rate of at least 5% over 300 or more frames prompts a compatibility suggestion.
