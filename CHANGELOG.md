@@ -9,6 +9,13 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.6.10] — Streaming and embedded media
+
+- Embedded players refresh their playback state after iframe navigation. The media bridge batches DOM cleanup and skips identical playback reports to reduce work on busy pages without redirecting clicks.
+- A grace period protects tabs during media transitions. Servo serializes background mute updates with direct user changes to reduce stale audio commands. Playback results remain unmeasured.
+
+**Validation pending.** This build has not been tested. Phase 1 benchmarks and functional testing are deferred to the final phase.
+
 ## [0.6.9] — Background rendering and CPU use
 
 - Standard applies the warm-view budget to eligible background controllers using native soft suspension. Media, pinned tabs, edited forms and active work keep their exemptions.

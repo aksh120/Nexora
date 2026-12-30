@@ -2027,7 +2027,11 @@ impl WebViewEngine {
                         if let Some(tab) = (*ptr).tab_manager.borrow_mut().get_tab_mut(tab_id) {
                             let active = payload.value.and_then(|v| v.as_bool()).unwrap_or(false);
                             if payload.action == "form_edited" { tab.edited_form = active; }
-                            else { tab.media_active = active; }
+                            else {
+                                // Give replacement sources and short buffering gaps a grace period.
+                                if tab.media_active && !active { tab.touch(); }
+                                tab.media_active = active;
+                            }
                         }
                     }
                 },

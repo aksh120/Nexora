@@ -27,8 +27,9 @@
             if (!p.isConnected || p.paused || p.ended || p.error) playing.delete(p);
         }
         if (!playing.has(selected)) selected = [...playing].pop();
-        for (const [child] of children) {
-            if (![...document.querySelectorAll('iframe,frame')].some(f => f.contentWindow === child)) children.delete(child);
+        if (children.size) {
+            const present = new Set(Array.from(document.querySelectorAll('iframe,frame'), f => f.contentWindow));
+            for (const child of children.keys()) if (!present.has(child)) children.delete(child);
         }
         const live = !!selected || children.size > 0;
         const state = samples.get(selected);
@@ -37,6 +38,10 @@
             (state.since === null ? 0 : performance.now()-state.since))] :
             (!selected && [...children.values()].pop()?.stats || null);
         const inPip = pip || [...children.values()].some(c => c.pip);
+        // Frame counters are newly allocated on each sample. Compare values so DOM
+        // churn cannot generate a flood of identical cross-frame or native messages.
+        if (active === live && lastPip === inPip && (lastStats === stats ||
+            (stats && lastStats && stats.every((v,i)=>v === lastStats[i])))) return;
         if (window !== parent) {
             // Forward numeric counters only. The parent validates the actual frame.
             parent.postMessage({nexoraMedia:1, live, stats, pip:inPip}, '*');
@@ -60,9 +65,26 @@
         } else children.delete(e.source);
         publish();
     });
+    let cleanup;
     new MutationObserver(records => {
-        if ((playing.size || children.size) && records.some(r => r.removedNodes.length)) publish();
+        if (!cleanup && (playing.size || children.size) && records.some(r => r.removedNodes.length)) {
+            cleanup = setTimeout(() => { cleanup = undefined; publish(); }, 180);
+        }
     }).observe(document,{childList:true,subtree:true});
+    // A navigating iframe can keep the same WindowProxy. Drop the old document's
+    // state and ask its replacement to report once, without touching player focus.
+    addEventListener('load', event => {
+        const frame = event.target;
+        if (!frame?.matches?.('iframe,frame') || !frame.contentWindow) return;
+        if (children.delete(frame.contentWindow)) publish();
+        frame.contentWindow.postMessage({nexoraMediaRefresh:1}, '*');
+    }, true);
+    addEventListener('message', event => {
+        if (window !== parent && event.source === parent && event.data?.nexoraMediaRefresh === 1) {
+            active = undefined;
+            publish();
+        }
+    });
     function sample({target:p,type}) {
         if (!(p instanceof HTMLMediaElement)) return;
         const now = performance.now();
@@ -97,5 +119,8 @@
         publish();
     }
     window.addEventListener('pageshow',scan);
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) scan();
+    });
     scan();
 })();

@@ -821,7 +821,11 @@ impl ServoBackend {
             // Always keep OS-level WASAPI mute in sync if enabled (silences new Shorts audio streams)
             let desired_muted = shared_bg.muted.load(Ordering::SeqCst);
             if desired_muted || desired_muted != last_mute_applied {
-                crate::media::audio_mute::set_process_audio_muted(pid, desired_muted);
+                if let Ok(_guard) = shared_bg.mute_writer.try_lock() {
+                    if !shared_bg.closed.load(Ordering::Acquire) && desired_muted==shared_bg.muted.load(Ordering::Acquire) {
+                        crate::media::audio_mute::set_process_audio_muted(pid, desired_muted);
+                    }
+                }
             }
 
             // Reconnect WebDriver session automatically if missing or dropped
@@ -932,21 +936,29 @@ impl ServoBackend {
                             *g = cur_url.clone();
                         }
                         if desired_muted {
+                            if let Ok(_guard) = shared_bg.mute_writer.try_lock() {
+                            if shared_bg.muted.load(Ordering::Acquire) {
                             let _ = wd_exec(
                                 wd_port,
                                 sess_id,
                                 &crate::media::audio_mute::mute_js_snippet(true),
                             );
+                            }
+                            }
                         }
                         if (cur_zoom - 1.0).abs() > 0.001 {
                             let _ = wd_exec(wd_port, sess_id, &zoom_js_snippet(cur_zoom));
                         }
                     } else if desired_muted != last_mute_applied {
+                        if let Ok(_guard) = shared_bg.mute_writer.try_lock() {
+                        if shared_bg.muted.load(Ordering::Acquire) == desired_muted {
                         let _ = wd_exec(
                             wd_port,
                             sess_id,
                             &crate::media::audio_mute::mute_js_snippet(desired_muted),
                         );
+                        }
+                        }
                     } else if (cur_zoom - last_zoom_applied).abs() > 0.001 {
                         let _ = wd_exec(wd_port, sess_id, &zoom_js_snippet(cur_zoom));
                     }
