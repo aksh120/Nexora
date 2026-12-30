@@ -800,8 +800,15 @@ impl ServoBackend {
             }
 
             let is_active = shared_bg.is_active.load(Ordering::Acquire);
-            let interval = monitor_interval(is_active, shared_bg.last_active_secs.load(Ordering::Acquire),
-                shared_bg.safe_idle_secs.load(Ordering::Acquire));
+            let hidden = shared_bg.last_active_secs.load(Ordering::Acquire);
+            let safe = shared_bg.safe_idle_secs.load(Ordering::Acquire);
+            let mut interval = monitor_interval(is_active, hidden, safe);
+            // Reduce expensive remote calls for established, idle background pages.
+            // A queued command or activation wakes the worker independently.
+            if !is_active && safe.saturating_sub(hidden) >= 120 && active_sess.is_some()
+                && !shared_bg.muted.load(Ordering::Acquire) {
+                interval = Duration::from_secs(60);
+            }
             let activated = is_active && !was_active;
             was_active = is_active;
             if !activated && !(active_sess.is_some() && shared_bg.queued()) && last_poll.elapsed() < interval {

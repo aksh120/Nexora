@@ -2017,7 +2017,7 @@ impl UltralightBackend {
                             st.last_paused_update.set(Instant::now());
                             (st.api.ul_update)(st.renderer);
                         }
-                        st.set_cadence(hwnd, 500);
+                        st.set_cadence(hwnd, if st.is_loading.get() { 500 } else { 1000 });
                         return LRESULT(0);
                     }
 
@@ -2045,7 +2045,7 @@ impl UltralightBackend {
                     if had_dirty || st.is_loading.get() {
                         st.bump_activity(hwnd);
                     } else if st.last_activity.get().elapsed() > Duration::from_millis(900) {
-                        st.set_cadence(hwnd, 100);
+                        st.set_cadence(hwnd, if st.last_activity.get().elapsed().as_secs() >= 15 { 200 } else { 100 });
                     }
                 }
                 LRESULT(0)

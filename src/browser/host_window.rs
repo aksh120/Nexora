@@ -1865,6 +1865,26 @@ impl HostWindow {
                         log::info!("MemoryGovernor: Reclaimed {} background tabs under memory pressure", reclaimed);
                         let _ = InvalidateRect(hwnd, None, false);
                     }
+                    // Standard can park excess controllers in place without reloading.
+                    // Use the same exclusions as the pressure sweep and keep recent views hot.
+                    if enabled && matches!((*ptr).webview.as_deref(), Some(BrowserEngine::WebView2(_))) {
+                        let (keep, idle) = tools::task_window::budget((*ptr).profile);
+                        let mut live = 0usize;
+                        let mut candidates = Vec::new();
+                        for tab in tabs.tabs().iter().filter(|t| !t.is_suspended()) {
+                            live += 1;
+                            if tab.can_be_suspended() && tab.last_accessed.elapsed().as_secs() >= idle
+                                && (tab.url.starts_with("https://") || tab.url.starts_with("http://")) {
+                                candidates.push((tab.last_accessed,tab.id));
+                            }
+                        }
+                        candidates.sort_unstable();
+                        for (_,id) in candidates.into_iter().take(live.saturating_sub(keep).min(2)) {
+                            if let Some(tab) = tabs.get_tab_mut(id) {
+                                if tab.suspend() { tab.suspension_reason=Some("Background view budget"); }
+                            }
+                        }
+                    }
                     let suspended = (*ptr).suspension_engine.sweep_and_suspend(&mut tabs);
                     if !suspended.is_empty() {
                         log::info!("SmartSuspension: Suspended {} idle tabs via background sweep", suspended.len());

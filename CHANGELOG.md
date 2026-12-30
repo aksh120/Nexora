@@ -9,6 +9,13 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.6.9] — Background rendering and CPU use
+
+- Standard applies the warm-view budget to eligible background controllers using native soft suspension. Media, pinned tabs, edited forms and active work keep their exemptions.
+- Ultralight slows hidden and long-idle viewport ticks. Servo checks long-idle background pages less often while retaining wakeups for activation and queued commands. No CPU reduction has been measured yet.
+
+**Validation pending.** This build has not been tested. Phase 1 benchmarks and functional testing are deferred to the final phase.
+
 ## [0.6.8] — Tab previews and restoration
 
 - The host paints a noninteractive restore card with the saved title and scroll position while the renderer is missing. Standard can also display a short, in-memory article excerpt captured on hide. No desktop screenshots are taken. Private tabs display only the status.
