@@ -34,6 +34,7 @@ impl HostWindow {
         rows.push("Cookie containers".into());
         rows.push("Secure DNS, HTTPS and grants".into());
         rows.push("Reader, translation and reading list".into());
+        rows.push("Notes, highlights and screenshots".into());
         // feature rows
         let action = Self::picker(
             h,
@@ -299,6 +300,45 @@ impl HostWindow {
                             Self::open_tab_at(h, p, false, dest.to_string());
                         }
                     }
+                }
+                return;
+            }
+            7 => {
+                match Self::choose(
+                    h,
+                    "Capture and annotate",
+                    &[
+                        "Local notes".into(),
+                        "Highlight text and comment".into(),
+                        "Capture area · Windows Snipping Tool".into(),
+                    ],
+                ) {
+                    1 => Self::library_menu(h, p, 10),
+                    2 => {
+                        if page(p) != selected {
+                            return;
+                        }
+                        if let (Some((id, _)), Some(engine)) = (selected, (*p).webview.clone()) {
+                            if engine
+                                .execute_script_tab(id, include_str!("annotations.js"))
+                                .is_err()
+                            {
+                                Self::choose(h, "Page annotations unavailable", &[]);
+                            }
+                        } else {
+                            Self::choose(h, "Open a website first", &[]);
+                        }
+                    }
+                    3 => {
+                        if std::process::Command::new("explorer.exe")
+                            .arg("ms-screenclip:")
+                            .spawn()
+                            .is_err()
+                        {
+                            Self::choose(h, "Use Windows + Shift + S to capture an area", &[]);
+                        }
+                    }
+                    _ => {}
                 }
                 return;
             }

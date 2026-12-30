@@ -9,6 +9,13 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.9.6] — Notes, annotations and screenshots
+
+- In Shields → Notes, highlights and screenshots, add local notes, highlight selected text in three colors and attach comments. Reopen the panel to jump to highlights or remove them.
+- Highlights live in the webpage, can be read by that site and disappear on reload. Keep sensitive text out of comments. Area capture opens Windows Snipping Tool and leaves selection and saving to you.
+
+**Validation pending.** Untested Phase 4 prerelease. Functional testing and benchmarks are deferred to the final phase.
+
 ## [0.9.5] — Reader view, translation and reading list
 
 - Open Shields → Reader, translation and reading list for a plain-text reading view with font, size, column width and paper controls. Close it to return to the original page. Reading list uses your local saved pages.
