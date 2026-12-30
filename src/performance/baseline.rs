@@ -199,6 +199,10 @@ impl BenchmarkFixtureServer {
                                         return;
                                     }
                                     "/clip.webm" => ("video/webm", SAMPLE_WEBM.to_vec()),
+                                    #[cfg(test)]
+                                    "/switch-green" => ("text/html", b"<!doctype html><title>First</title><body style='background:lime'></body>".to_vec()),
+                                    #[cfg(test)]
+                                    "/switch-blue" => ("text/html", b"<!doctype html><title>Second</title><body style='background:blue'></body>".to_vec()),
                                     "/article" => ("text/html; charset=utf-8", render_article_html().into_bytes()),
                                     "/video" | "/shorts/1" => ("text/html; charset=utf-8", render_video_html("Short 1", "/shorts/2").into_bytes()),
                                     "/shorts/2" => ("text/html; charset=utf-8", render_video_html("Short 2", "/shorts/1").into_bytes()),
@@ -1150,6 +1154,11 @@ mod tests {
     #[test]
     #[ignore = "requires an unobstructed Windows desktop"]
     fn toolbar_visible_switches() {
+        // Match the production host's DPI context before embedding cross-process HWNDs.
+        unsafe {
+            use windows::Win32::UI::HiDpi::{SetThreadDpiAwarenessContext,DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
+            SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        }
         use windows::Win32::Foundation::{LPARAM,WPARAM};
         use windows::Win32::Graphics::Gdi::{GetDC,GetPixel,ReleaseDC};
         use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW,GWLP_USERDATA,SendMessageW,WM_LBUTTONDOWN,WM_LBUTTONUP};
@@ -1159,7 +1168,7 @@ mod tests {
             _ => StreamingEngineMode::Standard,
         };
         let server=BenchmarkFixtureServer::start().unwrap();
-        let url=format!("{}/article",server.base_url);
+        let url=format!("{}/switch-green",server.base_url);
         let tabs=Rc::new(RefCell::new(TabManager::new()));
         let first=tabs.borrow_mut().create_tab(&url,None);
         let win=HostWindow::new("Nexora toolbar test",850,600,ThemePalette::dark(),&url,"Google",tabs.clone(),false,10,mode).unwrap();
@@ -1175,6 +1184,8 @@ mod tests {
             // at the matching screen coordinate after desktop composition.
             let mut p=windows::Win32::Foundation::POINT{x:250,y:250};
             assert!(windows::Win32::Graphics::Gdi::ClientToScreen(hwnd,&mut p).as_bool());
+            use windows::Win32::UI::WindowsAndMessaging::{WindowFromPoint,GetAncestor,GA_ROOT};
+            if GetAncestor(WindowFromPoint(p),GA_ROOT)!=hwnd { return u32::MAX; }
             let dc=GetDC(None);
             let color=GetPixel(dc,p.x,p.y).0;
             ReleaseDC(None,dc);
@@ -1186,20 +1197,36 @@ mod tests {
                 pump_messages_for(Duration::from_millis(5));
                 let value=pixel();
                 if value==expected {break;}
-                assert!(start.elapsed()<Duration::from_secs(5),"expected {expected:x}, got {value:x}");
+                if start.elapsed()>=Duration::from_secs(5) {
+                    unsafe {
+                        use windows::Win32::UI::WindowsAndMessaging::*;
+                        let mut pt=windows::Win32::Foundation::POINT{x:250,y:250};
+                        let _=windows::Win32::Graphics::Gdi::ClientToScreen(hwnd,&mut pt);
+                        let hit=WindowFromPoint(pt);
+                        let mut cls=[0u16;100];
+                        let n=GetClassNameW(hit,&mut cls);
+                        eprintln!("hit {hit:?} {:?}, pt {pt:?}",String::from_utf16_lossy(&cls[..n as usize]));
+                    }
+                    assert_ne!(value,u32::MAX,"fixture marker obscured or screen unavailable");
+                    let labels=tabs.borrow().tabs().iter().map(|t|(t.id,t.url.clone(),t.title.clone())).collect::<Vec<_>>();
+                    panic!("expected {expected:x}, got {value:x}, active {:?}, fixture tabs {labels:?}",tabs.borrow().active_tab_id());
+                }
             }
         };
         let markers=[0x00ff00,0xff0000];
-        let mark=|id,idx:usize| {
-            assert!(server.wait("ready-article",30).is_some());
-            let color=["lime","blue"][idx];
-            engine.execute_script_tab(id,&format!("document.body.innerHTML='<div style=\"position:fixed;top:0;left:0;width:100vw;height:100vh;z-index:9999;background:{color}\"></div>'")).unwrap();
-            wait_for(markers[idx]);
-        };
-        mark(first,0);
+        // Distinct fixture URLs keep the marker stable across renderer startup reloads.
+        assert!(server.wait("ready-switch-green",30).is_some());
+        // Raise the fixture only after the renderer has created its first surface.
+        unsafe {
+            use windows::Win32::UI::WindowsAndMessaging::*;
+            SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE).unwrap();
+        }
+        wait_for(markers[0]);
+        let url=format!("{}/switch-blue",server.base_url);
         let second=tabs.borrow_mut().create_tab(&url,None);
         engine.create_tab_view(second,&url,bounds,true).unwrap();
-        mark(second,1);
+        assert!(server.wait("ready-switch-blue",30).is_some());
+        wait_for(markers[1]);
         let mut timings=Vec::new();
         for i in 0..100 {
             let idx=i%2;

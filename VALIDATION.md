@@ -1,0 +1,11 @@
+# Windows release validation
+
+The desktop checks use isolated test profiles, local HTTP fixtures and the bundled engines on Windows x64. A failure blocks publishing that build. They do not certify every website, every graphics driver or live DRM services.
+
+For every 1.x release, run the regular Rust tests, the JavaScript media and idle checks, and three desktop cases in each mode. These cover local navigation, scroll restoration, media play and seek, 100 visible tab switches with screen markers, and saving settings from the page. Run each ignored desktop case in its own process. See scripts/engine_matrix.ps1 for the workload and iframe runner. Use the engine names standard, ultralight and servo with NEXORA_TEST_ENGINE.
+
+The 1.0.0 and 1.6.0 passes also cover onboarding, search, bookmarks, settings counts, filtering, player selection and repeated iframe controls in all three modes. Additional cases cover Standard navigation, cache clearing, downloads and popups, Option 1 media handoff, and the optional engine recovery suite.
+
+During pre-release work on 0.9.9, the Servo visibility check sometimes read the host background even when the title changed. A fresh run passed. The release retains a pixel assertion rather than treating title changes as evidence of presentation. Startup now rechecks window attachment after the control session starts. Intermittent failures on other desktops remain possible.
+
+Installers are extracted into isolated directories without registration or shortcuts and compared with the packaged browser. These checks do not alter the default installation or validate an in-place upgrade.

@@ -9,6 +9,13 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.0.0] — Stable Windows release
+
+- Added a second check for Servo window attachment during startup. Validate renderer ownership before embedding a child window. Standard remains the default, with Ultralight and Servo available as optional modes.
+- Expanded desktop checks for actual frame presentation, cache clearing from Settings, isolated media handoff and tab suspension grace periods. An intermittent Servo display issue was observed during development.
+
+[Desktop test scope](https://github.com/aksh120/Nexora/blob/v1.0.0/VALIDATION.md)
+
 ## [0.9.9] — Accessibility, security and stability review
 
 - [Phase 4 source review](https://github.com/aksh120/Nexora/blob/v0.9.9/PHASE4_REVIEW.md) documents the scope, changes and remaining checks. Improved keyboard focus, menu grouping and download status announcements.

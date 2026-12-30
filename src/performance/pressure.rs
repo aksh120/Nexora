@@ -257,9 +257,7 @@ mod tests {
         use crate::tabs::TabManager;
         let mut tabs = TabManager::new();
         let t_old = tabs.create_tab("https://oldest.example", Some("Oldest"));
-        std::thread::sleep(std::time::Duration::from_millis(20));
         let t_mru = tabs.create_tab("https://recent.example", Some("MRU"));
-        std::thread::sleep(std::time::Duration::from_millis(20));
         let t_active = tabs.create_tab("https://active.example", Some("Active"));
         tabs.switch_tab(t_active);
 
@@ -269,7 +267,12 @@ mod tests {
             auto_trim_working_set: false,
             max_tab_idle_seconds: 1,
         });
-        let _reclaimed = gov.check_and_reclaim(&mut tabs);
+        assert_eq!(gov.check_and_reclaim(&mut tabs), 0, "fresh tabs are protected");
+        let now = std::time::Instant::now();
+        let grace = tabs.tabs().iter().map(|t|t.idle_grace_secs()).max().unwrap();
+        tabs.get_tab_mut(t_old).unwrap().last_accessed = now - std::time::Duration::from_secs(grace+10);
+        tabs.get_tab_mut(t_mru).unwrap().last_accessed = now - std::time::Duration::from_secs(grace+1);
+        assert_eq!(gov.check_and_reclaim(&mut tabs), 1);
         assert!(tabs.get_tab(t_old).unwrap().is_suspended(), "oldest tab should suspend");
         assert!(!tabs.get_tab(t_mru).unwrap().is_suspended(), "MRU inactive tab must remain warm");
         assert!(!tabs.get_tab(t_active).unwrap().is_suspended(), "active tab must stay awake");

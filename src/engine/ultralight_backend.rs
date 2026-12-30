@@ -2407,9 +2407,10 @@ mod media_tests {
         window.set_webview(engine.clone());
         let BrowserEngine::Ultralight(ul) = engine.as_ref() else { panic!("expected Ultralight") };
         // A normal URL must also hand off if a web app inserts a player after load.
-        let url = std::env::var("NEXORA_TEST_VIDEO_PAGE").unwrap_or_else(|_| "https://www.youtube.com/shorts/IAoYXdXLgq4".into());
+        let fixture = crate::performance::baseline::BenchmarkFixtureServer::start().unwrap();
+        let url = std::env::var("NEXORA_TEST_VIDEO_PAGE").unwrap_or_else(|_| format!("{}/video",fixture.base_url));
         engine.navigate_tab(id, &url).unwrap();
-        let expected_title = std::env::var("NEXORA_TEST_VIDEO_TITLE").unwrap_or_else(|_| "YouTube".into());
+        let expected_title = std::env::var("NEXORA_TEST_VIDEO_TITLE").unwrap_or_else(|_| "Short 1".into());
         let deadline = Instant::now() + Duration::from_secs(50);
         loop {
             let mut msg = MSG::default();

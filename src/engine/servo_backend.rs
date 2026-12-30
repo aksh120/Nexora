@@ -766,6 +766,14 @@ impl ServoBackend {
             std::thread::sleep(Duration::from_millis(50));
         }
 
+        // The host may have processed the first attach message before set_webview.
+        let child = shared_bg.child_hwnd.load(Ordering::Acquire);
+        if child != 0 && !shared_bg.closed.load(Ordering::Acquire) {
+            let parent=unsafe { windows::Win32::UI::WindowsAndMessaging::GetParent(HWND(child as *mut _)) };
+            if parent.map(|h|h.0 as isize).ok()!=Some(container_raw) {
+                crate::browser::HostWindow::post_attach_child(parent_raw,child,tab_id);
+            }
+        }
         let mut last_url = String::new();
         let mut last_title = String::new();
         let mut last_wd_ok = Instant::now();
@@ -1040,6 +1048,9 @@ impl ServoBackend {
         }
         let child_hwnd = HWND(child_hwnd_raw as *mut _);
         unsafe {
+            let mut owner=0;
+            GetWindowThreadProcessId(child_hwnd,Some(&mut owner));
+            if owner==0 || !tabs.get(&tab_id).is_some_and(|entry|entry.shared.pid==owner){return}
             let mut style = GetWindowLongPtrW(child_hwnd, GWL_STYLE);
             let remove_flags = (WS_POPUP.0
                 | WS_CAPTION.0

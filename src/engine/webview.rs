@@ -2987,12 +2987,22 @@ mod tests {
         wait("latest navigation",&||view.active_tab_id()==Some(next) && view.get_title().unwrap()=="Fixture Root");
         assert!(!view.has_tab_view(stale));
         view.execute_script(r#"localStorage.setItem("keep","yes"); document.cookie="keep=yes";
-            window.cacheResult=ok=>document.title=ok?'cleared':'failed';
             indexedDB.open("keep",1).onsuccess = () => document.title="stored";"#).unwrap();
         wait("site data",&||view.get_title().unwrap()=="stored");
-        let page = view.tab_views.borrow()[&next].webview.clone();
-        WebViewEngine::handle_ipc_message(hwnd,next,Some(&page),r#"{"action":"clear_cache"}"#);
+        // Only the settings document may clear the cache. Keep the website open
+        // in a different tab to verify its cookies and databases survive.
+        let settings=tabs.borrow_mut().create_tab("nexora://settings",None);
+        view.activate(&engine,settings,bounds).unwrap();
+        wait("settings document",&||view.active_tab_id()==Some(settings) &&
+            view.get_title().unwrap_or_default().contains("Settings"));
+        view.execute_script(r#"window.cacheResult=ok=>document.title=ok?'cleared':'failed';
+            window.chrome.webview.postMessage(JSON.stringify({action:'clear_cache'}));"#).unwrap();
         wait("cache clear",&||view.get_title().unwrap()=="cleared");
+        view.close_tab_view(settings);
+        tabs.borrow_mut().close_tab(settings);
+        tabs.borrow_mut().switch_tab(next);
+        view.activate(&engine,next,bounds).unwrap();
+        wait("return to stored site",&||view.get_title().unwrap()=="stored");
         view.execute_script(r#"const db=indexedDB.open("keep",1); let missing=false;
             db.onupgradeneeded=()=>missing=true;
             db.onsuccess=()=>{if(!missing && localStorage.keep==="yes" && document.cookie.includes("keep=yes")) document.title="preserved"}"#).unwrap();
@@ -3149,49 +3159,59 @@ mod tests {
 
     #[test]
     fn test_settings_ipc_save_and_persist() {
-        let dummy_hwnd = HWND::default();
+        let tabs = std::rc::Rc::new(std::cell::RefCell::new(crate::tabs::TabManager::new()));
+        let settings = tabs.borrow_mut().create_tab("nexora://settings", Some("Settings"));
+        let external = tabs.borrow_mut().create_tab("https://example.org", None);
+        tabs.borrow_mut().switch_tab(settings);
+        let window = HostWindow::new("Settings IPC", 800, 600, crate::ui::theme::ThemePalette::dark(),
+            "nexora://settings", "Google", tabs, true, 10,
+            crate::app::config::StreamingEngineMode::Standard).unwrap();
+        let hwnd = window.hwnd();
         let msg = r#"{"action":"save_setting","key":"homepage","value":"https://duckduckgo.com"}"#;
-        WebViewEngine::handle_ipc_message(dummy_hwnd, 1, None, msg);
-
         let paths = crate::app::application::ApplicationPaths::resolve().expect("paths");
+        let before = crate::app::config::NexoraConfig::load_or_default(&paths.app_data_dir);
+        WebViewEngine::handle_ipc_message(hwnd, external, None, msg);
+        assert_eq!(crate::app::config::NexoraConfig::load_or_default(&paths.app_data_dir).homepage, before.homepage);
+        WebViewEngine::handle_ipc_message(hwnd, settings, None, msg);
         let config = crate::app::config::NexoraConfig::load_or_default(&paths.app_data_dir);
         assert_eq!(config.homepage, "https://duckduckgo.com");
 
         // Test theme setting
         let msg_theme = r#"{"action":"save_setting","key":"theme","value":"dark"}"#;
-        WebViewEngine::handle_ipc_message(dummy_hwnd, 1, None, msg_theme);
+        WebViewEngine::handle_ipc_message(hwnd, settings, None, msg_theme);
         let config2 = crate::app::config::NexoraConfig::load_or_default(&paths.app_data_dir);
         assert_eq!(config2.theme, crate::app::config::ThemeMode::Dark);
 
         // Test timeout setting
         let msg_timeout = r#"{"action":"save_setting","key":"suspension_timeout_minutes","value":25}"#;
-        WebViewEngine::handle_ipc_message(dummy_hwnd, 1, None, msg_timeout);
+        WebViewEngine::handle_ipc_message(hwnd, settings, None, msg_timeout);
         let config3 = crate::app::config::NexoraConfig::load_or_default(&paths.app_data_dir);
         assert_eq!(config3.suspension_timeout_minutes, 25);
 
         // Test streaming_engine_mode setting with ultralight
         let msg_streaming = r#"{"action":"save_setting","key":"streaming_engine_mode","value":"ultralight"}"#;
-        WebViewEngine::handle_ipc_message(dummy_hwnd, 1, None, msg_streaming);
+        WebViewEngine::handle_ipc_message(hwnd, settings, None, msg_streaming);
         let config4 = crate::app::config::NexoraConfig::load_or_default(&paths.app_data_dir);
         assert_eq!(config4.streaming_engine_mode, crate::app::config::StreamingEngineMode::Ultralight);
 
         // Test streaming_engine_mode setting with servo
         let msg_servo = r#"{"action":"save_setting","key":"streaming_engine_mode","value":"servo"}"#;
-        WebViewEngine::handle_ipc_message(dummy_hwnd, 1, None, msg_servo);
+        WebViewEngine::handle_ipc_message(hwnd, settings, None, msg_servo);
         let config5 = crate::app::config::NexoraConfig::load_or_default(&paths.app_data_dir);
         assert_eq!(config5.streaming_engine_mode, crate::app::config::StreamingEngineMode::Servo);
 
         // Test streaming_engine_mode setting back to standard
         let msg_std = r#"{"action":"save_setting","key":"streaming_engine_mode","value":"standard"}"#;
-        WebViewEngine::handle_ipc_message(dummy_hwnd, 1, None, msg_std);
+        WebViewEngine::handle_ipc_message(hwnd, settings, None, msg_std);
         let config6 = crate::app::config::NexoraConfig::load_or_default(&paths.app_data_dir);
         assert_eq!(config6.streaming_engine_mode, crate::app::config::StreamingEngineMode::Standard);
 
         // Reset to default
         let reset_msg = r#"{"action":"reset_defaults"}"#;
-        WebViewEngine::handle_ipc_message(dummy_hwnd, 1, None, reset_msg);
+        WebViewEngine::handle_ipc_message(hwnd, settings, None, reset_msg);
         let config_def = crate::app::config::NexoraConfig::load_or_default(&paths.app_data_dir);
         assert_eq!(config_def.homepage, "nexora://home");
         assert_eq!(config_def.suspension_timeout_minutes, 10);
+        unsafe {windows::Win32::UI::WindowsAndMessaging::DestroyWindow(hwnd).unwrap();}
     }
 }

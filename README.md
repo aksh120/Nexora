@@ -6,11 +6,11 @@
 
 **A Windows x64 browser built in Rust and Win32 with three rendering modes.**
 
-[![Release](https://img.shields.io/badge/release-v0.9.9-crimson.svg)](https://github.com/aksh120/Nexora/releases/tag/v0.9.9)
+[![Release](https://img.shields.io/badge/release-v1.0.0-crimson.svg)](https://github.com/aksh120/Nexora/releases/tag/v1.0.0)
 [![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078d4.svg)](#install-or-update)
 [![License](https://img.shields.io/badge/license-MIT-gray.svg)](LICENSE)
 
-[**Download v0.9.9 for Windows**](https://github.com/aksh120/Nexora/releases/download/v0.9.9/Nexora-Setup-v0.9.9.exe) · [Changelog](CHANGELOG.md) · [Benchmarks](#benchmarks) · [Build](#build-from-source) · [Roadmap](#roadmap)
+[**Download v1.0.0 for Windows**](https://github.com/aksh120/Nexora/releases/download/v1.0.0/Nexora-Setup-v1.0.0.exe) · [Changelog](CHANGELOG.md) · [Benchmarks](#benchmarks) · [Build](#build-from-source) · [Roadmap](#roadmap)
 
 </div>
 
@@ -18,20 +18,20 @@ Nexora combines a native tab bar, address bar and window controls with a choice 
 
 ## Install or update
 
-1. Download [Nexora-Setup-v0.9.9.exe](https://github.com/aksh120/Nexora/releases/download/v0.9.9/Nexora-Setup-v0.9.9.exe) from [GitHub Releases](https://github.com/aksh120/Nexora/releases). Setup includes both optional runtimes. Standard requires the Microsoft Edge WebView2 Runtime.
+1. Download [Nexora-Setup-v1.0.0.exe](https://github.com/aksh120/Nexora/releases/download/v1.0.0/Nexora-Setup-v1.0.0.exe) from [GitHub Releases](https://github.com/aksh120/Nexora/releases). Setup includes both optional runtimes. Standard requires the Microsoft Edge WebView2 Runtime.
 2. Close Nexora and run the installer. The default installation folder is `%LOCALAPPDATA%\Programs\Nexora`. If upgrading from v0.1.4 or earlier, use the downloaded installer directly and skip the old in-app updater.
 3. To switch engines, open `nexora://settings`, find **Browser Engine Architecture**, choose a mode and restart Nexora. The choice applies to the whole browser.
 
 <details>
-<summary>Verify the v0.9.9 installer with PowerShell</summary>
+<summary>Verify the v1.0.0 installer with PowerShell</summary>
 
 Run this in the folder containing the download.
 
 ```powershell
-(Get-FileHash .\Nexora-Setup-v0.9.9.exe -Algorithm SHA256).Hash
+(Get-FileHash .\Nexora-Setup-v1.0.0.exe -Algorithm SHA256).Hash
 ```
 
-Compare the output with the SHA-256 in the [release notes](https://github.com/aksh120/Nexora/releases/tag/v0.9.9).
+Compare the output with the SHA-256 in the [release notes](https://github.com/aksh120/Nexora/releases/tag/v1.0.0).
 
 </details>
 
@@ -45,7 +45,14 @@ Compare the output with the SHA-256 in the [release notes](https://github.com/ak
 
 The Rust host manages the Win32 interface, tab state, bookmarks, history and session recovery. SQLite stores browsing records. Nexora can release inactive views and recreate them when selected. A reloaded page may lose unsaved state.
 
-## What changed in v0.9.9 — Accessibility, security and stability review
+## What changed in v1.0.0 — Stable Windows release
+
+- Added a second check for Servo window attachment during startup. Validate renderer ownership before embedding a child window. Standard remains the default, with Ultralight and Servo available as optional modes.
+- Expanded desktop checks for actual frame presentation, cache clearing from Settings, isolated media handoff and tab suspension grace periods. An intermittent Servo display issue was observed during development.
+
+[Desktop test scope](https://github.com/aksh120/Nexora/blob/v1.0.0/VALIDATION.md)
+
+## Previous release (0.9.9) — Accessibility, security and stability review
 
 - [Phase 4 source review](https://github.com/aksh120/Nexora/blob/v0.9.9/PHASE4_REVIEW.md) documents the scope, changes and remaining checks. Improved keyboard focus, menu grouping and download status announcements.
 - Preserve container identity on restart, restrict settings operations to settings tabs, retire the unused file-opening message and keep only the source origin for public download metadata. Website zoom profiles take priority on Standard page restore.
@@ -535,10 +542,10 @@ Use Windows x64, PowerShell, Git and a current stable Rust toolchain with Cargo.
 ```powershell
 git clone https://github.com/aksh120/Nexora.git
 Set-Location Nexora
-git switch --detach v0.9.9
+git switch --detach v1.0.0
 ```
 
-The repository excludes the runtime binaries. Before building, supply the WebView2 loader and the runtime folders for the modes you plan to use. A matching v0.9.9 installation contains these files. Keep the DLLs and resource subfolders together.
+The repository excludes the runtime binaries. Before building, supply the WebView2 loader and the runtime folders for the modes you plan to use. A matching v1.0.0 installation contains these files. Keep the DLLs and resource subfolders together.
 
 | Project path | Required for |
 | --- | --- |
@@ -598,7 +605,8 @@ These are **proposed milestones**. Release scope depends on testing.
 | Version | Focus |
 | --- | --- |
 | **Phases 2 and 3** | Interface and media builds through 0.8.5 are available as prereleases. |
-| **Phase 4** | Privacy and browsing tools through v0.9.9. Final testing is pending. |
+| **Phase 4** | Privacy and browsing tools through v0.9.9. |
+| **Phase 5** | Stable releases through v1.0.0. |
 | **Native Servo** | Reassess when one native candidate passes all four checks above. |
 
 ## License
