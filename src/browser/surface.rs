@@ -437,3 +437,66 @@ fn nested_menu_preserves_commands_and_checks() {
         let _ = DeleteObject(brush);
     }
 }
+
+pub(super) unsafe fn restore_card(
+    dc: HDC,
+    area: RECT,
+    tab: &crate::tabs::tab::Tab,
+    pending: bool,
+    dark: bool,
+) {
+    let c = colors(dark);
+    let width = (area.right - area.left - 40).min(500);
+    if width < 100 || area.bottom - area.top < 140 {
+        return;
+    }
+    let x = (area.left + area.right - width) / 2;
+    let y = (area.top + area.bottom) / 2 - 57;
+    let label = if pending {
+        "Restoring tab…"
+    } else {
+        "Page unavailable. Press Ctrl+R to retry."
+    };
+    text(
+        dc,
+        rect(x, y, width, 24),
+        label,
+        c.accent,
+        14,
+        600,
+        DT_CENTER,
+    );
+    if tab.is_private {
+        return;
+    }
+    text(
+        dc,
+        rect(x, y + 28, width, 32),
+        &tab.title,
+        c.text,
+        20,
+        600,
+        DT_CENTER,
+    );
+    if let Some(excerpt) = tab.preview_excerpt.as_deref().filter(|_| pending) {
+        text(
+            dc,
+            rect(x, y + 70, width, 48),
+            excerpt,
+            c.muted,
+            14,
+            400,
+            DT_WORDBREAK,
+        );
+    } else if tab.scroll_position.1 > 0 && pending {
+        text(
+            dc,
+            rect(x, y + 70, width, 22),
+            &format!("Saved position · {} px", tab.scroll_position.1),
+            c.muted,
+            13,
+            400,
+            DT_CENTER,
+        );
+    }
+}

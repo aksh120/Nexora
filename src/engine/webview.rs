@@ -264,6 +264,7 @@ impl WebViewEngine {
         let url = tabs.borrow().get_tab(tab_id).map(|t|t.url.clone())
             .ok_or_else(|| NexoraError::Navigation("Tab closed".into()))?;
         self.pending.borrow_mut().insert(tab_id,url);
+        unsafe { let _ = windows::Win32::Graphics::Gdi::UpdateWindow(hwnd); }
         tabs.borrow_mut().set_loading(tab_id,true);
         unsafe { (*ptr).start_loader_timer(hwnd); }
         let weak = std::rc::Rc::downgrade(owner);
@@ -1290,6 +1291,7 @@ impl WebViewEngine {
                     if !ptr.is_null() {
                         if let Some(t) = (*ptr).tab_manager.borrow_mut().get_tab_mut(tab_id) {
                             t.playback = None;
+                            t.preview_excerpt = None;
                             t.edited_form = false;
                             t.media_active = false;
                             t.set_active_pip(false);
@@ -1903,7 +1905,7 @@ impl WebViewEngine {
                         let source = take_pwstr(source);
                         if source != "about:blank" && !source.starts_with("data:text/html") {
                             let data = serde_json::from_str::<serde_json::Value>(&msg_str).unwrap_or_default();
-                            if !matches!(data["action"].as_str(),Some("form_edited"|"media_active"|"playback"|"pip_state"|"dismiss_update")) {
+                            if !matches!(data["action"].as_str(),Some("page_excerpt"|"form_edited"|"media_active"|"playback"|"pip_state"|"dismiss_update")) {
                                 return Ok(());
                             }
                         }
@@ -2005,6 +2007,18 @@ impl WebViewEngine {
                     let script = format!("window.updateTransfers?.({})",serde_json::to_string(&rows).unwrap());
                     let js = windows::core::HSTRING::from(script.as_str());
                     let _ = s.ExecuteScript(PCWSTR(js.as_ptr()),None);
+                },
+                "page_excerpt" => unsafe {
+                    use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW,GWLP_USERDATA};
+                    let ptr = GetWindowLongPtrW(hwnd,GWLP_USERDATA) as *mut crate::browser::host_window::WindowContext;
+                    if !ptr.is_null() && !(*ptr).private_window {
+                        if let Ok(mut tabs) = (*ptr).tab_manager.try_borrow_mut() {
+                            if let Some(tab) = tabs.get_tab_mut(tab_id).filter(|t| !t.is_private && !t.is_active() && !t.edited_form) {
+                                tab.preview_excerpt = payload.value.as_ref().and_then(|v|v.as_str())
+                                    .map(|s|s.chars().filter(|c| !c.is_control()).take(180).collect());
+                            }
+                        }
+                    }
                 },
                 "form_edited" | "media_active" => unsafe {
                     let ptr = windows::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(hwnd,

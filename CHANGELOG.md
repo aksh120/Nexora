@@ -9,6 +9,13 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.6.8] — Tab previews and restoration
+
+- The host paints a noninteractive restore card with the saved title and scroll position while the renderer is missing. Standard can also display a short, in-memory article excerpt captured on hide. No desktop screenshots are taken. Private tabs display only the status.
+- Reselecting the current live tab skips redundant switching. Preview availability depends on how quickly the engine attaches its own window.
+
+**Validation pending.** This build has not been tested. Phase 1 benchmarks and functional testing are deferred to the final phase.
+
 ## [0.6.7] — Adaptive memory and tab sleep
 
 - Warm tab budgets now scale with available RAM. Idle time starts when a tab leaves the foreground. Frequently revisited tabs earn up to three minutes of protection, and pressure sweeps release at most two candidates at a time.

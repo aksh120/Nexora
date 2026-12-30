@@ -863,17 +863,15 @@ impl HostWindow {
                     if page.right > page.left && page.bottom > page.top {
                         let brush = CreateSolidBrush(ctx.theme.window_bg);
                         windows::Win32::Graphics::Gdi::FillRect(hdc, &page, brush);
-                        if let Some(BrowserEngine::WebView2(view)) = ctx.webview.as_deref() {
-                            if let Ok(tabs) = ctx.tab_manager.try_borrow() {
-                                if let Some(id) = tabs.active_tab_id().filter(|id| !view.has_tab_view(*id)) {
-                                    use windows::Win32::Graphics::Gdi::*;
-                                    let message = if view.is_pending(id) { "Loading page..." } else { "Page unavailable. Press Ctrl+R to retry." };
-                                    let mut text: Vec<u16> = message.encode_utf16().collect();
-                                    let (_, _, w, h) = ctx.current_webview_rect();
-                                    let mut area = RECT { left, top, right: left+w, bottom: top+h };
-                                    SetBkMode(hdc, TRANSPARENT);
-                                    SetTextColor(hdc, windows::Win32::Foundation::COLORREF(0x888888));
-                                    DrawTextW(hdc, &mut text, &mut area, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                        if let (Some(engine),Ok(tabs)) = (ctx.webview.as_deref(),ctx.tab_manager.try_borrow()) {
+                            if let Some(tab) = tabs.get_active_tab() {
+                                if !engine.has_tab_view(tab.id) {
+                                    let pending = match engine {
+                                        BrowserEngine::WebView2(view) => view.is_pending(tab.id),
+                                        _ => tab.page_issue.is_none(),
+                                    };
+                                    let (_,_,w,h)=ctx.current_webview_rect();
+                                    surface::restore_card(hdc, surface::rect(left,top,w,h), tab, pending, ctx.theme.is_dark);
                                 }
                             }
                         }

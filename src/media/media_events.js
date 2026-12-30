@@ -12,6 +12,14 @@
         };
         addEventListener('input', edited, true);
     }
+    // Take a small, text-only snapshot of an article when it leaves the screen.
+    if (window === top) addEventListener('visibilitychange', () => {
+        if (!document.hidden || !/^https?:$/.test(location.protocol)) return;
+        const p = document.querySelector('article p,main p');
+        if (p && !p.isContentEditable && !p.closest('form,[hidden],[aria-hidden="true"]')) {
+            send('page_excerpt', (p.textContent || '').slice(0, 180));
+        }
+    });
     const samples = new WeakMap(), playing = new Set(), children = new Map();
     let selected, active, pip = false, lastStats, lastPip;
     function publish() {

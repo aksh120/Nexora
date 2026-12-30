@@ -56,6 +56,7 @@ impl HostWindow {
 impl HostWindow {
     pub(crate) unsafe fn select_tab(hwnd: HWND, ptr: *mut WindowContext, id: usize) {
         let mut tabs = (*ptr).tab_manager.borrow_mut();
+        if tabs.active_tab_id()==Some(id) && (*ptr).webview.as_ref().is_some_and(|e|e.has_tab_view(id)) { return; }
         let was_suspended = tabs.get_tab(id).map(|t| t.is_suspended()).unwrap_or(false);
         if tabs.switch_tab(id) {
             if let Some(active) = tabs.get_active_tab() {
@@ -66,9 +67,7 @@ impl HostWindow {
                 drop(tabs);
                 if was_suspended {
                     log::info!(
-                        "Waking suspended/lazy tab #{} and navigating to {}",
-                        id,
-                        url
+                        "Waking suspended/lazy tab #{}", id
                     );
                 }
 
