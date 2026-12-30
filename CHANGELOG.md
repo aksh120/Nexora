@@ -9,6 +9,13 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.9.0] — Nexora Shields
+
+- Open the browser menu → Nexora Shields and tools → Site controls for filtering status, the current tab’s blocked count and window totals by category. Add or remove an exact-origin exception and reload to apply it.
+- Network filtering requires Standard. The menu keeps private windows out of persistent site controls.
+
+**Validation pending.** Untested Phase 4 prerelease. Functional testing and benchmarks are deferred to the final phase.
+
 ## [0.8.5] — Media sidebar and playback recovery
 
 - Open Media sidebar from the browser menu or tools rail. Switch regular web tabs by title, play, pause, mute or open player tools. Playing tabs appear first, with paging for longer lists.
