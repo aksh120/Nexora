@@ -9,6 +9,13 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.9.2] — Cookie containers and automatic cleanup
+
+- Send the active address to Work, Personal or Temporary from Nexora Shields and tools. Each container uses its own process, cookies, browser data and tab labels. A running container receives subsequent links in its existing engine.
+- Temporary sessions get a fresh data directory. Nexora attempts cleanup on normal exit and retries leftover files on the next Temporary launch. Files saved outside the profile, including downloads, remain. Engine handoff inside containers is disabled.
+
+**Validation pending.** Untested Phase 4 prerelease. Functional testing and benchmarks are deferred to the final phase.
+
 ## [0.9.1] — Advanced ad and tracker blocking
 
 - In Nexora Shields and tools → Advanced filtering, turn on extra ad exchange and behavioral tracking rules for Standard. Review up to ten recent blocked hostnames and categories per regular tab. No paths or query strings are kept in this list.

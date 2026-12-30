@@ -5,6 +5,36 @@ use crate::app::config::NexoraConfig;
 use crate::core::error::{NexoraError, Result};
 
 use crate::app::config::StreamingEngineMode as Mode;
+pub fn container()->Option<&'static str>{
+    match std::env::args().nth(1).as_deref(){
+        Some("--work")=>Some("Work"),
+        Some("--personal")=>Some("Personal"),
+        Some("--temporary")=>Some("Temporary"),
+        _=>None
+    }
+}
+
+fn temporary_id()->&'static str{
+    static ID:std::sync::OnceLock<String>=std::sync::OnceLock::new();
+    ID.get_or_init(||format!("session-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos()))
+}
+
+// Only remove generated session directories from the dedicated temporary profile root.
+fn clean_sessions(parent:&std::path::Path,all:bool){
+    use std::os::windows::fs::MetadataExt;
+    if parent.symlink_metadata().map_or(true,|m|m.file_attributes()&0x400!=0){return}
+    let Ok(entries)=parent.read_dir() else{return};
+    for entry in entries.flatten(){
+        let name=entry.file_name();
+        let Some(s)=name.to_str() else{continue};
+        let Some((pid,time))=s.strip_prefix("session-").and_then(|v|v.split_once('-')) else{continue};
+        if pid.parse::<u32>().is_err() || time.parse::<u128>().is_err() || (all == (s==temporary_id())){continue}
+        if entry.path().symlink_metadata().is_ok_and(|m|m.is_dir() && m.file_attributes()&0x400==0){
+            let _=std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
 pub fn site_mode() -> Option<Mode> {
     match std::env::args().nth(1).as_deref() {
         Some("--site-standard") => Some(Mode::Standard),
@@ -16,6 +46,12 @@ pub fn site_mode() -> Option<Mode> {
 
 pub fn window_class() -> windows::core::PCWSTR {
     use windows::core::w;
+    match container(){
+        Some("Work")=>return w!("NexoraWorkContainer"),
+        Some("Personal")=>return w!("NexoraPersonalContainer"),
+        Some("Temporary")=>return w!("NexoraTemporaryContainer"),
+        _=>{}
+    }
     match site_mode() {
         None => w!("NexoraBrowserHostWindowClass"),
         Some(Mode::Standard) => w!("NexoraStandardSiteWindow"),
@@ -54,6 +90,15 @@ impl ApplicationPaths {
             let profile = format!("Site-{mode:?}");
             (app_data_dir.join(&profile),engine_data_dir.join(profile))
         } else { (app_data_dir,engine_data_dir) };
+        let (app_data_dir,engine_data_dir)=if let Some(name)=container(){
+            let folder=format!("Container-{name}");
+            let mut a=app_data_dir.join(&folder);
+            let mut b=engine_data_dir.join(&folder);
+            if name=="Temporary"{
+                a.push(temporary_id());b.push(temporary_id());
+            }
+            (a,b)
+        }else{(app_data_dir,engine_data_dir)};
         let data_dir = app_data_dir.join("Data");
         let logs_dir = app_data_dir.join("Logs");
 
@@ -124,6 +169,14 @@ impl Application {
         let single_instance_handle = Self::acquire_single_instance_lock()?;
         let paths = ApplicationPaths::resolve()?;
 
+        if container()==Some("Temporary"){
+            for path in [&paths.app_data_dir,&paths.engine_data_dir]{
+                if let Some(parent)=path.parent(){clean_sessions(parent,true)}
+                std::fs::create_dir_all(path)?;
+            }
+            std::fs::create_dir_all(&paths.data_dir)?;
+            std::fs::create_dir_all(&paths.logs_dir)?;
+        }
         // Initialize core logging
         crate::core::logging::NexoraLogger::init(&paths.logs_dir, if std::env::var_os("NEXORA_DEBUG").is_some() { log::LevelFilter::Debug } else { log::LevelFilter::Warn })?;
 
@@ -163,6 +216,11 @@ impl Application {
         let mut config = NexoraConfig::load_or_default(&paths.app_data_dir);
         crate::diagnostics::stats::enable(config.local_statistics);
         if let Some(mode) = site_mode() {config.streaming_engine_mode = mode;}
+        if container().is_some(){
+            config.streaming_engine_mode=match std::env::args().nth(2).as_deref(){
+                Some("ultralight")=>Mode::Ultralight,Some("servo")=>Mode::Servo,_=>Mode::Standard
+            };
+        }
 
         Ok(Self {
             paths,
@@ -178,7 +236,7 @@ impl Application {
             use windows::Win32::System::Threading::CreateMutexW;
 
             unsafe {
-                let name = windows::core::HSTRING::from(format!("Local\\NexoraBrowserSingleInstanceMutex{}",site_mode().map(|m|format!("{m:?}")).unwrap_or_default()));
+                let name = windows::core::HSTRING::from(format!("Local\\NexoraBrowserSingleInstanceMutex{}",container().map(str::to_owned).or_else(||site_mode().map(|m|format!("{m:?}"))).unwrap_or_default()));
                 let mutex_name = windows::core::PCWSTR(name.as_ptr());
                 let handle = CreateMutexW(None, true, mutex_name)
                     .map_err(|e| NexoraError::Win32(format!("Failed to create single-instance mutex: {}", e)))?;
@@ -208,6 +266,11 @@ impl Application {
 
 impl Drop for Application {
     fn drop(&mut self) {
+        if container()==Some("Temporary"){
+            for path in [&self.paths.app_data_dir,&self.paths.engine_data_dir]{
+                if let Some(parent)=path.parent(){clean_sessions(parent,false)}
+            }
+        }
         log::info!("Nexora Application is shutting down cleanly.");
         if let Some(handle) = self._single_instance_handle.take() {
             #[cfg(windows)]

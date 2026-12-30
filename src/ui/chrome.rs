@@ -693,7 +693,10 @@ impl BrowserChrome {
     }
 
     fn tab_label(tab:&Tab)->String {
-        if !tab.is_private {return tab.strip_title()}
+        if !tab.is_private {
+            if let Some(name)=crate::app::application::container(){return format!("{name} · {}",tab.strip_title())}
+            return tab.strip_title()
+        }
         if matches!(tab.url.trim_end_matches('/'),"nexora://home"|"nexora://newtab"){return "Private · New tab".into()}
         format!("Private · {}",tab.strip_title().trim_start_matches("Private - "))
     }

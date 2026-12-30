@@ -353,6 +353,7 @@ impl HostWindow {
         Self::handoff(hwnd,ptr,url,mode,true)
     }
     unsafe fn handoff(hwnd:HWND,ptr:*mut WindowContext,url:&str,mode:Mode,stay:bool)->bool{
+        if crate::app::application::container().is_some(){Self::choose(hwnd,"Engine handoff is disabled inside a container",&[]);return false}
         if !eligible((*ptr).streaming_engine_mode,mode,(*ptr).tab_manager.borrow().get_active_tab().is_none_or(|t|t.is_private),url){return false}
         let heading=format!("{} · Separate profile. Only the URL is sent. Cookies and forms stay here.",site_key(url).unwrap().chars().take(64).collect::<String>());
         let answer=HostWindow::picker(hwnd,&heading,&[format!("Open in {}",mode.display_name()),if stay{"Open here instead"}else{"Keep current page"}.into(),"Cancel".into()], "\u{e774}", &["\u{e8a7}","\u{e8a5}","\u{e711}"], &[]);

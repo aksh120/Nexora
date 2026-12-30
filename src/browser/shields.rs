@@ -31,6 +31,7 @@ impl HostWindow {
         let enabled = (&(*p).adblock_engine).enabled;
         let mut rows = vec!["Site controls".to_string(), "Website permissions".into()];
         rows.push("Advanced filtering".into());
+        rows.push("Cookie containers".into());
         // feature rows
         let action = Self::picker(
             h,
@@ -76,6 +77,51 @@ impl HostWindow {
                             &[],
                         );
                     }
+                }
+                return;
+            }
+            4 => {
+                let Some((id, _)) = selected else {
+                    Self::choose(h, "Open a website to send its address to a container", &[]);
+                    return;
+                };
+                let Some(address) = (*p).tab_manager.borrow().get_tab(id).map(|t| t.url.clone())
+                else {
+                    return;
+                };
+                let u = match url::Url::parse(&address) {
+                    Ok(v) if v.username().is_empty() && v.password().is_none() => v,
+                    _ => return,
+                };
+                let choice = Self::choose(
+                    h,
+                    "Send URL only · Separate cookies and history",
+                    &[
+                        "Work".into(),
+                        "Personal".into(),
+                        "Temporary · automatic cleanup".into(),
+                    ],
+                );
+                let flag = match choice {
+                    1 => "--work",
+                    2 => "--personal",
+                    3 => "--temporary",
+                    _ => return,
+                };
+                let engine = match (*p).streaming_engine_mode {
+                    crate::app::config::StreamingEngineMode::Standard => "standard",
+                    crate::app::config::StreamingEngineMode::Ultralight => "ultralight",
+                    crate::app::config::StreamingEngineMode::Servo => "servo",
+                };
+                if std::env::current_exe()
+                    .and_then(|exe| {
+                        std::process::Command::new(exe)
+                            .args([flag, engine, u.as_str()])
+                            .spawn()
+                    })
+                    .is_err()
+                {
+                    Self::choose(h, "Could not open a container", &[]);
                 }
                 return;
             }
