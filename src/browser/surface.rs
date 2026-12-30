@@ -331,6 +331,7 @@ pub(super) unsafe fn draw(l: LPARAM, dark: bool) -> bool {
         fill(dc, rect(x + 5, y + 1, w - 10, h - 2), c.selected, 7)
     }
     let accent = hot || row.checked || heading;
+    if hot || row.checked { fill(dc,rect(x+5,y+9,3,h-18),c.accent,1); }
     text(
         dc,
         rect(x + 10, y, 28, h),

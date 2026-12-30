@@ -57,21 +57,21 @@ impl DesignTokens {
             btn_highlight,
         ) = if is_dark {
             (
-                "#0F0F10", // Deepest surface (sidebars, sticky headers)
-                "#141415", // Page background
-                "#19191B", // Card / panel surface
-                "#19191B", // Card surface
-                "#232325", // Raised / hover / active row
+                "#0E1116", // Deepest surface (sidebars, sticky headers)
+                "#14181F", // Page background
+                "#1D232D", // Card / panel surface
+                "#1D232D", // Card surface
+                "#263958", // Raised / hover / active row
                 "rgba(237, 237, 237, 0.08)",
                 "rgba(237, 237, 237, 0.05)",
                 "rgba(237, 237, 237, 0.16)",
-                "#EDEDED", // Primary text
-                "#A1A1A6", // Secondary text
-                "#85858B", // Muted text & icons
+                "#F2F5FB", // Primary text
+                "#ABB6CA", // Secondary text
+                "#98A6BE", // Muted text & icons
                 "#E11D48", // Primary crimson accent
                 "#BE123C", // Darker crimson hover (4.5:1+ contrast with #FFFFFF)
                 "rgba(225, 29, 72, 0.12)",
-                "#19191B",
+                "#1D232D",
                 "rgba(237, 237, 237, 0.05)",
                 "#4CC38A",
                 "rgba(76, 195, 138, 0.12)",
@@ -91,9 +91,9 @@ impl DesignTokens {
                 "rgba(23, 23, 23, 0.08)",
                 "rgba(23, 23, 23, 0.05)",
                 "rgba(23, 23, 23, 0.16)",
-                "#171717",
-                "#525252",
-                "#737373",
+                "#172238",
+                "#506079",
+                "#596B85",
                 "#E11D48",
                 "#BE123C",
                 "rgba(225, 29, 72, 0.08)",
@@ -167,6 +167,10 @@ impl DesignTokens {
             font-variant-numeric: tabular-nums;
         }}
 
+        html {{ color-scheme: light dark; scrollbar-color: {text_muted} transparent; }}
+        ::selection {{ color: white; background: #315cc6; }}
+        button, input, textarea, select {{ font: inherit; }}
+        button, a, [role="button"] {{ transition: background-color 120ms ease, color 120ms ease; }}
         :focus-visible {{
             outline: 2px solid var(--accent);
             outline-offset: 2px;

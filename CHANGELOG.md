@@ -9,6 +9,13 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.7.0] — Unified browser surfaces
+
+- Internal pages now use the same graphite surfaces, text hierarchy and selection colors as native panels. Menu selections have a visible edge marker, and supported Windows 11 windows request rounded corners.
+- Built-in controls inherit page typography. Hover transitions respect the existing reduced-motion rules.
+
+**Validation pending.** This build has not been tested. Benchmarks and functional testing are deferred to the final phase.
+
 ## [0.6.12] — Gaming mode, battery saver and resource limits
 
 - Open Performance profile → Resource limits to enable window-only Gaming mode, automatic fullscreen detection, battery saving, a soft RAM target or a warm tab cap. Automatic gaming mode also triggers for other applications covering a full monitor.

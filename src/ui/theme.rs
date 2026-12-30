@@ -122,6 +122,11 @@ impl ThemePalette {
 
     pub fn apply_to_window(hwnd: HWND, is_dark: bool) {
         unsafe {
+            // Older DWM versions ignore the Windows 11 corner preference.
+            use windows::Win32::Graphics::Dwm::{DWMWA_WINDOW_CORNER_PREFERENCE,DWMWCP_ROUND};
+            let corner=DWMWCP_ROUND;
+            let _=DwmSetWindowAttribute(hwnd,DWMWA_WINDOW_CORNER_PREFERENCE,
+                &corner as *const _ as *const _,std::mem::size_of_val(&corner) as u32);
             let dark_flag = BOOL(if is_dark { 1 } else { 0 });
             let _ = DwmSetWindowAttribute(
                 hwnd,
