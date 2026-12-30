@@ -9,6 +9,13 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.8.3] — Equalizer and speaker selection
+
+- In Media center → Player controls → Sound and output, adjust bass, voice and treble by up to 12 dB, choose a preset, bypass effects or use compression to even out volume.
+- Effects require Web Audio and accessible same-origin media. A page reload detaches the audio graph. Speaker selection uses engine-supported output permissions without requesting microphone input.
+
+**Validation pending.** This build has not been tested. Benchmarks and functional testing are deferred to the final phase.
+
 ## [0.8.2] — Cinema mode and playback controls
 
 - In Player controls, use Cinema to expand video in place. Escape restores the page. Seek, loop, mute, choose 0.25× to 3× speed and request fullscreen for the selected player.

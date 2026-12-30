@@ -31,6 +31,20 @@
     <nav style="margin-top:8px"><button id="cinema">Cinema</button>
       <button id="full">Fullscreen</button><button id="capture">Save frame</button></nav>
     <button id="resetVolume">Restore site volume</button>
+    <details><summary>Sound and output</summary>
+      <p>Use effects on same-origin media. Reload to detach effects if the site switches sources.</p>
+      <button id="effects">Enable equalizer</button>
+      <fieldset id="bands" disabled style="border:none;padding:0">
+        <select id="preset" aria-label="Equalizer preset"><option>Flat</option><option>Bass</option><option>Voice</option><option>Treble</option><option disabled>Custom</option></select>
+        <label>Bass<input id="Bass" type="range" min="-12" max="12"><span></span></label>
+        <label>Voice<input id="Voice" type="range" min="-12" max="12"><span></span></label>
+        <label>Treble<input id="Treble" type="range" min="-12" max="12"><span></span></label>
+        <label>Normalize loudness<input id="norm" type="checkbox" style="flex:none"></label>
+      </fieldset>
+      <button id="outputs">Find speakers</button>
+      <select id="sink" aria-label="Audio output" disabled><option value="">System default</option></select>
+      <output id="audioMsg" role="status"></output>
+    </details>
     <output id="status" role="status"></output><p id="scope"></p>
   </section>`;
   const $ = key => root.getElementById(key);
@@ -134,6 +148,96 @@
   }
   $('speed').onchange=()=>{try{current.playbackRate=Number($('speed').value)}catch{$('status').textContent='Speed unavailable'}};
   $('seek').onchange=()=>{if(current)current.currentTime=Number($('seek').value)};
+  const graphs=state.graphs ||= new WeakMap();
+  const keys=['Bass','Voice','Treble'];
+  const presets={Flat:[0,0,0],Bass:[5,-1,0],Voice:[-3,4,1],Treble:[0,0,4]};
+  function route(g){
+    g.src.disconnect();
+    g.tail.disconnect();
+    if(!g.enabled){g.src.connect(g.ctx.destination);return}
+    g.src.connect(g.filters[0]);
+    g.tail.connect(g.norm?g.compressor:g.ctx.destination);
+  }
+  function sound(p){
+    const g=graphs.get(p);
+    $('effects').disabled=!p || (!g && (!window.AudioContext || !!p.mediaKeys || !!p.srcObject));
+    $('effects').textContent=g?.enabled?'Bypass effects':'Enable equalizer';
+    $('bands').disabled=!g?.enabled;
+    $('norm').checked=!!g?.norm;
+    $('preset').value=g?.preset||'Flat';
+    keys.forEach((key,i)=>{
+      const value=g?.values[i]??0;
+      $(key).value=value;
+      $(key).nextElementSibling.textContent=value+' dB';
+    });
+    $('outputs').disabled=!p || !navigator.mediaDevices?.enumerateDevices || !(g?.ctx||p).setSinkId;
+    $('sink').disabled=$('outputs').disabled || $('sink').options.length<2;
+    if(root.activeElement!==$('sink'))$('sink').value=(g?.ctx||p)?.sinkId||'';
+  }
+  $('effects').onclick=async()=>{
+    const p=current;
+    $('audioMsg').textContent='';
+    let g=graphs.get(p),ctx;
+    try{
+      if(!g){
+        const url=new URL(p.currentSrc);
+        if(!['https:','http:','blob:'].includes(url.protocol)||url.origin!==location.origin||p.mediaKeys||p.srcObject)throw Error();
+        ctx=new AudioContext();
+        await ctx.resume();
+        if(p.sinkId)await ctx.setSinkId(p.sinkId);
+        if(!p.isConnected || p.currentSrc!==url.href || p.mediaKeys || graphs.has(p))throw Error();
+        const filters=['lowshelf','peaking','highshelf'].map((type,i)=>{
+          const f=ctx.createBiquadFilter();f.type=type;f.frequency.value=[150,1600,6500][i];return f;
+        });
+        filters[0].connect(filters[1]).connect(filters[2]);
+        const compressor=ctx.createDynamicsCompressor();
+        compressor.threshold.value=-20;compressor.ratio.value=4;
+        compressor.connect(ctx.destination);
+        const src=ctx.createMediaElementSource(p);
+        src.connect(ctx.destination);
+        g={ctx,src,filters,tail:filters[2],compressor,norm:false,enabled:false,preset:'Flat',values:[0,0,0]};
+        graphs.set(p,g);
+      } else await g.ctx.resume();
+      g.enabled=!g.enabled;
+      route(g);
+    }catch{
+      if(ctx&&!g)ctx.close().catch(()=>{});
+      $('audioMsg').textContent='Effects unavailable for this source, output or engine.';
+    }
+    sound(current);
+  };
+  function gains(preset){
+    const g=graphs.get(current);
+    if(!g)return;
+    g.preset=preset;
+    g.values=presets[preset]||keys.map(k=>Number($(k).value));
+    g.filters.forEach((f,i)=>f.gain.setTargetAtTime(g.values[i],g.ctx.currentTime,0.02));
+    sound(current);
+  }
+  for(const k of keys)$(k).oninput=()=>gains('Custom');
+  $('preset').onchange=()=>gains($('preset').value);
+  $('norm').onchange=()=>{const g=graphs.get(current);if(g){g.norm=$('norm').checked;route(g)}};
+  $('outputs').onclick=async()=>{
+    try{
+      const devices=navigator.mediaDevices;
+      const selected=devices.selectAudioOutput?await devices.selectAudioOutput():null;
+      const list=await devices.enumerateDevices();
+      const sink=$('sink');
+      sink.replaceChildren(new Option('System default',''));
+      const seen=new Set(['','default']);
+      for(const d of [selected,...list]){
+        if(d?.kind!=='audiooutput'||seen.has(d.deviceId))continue;
+        sink.add(new Option(d.label||'Speaker '+sink.options.length,d.deviceId));seen.add(d.deviceId);
+      }
+      $('audioMsg').textContent=sink.options.length>1?'Choose an output above.':'No additional speakers available.';
+      sound(current);
+    }catch{$('audioMsg').textContent='Output selection canceled or blocked.'}
+  };
+  $('sink').onchange=async()=>{
+    try{await (graphs.get(current)?.ctx||current).setSinkId($('sink').value);$('audioMsg').textContent='Output changed.'}
+    catch{$('audioMsg').textContent='Output switch unavailable.'}
+    sound(current);
+  };
   const prior = document.activeElement;
   function scan() {
     if (!host.isConnected) { exitCinema();clearInterval(timer); return; }
@@ -170,6 +274,7 @@
     $('pipNotice').textContent=state.pipNotice || (state.autoPlayer?'Automatic for the selected video until it is replaced or you navigate.':'');
     if($('pip').disabled)$('scope').textContent+=' Picture in picture is unavailable for this player or engine.';
     playback(current);
+    sound(current);
     if(!current){$('quality').textContent='No accessible media on this page.';return}
     const q=current.getVideoPlaybackQuality?.();
     $('quality').textContent=(current.videoHeight?current.videoWidth+' × '+current.videoHeight:'Audio or loading')+
