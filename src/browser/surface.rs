@@ -147,6 +147,7 @@ const ITEMS: &[Item] = &[
         "Ctrl+Shift+D",
         false,
     ),
+    (5032, "\u{e8a9}", "Toggle tools sidebar", "", true),
     (5031, "\u{e8a9}", "Tab layout", "", false),
     (5030, "\u{e790}", "Customize browser", "", true),
     (IDM_SETTINGS, "\u{e713}", "Settings", "Ctrl+,", false),

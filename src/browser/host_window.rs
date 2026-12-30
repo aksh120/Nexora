@@ -105,6 +105,8 @@ pub(crate) mod surface;
 mod personalize;
 #[path="tab_peek.rs"]
 mod tab_peek;
+#[path="rail.rs"]
+pub mod rail;
 #[path="private_window.rs"]
 pub(crate) mod private_window;
 pub struct WindowContext {
@@ -138,6 +140,8 @@ pub struct WindowContext {
     pub drag_start_y: i32,
     pub is_dragging_tab: bool,
     pub drag_tab_idx: Option<usize>,
+    library:rail::Library,
+    rail_hover:Option<usize>,
     preview_window: HWND,
     pub hovered_tab_id: Option<usize>,
     pub hover_timer_active: bool,
@@ -155,6 +159,7 @@ impl WindowContext {
     pub fn current_webview_rect(&self) -> (i32, i32, i32, i32) {
         let fs=self.fullscreen.is_fullscreen();
         let (x,y,w,h)=self.layout.webview_rect_for(fs);
+        let w=(w-self.tools_width()).max(1);
         if self.bookmark_bar.is_some()&&!fs{(x,y+30,w,(h-30).max(0))}else{(x,y,w,h)}
     }
     pub fn refresh_bar(&mut self,hwnd:HWND){
@@ -499,6 +504,7 @@ impl HostWindow {
                 drag_start_y: 0,
                 is_dragging_tab: false,
                 drag_tab_idx: None,
+                library:app_cfg.library,rail_hover:None,
                 preview_window: HWND::default(),
                 hovered_tab_id: None,
                 hover_timer_active: false,
@@ -651,7 +657,7 @@ impl HostWindow {
                 move |text| {
                     let ptr = GetWindowLongPtrW(hwnd_parent, GWLP_USERDATA) as *mut WindowContext;
                     if !ptr.is_null() {
-                        if tools::workspace::rename(hwnd_parent,ptr,&text){return}
+                        if Self::rail_input(hwnd_parent,ptr,&text)||tools::workspace::rename(hwnd_parent,ptr,&text){return}
                         let target = Omnibox::parse_input(&text, &(*ptr).default_search_engine);
                         let dest_url = match target {
                             crate::navigation::NavigationTarget::Url(u) => u,
@@ -902,6 +908,7 @@ impl HostWindow {
                 if !ptr.is_null()&&!(*ptr).fullscreen.is_fullscreen(){
                     use windows::Win32::Graphics::Gdi::*;
                     let ctx=&*ptr;
+                    ctx.draw_tools(hdc);
                     if let Some(items)=&ctx.bookmark_bar{
                         let (left,bottom,w,_)=ctx.current_webview_rect();
                         let mut r=RECT{left,top:bottom-30,right:left+w,bottom};
@@ -1018,6 +1025,13 @@ impl HostWindow {
                         (*ptr).layout.orientation=crate::ui::TabOrientation::Vertical{collapsed:false};
                         (*ptr).relayout(hwnd,false);
                     }
+                    let tool=(*ptr).tool_at(x,y);
+                    if tool!=(*ptr).rail_hover{
+                        (*ptr).rail_hover=tool;
+                        let layout=(*ptr).layout;
+                        let rect=RECT{left:layout.window_width-(*ptr).tools_width(),right:layout.window_width,top:layout.toolbar_y()+40,bottom:layout.window_height};
+                        let _=InvalidateRect(hwnd,Some(&rect),false);
+                    }
                     // Tab Drag and Drop handling
                     if let Some(from_idx) = (*ptr).drag_tab_idx {
                         let is_vertical = matches!((*ptr).layout.orientation, crate::ui::layout::TabOrientation::Vertical { .. });
@@ -1133,6 +1147,7 @@ impl HostWindow {
                     let x = (lparam.0 & 0xffff) as i16 as i32;
                     let y = ((lparam.0 >> 16) & 0xffff) as i16 as i32;
 
+                    if let Some(n)=(*ptr).tool_at(x,y){Self::rail_action(hwnd,ptr,n);return LRESULT(0)}
                     if let Some(items)=&(*ptr).bookmark_bar{
                         let (left,bottom,w,_)=(*ptr).current_webview_rect();
                         if x>=left&&y>=bottom-30&&y<bottom{
@@ -1308,6 +1323,7 @@ impl HostWindow {
                                 if GetWindowLongPtrW(hwnd,GWLP_USERDATA)!=ptr as isize{return LRESULT(0)}
                                 match cmd {
                                     5027 => {let _=tools::palette::open(hwnd);}
+                                    5032 => Self::toggle_tools(hwnd,ptr),
                                     5031 => Self::tab_layout(hwnd,ptr),
                                     5030 => Self::customize(hwnd,ptr),
                                     5028 => Self::open_tab_at(hwnd,ptr,(*ptr).private_window,"nexora://downloads".into()),

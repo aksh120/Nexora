@@ -6,11 +6,11 @@
 
 **A Windows x64 browser built in Rust and Win32 with three rendering modes.**
 
-[![Release](https://img.shields.io/badge/release-v0.7.4-crimson.svg)](https://github.com/aksh120/Nexora/releases/tag/v0.7.4)
+[![Release](https://img.shields.io/badge/release-v0.7.5-crimson.svg)](https://github.com/aksh120/Nexora/releases/tag/v0.7.5)
 [![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078d4.svg)](#install-or-update)
 [![License](https://img.shields.io/badge/license-MIT-gray.svg)](LICENSE)
 
-[**Download v0.7.4 for Windows**](https://github.com/aksh120/Nexora/releases/download/v0.7.4/Nexora-Setup-v0.7.4.exe) · [Changelog](CHANGELOG.md) · [Benchmarks](#benchmarks) · [Build](#build-from-source) · [Roadmap](#roadmap)
+[**Download v0.7.5 for Windows**](https://github.com/aksh120/Nexora/releases/download/v0.7.5/Nexora-Setup-v0.7.5.exe) · [Changelog](CHANGELOG.md) · [Benchmarks](#benchmarks) · [Build](#build-from-source) · [Roadmap](#roadmap)
 
 </div>
 
@@ -18,20 +18,20 @@ Nexora combines a native tab bar, address bar and window controls with a choice 
 
 ## Install or update
 
-1. Download [Nexora-Setup-v0.7.4.exe](https://github.com/aksh120/Nexora/releases/download/v0.7.4/Nexora-Setup-v0.7.4.exe) from [GitHub Releases](https://github.com/aksh120/Nexora/releases). Setup includes both optional runtimes. Standard requires the Microsoft Edge WebView2 Runtime.
+1. Download [Nexora-Setup-v0.7.5.exe](https://github.com/aksh120/Nexora/releases/download/v0.7.5/Nexora-Setup-v0.7.5.exe) from [GitHub Releases](https://github.com/aksh120/Nexora/releases). Setup includes both optional runtimes. Standard requires the Microsoft Edge WebView2 Runtime.
 2. Close Nexora and run the installer. The default installation folder is `%LOCALAPPDATA%\Programs\Nexora`. If upgrading from v0.1.4 or earlier, use the downloaded installer directly and skip the old in-app updater.
 3. To switch engines, open `nexora://settings`, find **Browser Engine Architecture**, choose a mode and restart Nexora. The choice applies to the whole browser.
 
 <details>
-<summary>Verify the v0.7.4 installer with PowerShell</summary>
+<summary>Verify the v0.7.5 installer with PowerShell</summary>
 
 Run this in the folder containing the download.
 
 ```powershell
-(Get-FileHash .\Nexora-Setup-v0.7.4.exe -Algorithm SHA256).Hash
+(Get-FileHash .\Nexora-Setup-v0.7.5.exe -Algorithm SHA256).Hash
 ```
 
-Compare the output with the SHA-256 in the [release notes](https://github.com/aksh120/Nexora/releases/tag/v0.7.4).
+Compare the output with the SHA-256 in the [release notes](https://github.com/aksh120/Nexora/releases/tag/v0.7.5).
 
 </details>
 
@@ -45,7 +45,14 @@ Compare the output with the SHA-256 in the [release notes](https://github.com/ak
 
 The Rust host manages the Win32 interface, tab state, bookmarks, history and session recovery. SQLite stores browsing records. Nexora can release inactive views and recreate them when selected. A reloaded page may lose unsaved state.
 
-## What changed in v0.7.4 — Vertical layouts and site islands
+## What changed in v0.7.5 — Universal tools sidebar
+
+- Toggle tools sidebar opens a right-hand rail for tabs, resource monitoring, downloads, a simple two-number calculator and a monthly calendar. Narrow windows use icons.
+- Regular windows also offer bookmarks, history, workspaces, media, local notes and a reading list of up to 50 pinned addresses. Notes and pins are stored locally in your profile.
+
+**Validation pending.** This build has not been tested. Benchmarks and functional testing are deferred to the final phase.
+
+## Previous release (0.7.4) — Vertical layouts and site islands
 
 - Tab layout offers three vertical widths, an auto-hide option, wheel scrolling and a return to horizontal tabs. Collapsed workspace rows no longer occupy space in the vertical list.
 - Group similar sites into islands gathers ungrouped regular tabs by hostname. Use the tab context menu to fold or expand an island. Pinned and active tabs stay visible. Dissolve islands removes these temporary groupings.
@@ -393,10 +400,10 @@ Use Windows x64, PowerShell, Git and a current stable Rust toolchain with Cargo.
 ```powershell
 git clone https://github.com/aksh120/Nexora.git
 Set-Location Nexora
-git switch --detach v0.7.4
+git switch --detach v0.7.5
 ```
 
-The repository excludes the runtime binaries. Before building, supply the WebView2 loader and the runtime folders for the modes you plan to use. A matching v0.7.4 installation contains these files. Keep the DLLs and resource subfolders together.
+The repository excludes the runtime binaries. Before building, supply the WebView2 loader and the runtime folders for the modes you plan to use. A matching v0.7.5 installation contains these files. Keep the DLLs and resource subfolders together.
 
 | Project path | Required for |
 | --- | --- |
@@ -409,7 +416,7 @@ The repository excludes the runtime binaries. Before building, supply the WebVie
 .\target\release\Nexora.exe
 ```
 
-To package both optional engines, close the browser and run `.\build_installer.ps1 -SkipAppBuild` after the release build. The script stamps the icon and version resources and writes `dist/Nexora-Setup-v0.7.4.exe`.
+To package both optional engines, close the browser and run `.\build_installer.ps1 -SkipAppBuild` after the release build. The script stamps the icon and version resources and writes `dist/Nexora-Setup-v0.7.5.exe`.
 
 ## Tests and reproduction
 

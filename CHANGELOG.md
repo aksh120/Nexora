@@ -9,6 +9,13 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.7.5] — Universal tools sidebar
+
+- Toggle tools sidebar opens a right-hand rail for tabs, resource monitoring, downloads, a simple two-number calculator and a monthly calendar. Narrow windows use icons.
+- Regular windows also offer bookmarks, history, workspaces, media, local notes and a reading list of up to 50 pinned addresses. Notes and pins are stored locally in your profile.
+
+**Validation pending.** This build has not been tested. Benchmarks and functional testing are deferred to the final phase.
+
 ## [0.7.4] — Vertical layouts and site islands
 
 - Tab layout offers three vertical widths, an auto-hide option, wheel scrolling and a return to horizontal tabs. Collapsed workspace rows no longer occupy space in the vertical list.
