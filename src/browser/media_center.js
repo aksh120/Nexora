@@ -45,12 +45,14 @@
       <p>Use effects on same-origin media. Reload to detach effects if the site switches sources.</p>
       <button id="effects">Enable equalizer</button>
       <fieldset id="bands" disabled style="border:none;padding:0">
-        <select id="preset" aria-label="Equalizer preset"><option>Flat</option><option>Bass</option><option>Voice</option><option>Treble</option><option disabled>Custom</option></select>
+        <select id="preset" aria-label="Equalizer preset"><option>Flat</option><option>Bass</option><option>Voice</option><option>Treble</option><option>Dialogue</option><option>Cinema</option><option>Night</option><option disabled>Custom</option></select>
         <label>Bass<input id="Bass" type="range" min="-12" max="12"><span></span></label>
         <label>Voice<input id="Voice" type="range" min="-12" max="12"><span></span></label>
         <label>Treble<input id="Treble" type="range" min="-12" max="12"><span></span></label>
         <label>Normalize loudness<input id="norm" type="checkbox" style="flex:none"></label>
-      </fieldset>
+      <label>Balance<input id="balance" type="range" min="-100" max="100" value="0"><span id="panValue">Center</span></label>
+        <label>Compression<input id="ratio" type="range" min="1" max="12" value="4"><span id="ratioValue"></span></label>
+        <button id="flatMix">Reset mix</button></fieldset>
       <button id="outputs">Find speakers</button>
       <select id="sink" aria-label="Audio output" disabled><option value="">System default</option></select>
       <output id="audioMsg" role="status"></output>
@@ -172,19 +174,26 @@
   $('seek').onchange=()=>{if(current)current.currentTime=Number($('seek').value)};
   const graphs=state.graphs ||= new WeakMap();
   const keys=['Bass','Voice','Treble'];
-  const presets={Flat:[0,0,0],Bass:[5,-1,0],Voice:[-3,4,1],Treble:[0,0,4]};
+  const presets={Flat:[0,0,0],Bass:[5,-1,0],Voice:[-3,4,1],Treble:[0,0,4],Dialogue:[-4,5,1],Cinema:[4,1,3],Night:[-6,2,-2]};
   function route(g){
     g.src.disconnect();
     g.tail.disconnect();
     if(!g.enabled){g.src.connect(g.ctx.destination);return}
     g.src.connect(g.filters[0]);
-    g.tail.connect(g.norm?g.compressor:g.ctx.destination);
+    g.tail.connect(g.panner|| (g.norm?g.compressor:g.ctx.destination));
+    if(g.panner){g.panner.disconnect();g.panner.connect(g.norm?g.compressor:g.ctx.destination);}
   }
   function sound(p){
     const g=graphs.get(p);
     $('effects').disabled=!p || (!g && (!window.AudioContext || !!p.mediaKeys || !!p.srcObject));
     $('effects').textContent=g?.enabled?'Bypass effects':'Enable equalizer';
     $('bands').disabled=!g?.enabled;
+    $('balance').disabled=!g?.panner;
+    $('balance').value=Math.round((g?.pan||0)*100);
+    $('panValue').textContent=g?.pan?Math.abs($('balance').value)+(g.pan<0?' L':' R'):'Center';
+    $('ratio').disabled=!g?.norm;
+    $('ratio').value=g?.ratio||4;
+    $('ratioValue').textContent=$('ratio').value+'∶1';
     $('norm').checked=!!g?.norm;
     $('preset').value=g?.preset||'Flat';
     keys.forEach((key,i)=>{
@@ -215,9 +224,10 @@
         const compressor=ctx.createDynamicsCompressor();
         compressor.threshold.value=-20;compressor.ratio.value=4;
         compressor.connect(ctx.destination);
+        const panner=ctx.createStereoPanner?.();
         const src=ctx.createMediaElementSource(p);
         src.connect(ctx.destination);
-        g={ctx,src,filters,tail:filters[2],compressor,norm:false,enabled:false,preset:'Flat',values:[0,0,0]};
+        g={ctx,src,panner,filters,tail:filters[2],compressor,norm:false,enabled:false,preset:'Flat',values:[0,0,0]};
         graphs.set(p,g);
       } else await g.ctx.resume();
       g.enabled=!g.enabled;
@@ -237,8 +247,12 @@
     sound(current);
   }
   for(const k of keys)$(k).oninput=()=>gains('Custom');
+  $('balance').oninput=()=>{const g=graphs.get(current);if(g?.panner){g.pan=Number($('balance').value)/100;g.panner.pan.setTargetAtTime(g.pan,g.ctx.currentTime,.02);sound(current)}};
+  $('ratio').oninput=()=>{const g=graphs.get(current);if(g){g.ratio=Number($('ratio').value);g.compressor.ratio.setTargetAtTime(g.ratio,g.ctx.currentTime,.02);sound(current)}};
+  $('flatMix').onclick=()=>{const g=graphs.get(current);if(!g)return;
+    g.norm=false;g.pan=0;g.ratio=4;g.panner?.pan.setTargetAtTime(0,g.ctx.currentTime,.02);g.compressor.ratio.setTargetAtTime(4,g.ctx.currentTime,.02);gains('Flat');route(g)};
   $('preset').onchange=()=>gains($('preset').value);
-  $('norm').onchange=()=>{const g=graphs.get(current);if(g){g.norm=$('norm').checked;route(g)}};
+  $('norm').onchange=()=>{const g=graphs.get(current);if(g){g.norm=$('norm').checked;route(g);sound(current)}};
   $('outputs').onclick=async()=>{
     try{
       const devices=navigator.mediaDevices;

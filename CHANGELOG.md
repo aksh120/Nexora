@@ -9,6 +9,14 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.7.4] — Audio mix and output controls
+
+**Preview.** Functional testing is scheduled for Phase 6.
+
+- Add Dialogue, Cinema and Night equalizer profiles, stereo balance, reset mix and an adjustable compressor to the existing volume, normalization and output controls. Effects are opt-in for compatible same-origin players. Output selection depends on browser support and permissions.
+
+[Desktop test scope](https://github.com/aksh120/Nexora/blob/v1.7.4/VALIDATION.md)
+
 ## [1.7.3] — Acceleration settings and playback diagnostics
 
 **Preview.** Functional testing is scheduled for Phase 6.
