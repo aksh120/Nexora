@@ -9,6 +9,13 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.6.0] — Engine automation and compatibility guide
+
+- Under Shields and tools → Engine automation, save an exact HTTPS origin, inspect the compatibility guide or remove individual rules. Address bar visits send the URL including its path to the selected engine’s separate profile. Cookies and forms stay in the original window. A launch failure falls back to normal navigation.
+- Rules are off by default and skip queries, fragments, credentials, page-initiated links, private browsing, named profiles, containers and destination windows. Ultralight cannot automatically launch WebView2. Manual website engine preferences still apply outside automation.
+
+[Desktop test scope](https://github.com/aksh120/Nexora/blob/v1.6.0/VALIDATION.md)
+
 ## [1.5.0] — Optional encrypted library sync
 
 - In a regular profile choose Shields and tools → Encrypted sync. Select a dedicated shared folder to merge bookmarks and the reading list on demand. Sync one device at a time and wait for the folder to finish updating. Only URLs and bookmark titles are included. Saved URLs can contain sensitive query strings.

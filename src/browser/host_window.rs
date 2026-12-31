@@ -159,6 +159,7 @@ pub struct WindowContext {
     pub https_only:bool,
     pub extended_rules:bool,
     pub filter_exceptions: std::collections::BTreeSet<String>,
+    auto_routes: std::collections::BTreeMap<String,crate::app::config::StreamingEngineMode>,
     site_modes: std::collections::BTreeMap<String,crate::app::config::StreamingEngineMode>,
     pub streaming_engine_mode: crate::app::config::StreamingEngineMode,
     pub is_interactive_resizing: bool,
@@ -305,6 +306,8 @@ pub mod tools;
 mod shields;
 #[path="profiles.rs"]
 mod profiles;
+#[path="automation.rs"]
+mod automation;
 #[path="sync.rs"]
 mod library_sync;
 #[path="addons.rs"]
@@ -530,7 +533,7 @@ impl HostWindow {
                 preview_window: HWND::default(),
                 hovered_tab_id: None,
                 hover_timer_active: false,
-                bookmark_bar:None,website_profiles:app_cfg.website_profiles,https_only:app_cfg.https_only,extended_rules:app_cfg.extended_rules,filter_exceptions:app_cfg.filter_exceptions,site_modes: app_cfg.site_modes,
+                bookmark_bar:None,website_profiles:app_cfg.website_profiles,https_only:app_cfg.https_only,extended_rules:app_cfg.extended_rules,filter_exceptions:app_cfg.filter_exceptions,auto_routes:app_cfg.auto_routes,site_modes: app_cfg.site_modes,
                 streaming_engine_mode,
                 is_interactive_resizing: false,
                 last_resize_time: None,
@@ -689,7 +692,7 @@ impl HostWindow {
 
                         let Some(active_id) = (*ptr).tab_manager.borrow().active_tab_id() else { return };
                         let Some(webview) = (*ptr).webview.clone() else { return };
-                        if Self::route_site(hwnd_parent,ptr, &dest_url) {
+                        if Self::auto_address(hwnd_parent,ptr,&dest_url) || Self::route_site(hwnd_parent,ptr, &dest_url) {
                             if let (Some(chrome),Some(tab)) = (&(*ptr).chrome,(*ptr).tab_manager.borrow().get_active_tab()) { chrome.set_omnibox_text(&tab.url); }
                             return;
                         }

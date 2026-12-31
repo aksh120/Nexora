@@ -170,6 +170,8 @@ pub struct NexoraConfig {
     #[serde(default)]
     pub filter_exceptions: std::collections::BTreeSet<String>,
     #[serde(default)]
+    pub auto_routes: std::collections::BTreeMap<String,StreamingEngineMode>,
+    #[serde(default)]
     pub site_modes: std::collections::BTreeMap<String,StreamingEngineMode>,
     #[serde(default)]
     pub streaming_engine_mode: StreamingEngineMode,
@@ -209,6 +211,7 @@ impl Default for NexoraConfig {
             dns_choice:0,https_only:false,grant_hours:0,
             extended_rules:false,
             filter_exceptions: Default::default(),
+            auto_routes: Default::default(),
             site_modes: Default::default(),
             streaming_engine_mode: StreamingEngineMode::Standard,
             vertical_tabs: false,

@@ -358,8 +358,7 @@ impl HostWindow {
         let heading=format!("{} · Separate profile. Only the URL is sent. Cookies and forms stay here.",site_key(url).unwrap().chars().take(64).collect::<String>());
         let answer=HostWindow::picker(hwnd,&heading,&[format!("Open in {}",mode.display_name()),if stay{"Open here instead"}else{"Keep current page"}.into(),"Cancel".into()], "\u{e774}", &["\u{e8a7}","\u{e8a5}","\u{e711}"], &[]);
         if answer!=1{return answer!=2}
-        let arg=match mode{Mode::Standard=>"--site-standard",Mode::Ultralight=>"--site-ultralight",Mode::Servo=>"--site-servo"};
-        if std::env::current_exe().and_then(|exe|std::process::Command::new(exe).arg(arg).arg(url).spawn()).is_err(){
+        if !super::automation::launch(url,mode){
             Self::choose(hwnd,"Could not start that engine. Original tab kept.",&[]);
         }
         true
@@ -885,7 +884,7 @@ fn exact_filter_origin() {
     );
     assert!(filter_origin("file:///x").is_none())
 }
-fn eligible(current: Mode, target: Mode, private: bool, url: &str) -> bool {
+pub(super) fn eligible(current: Mode, target: Mode, private: bool, url: &str) -> bool {
     !private
         && current != target
         && !(current == Mode::Ultralight && target == Mode::Standard)

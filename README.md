@@ -6,11 +6,11 @@
 
 **A Windows x64 browser built in Rust and Win32 with three rendering modes.**
 
-[![Release](https://img.shields.io/badge/release-v1.5.0-crimson.svg)](https://github.com/aksh120/Nexora/releases/tag/v1.5.0)
+[![Release](https://img.shields.io/badge/release-v1.6.0-crimson.svg)](https://github.com/aksh120/Nexora/releases/tag/v1.6.0)
 [![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078d4.svg)](#install-or-update)
 [![License](https://img.shields.io/badge/license-MIT-gray.svg)](LICENSE)
 
-[**Download v1.5.0 for Windows**](https://github.com/aksh120/Nexora/releases/download/v1.5.0/Nexora-Setup-v1.5.0.exe) · [Changelog](CHANGELOG.md) · [Benchmarks](#benchmarks) · [Build](#build-from-source) · [Roadmap](#roadmap)
+[**Download v1.6.0 for Windows**](https://github.com/aksh120/Nexora/releases/download/v1.6.0/Nexora-Setup-v1.6.0.exe) · [Changelog](CHANGELOG.md) · [Benchmarks](#benchmarks) · [Build](#build-from-source) · [Roadmap](#roadmap)
 
 </div>
 
@@ -18,20 +18,20 @@ Nexora combines a native tab bar, address bar and window controls with a choice 
 
 ## Install or update
 
-1. Download [Nexora-Setup-v1.5.0.exe](https://github.com/aksh120/Nexora/releases/download/v1.5.0/Nexora-Setup-v1.5.0.exe) from [GitHub Releases](https://github.com/aksh120/Nexora/releases). Setup includes both optional runtimes. Standard requires the Microsoft Edge WebView2 Runtime.
+1. Download [Nexora-Setup-v1.6.0.exe](https://github.com/aksh120/Nexora/releases/download/v1.6.0/Nexora-Setup-v1.6.0.exe) from [GitHub Releases](https://github.com/aksh120/Nexora/releases). Setup includes both optional runtimes. Standard requires the Microsoft Edge WebView2 Runtime.
 2. Close Nexora and run the installer. The default installation folder is `%LOCALAPPDATA%\Programs\Nexora`. If upgrading from v0.1.4 or earlier, use the downloaded installer directly and skip the old in-app updater.
 3. To switch engines, open `nexora://settings`, find **Browser Engine Architecture**, choose a mode and restart Nexora. The choice applies to the whole browser.
 
 <details>
-<summary>Verify the v1.5.0 installer with PowerShell</summary>
+<summary>Verify the v1.6.0 installer with PowerShell</summary>
 
 Run this in the folder containing the download.
 
 ```powershell
-(Get-FileHash .\Nexora-Setup-v1.5.0.exe -Algorithm SHA256).Hash
+(Get-FileHash .\Nexora-Setup-v1.6.0.exe -Algorithm SHA256).Hash
 ```
 
-Compare the output with the SHA-256 in the [release notes](https://github.com/aksh120/Nexora/releases/tag/v1.5.0).
+Compare the output with the SHA-256 in the [release notes](https://github.com/aksh120/Nexora/releases/tag/v1.6.0).
 
 </details>
 
@@ -45,7 +45,14 @@ Compare the output with the SHA-256 in the [release notes](https://github.com/ak
 
 The Rust host manages the Win32 interface, tab state, bookmarks, history and session recovery. SQLite stores browsing records. Nexora can release inactive views and recreate them when selected. A reloaded page may lose unsaved state.
 
-## What changed in v1.5.0 — Optional encrypted library sync
+## What changed in v1.6.0 — Engine automation and compatibility guide
+
+- Under Shields and tools → Engine automation, save an exact HTTPS origin, inspect the compatibility guide or remove individual rules. Address bar visits send the URL including its path to the selected engine’s separate profile. Cookies and forms stay in the original window. A launch failure falls back to normal navigation.
+- Rules are off by default and skip queries, fragments, credentials, page-initiated links, private browsing, named profiles, containers and destination windows. Ultralight cannot automatically launch WebView2. Manual website engine preferences still apply outside automation.
+
+[Desktop test scope](https://github.com/aksh120/Nexora/blob/v1.6.0/VALIDATION.md)
+
+## Previous release (1.5.0) — Optional encrypted library sync
 
 - In a regular profile choose Shields and tools → Encrypted sync. Select a dedicated shared folder to merge bookmarks and the reading list on demand. Sync one device at a time and wait for the folder to finish updating. Only URLs and bookmark titles are included. Saved URLs can contain sensitive query strings.
 - Nexora writes an authenticated AES-256-GCM file (Nexora.nxsync). Open the local key folder and securely copy nexora.key to the same menu location on the other device before its first merge. The local key is a raw file. Keep it private and backed up separately from your shared folder. Losing it prevents access to the encrypted file.
@@ -578,10 +585,10 @@ Use Windows x64, PowerShell, Git and a current stable Rust toolchain with Cargo.
 ```powershell
 git clone https://github.com/aksh120/Nexora.git
 Set-Location Nexora
-git switch --detach v1.5.0
+git switch --detach v1.6.0
 ```
 
-The repository excludes the runtime binaries. Before building, supply the WebView2 loader and the runtime folders for the modes you plan to use. A matching v1.5.0 installation contains these files. Keep the DLLs and resource subfolders together.
+The repository excludes the runtime binaries. Before building, supply the WebView2 loader and the runtime folders for the modes you plan to use. A matching v1.6.0 installation contains these files. Keep the DLLs and resource subfolders together.
 
 | Project path | Required for |
 | --- | --- |
@@ -642,7 +649,7 @@ These are **proposed milestones**. Release scope depends on testing.
 | --- | --- |
 | **Phases 2 and 3** | Interface and media builds through 0.8.5 are available as prereleases. |
 | **Phase 4** | Privacy and browsing tools through v0.9.9. |
-| **Phase 5** | Stable releases through v1.5.0. |
+| **Phase 5** | Stable releases through v1.6.0. |
 | **Native Servo** | Reassess when one native candidate passes all four checks above. |
 
 ## License

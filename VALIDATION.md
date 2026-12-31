@@ -9,3 +9,11 @@ The 1.0.0 and 1.6.0 passes also cover onboarding, search, bookmarks, settings co
 During pre-release work on 0.9.9, the Servo visibility check sometimes read the host background even when the title changed. A fresh run passed. The release retains a pixel assertion rather than treating title changes as evidence of presentation. Startup now rechecks window attachment after the control session starts. Intermittent failures on other desktops remain possible.
 
 Installers are extracted into isolated directories without registration or shortcuts and compared with the packaged browser. These checks do not alter the default installation or validate an in-place upgrade.
+
+## Phase 5 feature coverage
+
+- Profiles have path validation checks. The desktop scenarios use isolated test directories. They do not simulate every combination of simultaneous profile and Guest windows.
+- Standard checks password and form settings and clears data in an isolated profile. It installs a temporary Manifest V3 fixture, verifies it appears, disables and enables it, removes it and checks that it disappears. These checks do not use real accounts or third-party extensions.
+- The workload in each rendering mode injects a reading add-on and checks its stylesheet in the page. Parser tests cover mismatched origins and invalid manifest content.
+- Local folder sync tests cover bookmark and reading-list merging, a wrong key and tampering. They do not cover concurrent writes from cloud providers.
+- Engine rule tests cover origin normalization, query and fragment exclusion, isolation and prohibited routes. They do not verify every cross-process handoff on a live site.
