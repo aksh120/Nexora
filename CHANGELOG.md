@@ -9,6 +9,15 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.6.4] — Tab organization and window moves
+
+**Untested preview.** Testing is deferred to the final phase.
+
+- Drag a regular web tab outside the window or onto another Nexora window in this process. Choose whether to keep the original. Moving reopens the address, so save forms first. Private and locked tabs cannot move.
+- Ctrl+Shift+A opens tab search with duplicate labels. Right-click a tab to group sites, sleep an eligible tab or open another window. Group colors and refreshing hover cards show activity and dedicated renderer memory where available. Recently closed windows remain available through the existing restore menu.
+
+[Desktop test scope](https://github.com/aksh120/Nexora/blob/v1.6.4/VALIDATION.md)
+
 ## [1.6.3] — Address bar suggestions
 
 **Untested preview.** Testing is deferred to the final phase.

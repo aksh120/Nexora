@@ -924,6 +924,10 @@ impl BrowserChrome {
                                 self.theme.tab_text_inactive
                             },
                         );
+                        if let Some(key)=tab.group.map(|g|g.bytes().fold(0usize,|v,n|v+n as usize)).or(tab.island){
+                            let tint=[0x629dff,0x52c9a4,0xf39955,0xf17dbc,0xb69bf8,0xf3c453][key%6];
+                            crate::browser::host_window::surface::fill(mem_dc,RECT{left:tx+6,right:tx+tw-6,top:ty+th-3,bottom:ty+th},tint,1);
+                        }
                         let title=Self::tab_label(tab);
                         let right_text_limit = if tab.is_pinned {
                             if has_audio { tx + tw - 28 } else { tx + tw - 8 }

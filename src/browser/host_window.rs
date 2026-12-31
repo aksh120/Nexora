@@ -1499,7 +1499,16 @@ impl HostWindow {
                             let x=lparam.0 as i16 as i32;
                             let y=(lparam.0>>16) as i16 as i32;
                             let (left,top,width,height)=(*ptr).current_webview_rect();
-                            if x>=left && x<left+width && y>=top && y<top+height && !(*ptr).private_window && (*ptr).parent_pane.is_none() {
+                            let mut client=RECT::default();let _=GetClientRect(hwnd,&mut client);
+                            if (x<0||y<0||x>=client.right||y>=client.bottom)&&!(*ptr).private_window{
+                                use windows::Win32::UI::WindowsAndMessaging::{GetAncestor,WindowFromPoint,GA_ROOT};
+                                let mut point=POINT{x,y};let _=ClientToScreen(hwnd,&mut point);
+                                let target=private_window::target(GetAncestor(WindowFromPoint(point),GA_ROOT));
+                                let id=(*ptr).tab_manager.borrow().tabs().get(from).map(|t|t.id);
+                                (*ptr).is_dragging_tab=false;(*ptr).drag_tab_idx=None;
+                                if let Some(id)=id{private_window::move_to_window(hwnd,ptr,id,target);}
+                                if GetWindowLongPtrW(hwnd,GWLP_USERDATA)!=ptr as isize{return LRESULT(0)}
+                            }else if x>=left && x<left+width && y>=top && y<top+height && !(*ptr).private_window && (*ptr).parent_pane.is_none() {
                                 let url=(*ptr).tab_manager.borrow().tabs().get(from).filter(|t|!t.is_private&&crate::app::application::valid_launch_url(&t.url)).map(|t|t.url.clone());
                                 if let Some(url)=url{
                                     if Self::choose(hwnd,"Open a copy in a new pane? Unsaved edits stay in the original.",&["Open pane".into(),"Cancel".into()])==1{
@@ -1744,6 +1753,7 @@ impl HostWindow {
                         }
 
                         match vk as u8 as char {
+                            'A' | 'a' if shift_pressed => {let _=tools::palette::open(hwnd);return LRESULT(0)}
                             'K' | 'k' => {
                                 let _=tools::palette::open(hwnd);
                                 return LRESULT(0);
@@ -2520,6 +2530,9 @@ impl HostWindow {
                 Row::new(3013,"\u{e8f1}","Fold / expand site island"),
                 Row::new(3011, "\u{e70f}", "Rename tab…"),
                 Row::new(3012, "\u{e72e}", if (*ptr).tab_manager.borrow().get_tab(tab_id).is_some_and(|t|t.locked) {"Unlock tab"} else {"Lock tab"}),
+                Row::new(3061,"\u{e8a7}","Open in new window…"),
+                Row::new(3062,"\u{e905}","Group by website"),
+                Row::new(3063,"\u{e708}","Sleep tab"),
                 Row::new(IDM_TAB_DUPLICATE, "\u{e8c8}", "Duplicate tab"),
                 if is_pinned { Row::new(IDM_TAB_UNPIN, "\u{e77a}", "Unpin tab") }
                 else { Row::new(IDM_TAB_PIN, "\u{e718}", "Pin tab") },
@@ -2533,6 +2546,12 @@ impl HostWindow {
             ];
             match surface::popup(hwnd, pt, rows, 280, false) {
                 IDM_NEW_TAB => Self::action_open_tab(hwnd,ptr,false),
+                3061=>private_window::move_to_window(hwnd,ptr,tab_id,None),
+                3062=>{(*ptr).tab_manager.borrow_mut().islands(true);(*ptr).relayout(hwnd,false);}
+                3063=>{if let Some(engine)=(*ptr).webview.as_ref(){
+                    let ok=(*ptr).tab_manager.borrow().get_tab(tab_id).is_some_and(|t|!t.is_active()&&!t.is_pinned&&!t.is_playing_audio&&!t.media_active&&!t.locked);
+                    if ok&&!engine.protects_background_work(tab_id)&&(*ptr).tab_manager.borrow_mut().suspend_tab(tab_id){engine.suspend_tab_view(tab_id);let _=InvalidateRect(hwnd,None,false);}else{Self::choose(hwnd,"Active or protected tabs cannot sleep",&[]);}
+                }}
                 3013=>{
                     let mut tabs=(*ptr).tab_manager.borrow_mut();
                     if tabs.get_tab(tab_id).is_some_and(|t|t.island.is_none()){tabs.islands(true);}

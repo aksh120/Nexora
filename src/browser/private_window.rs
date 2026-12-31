@@ -33,7 +33,7 @@ pub(crate) unsafe fn is_private(hwnd: HWND) -> bool {
     !p.is_null() && (*p).private_window
 }
 pub(crate) unsafe fn open(owner: HWND, ptr: *mut WindowContext, url: &str) -> Option<HWND> {
-    let created = build(ptr, url);
+    let created = build(ptr, url, true);
     if created.is_none() {
         MessageBoxW(
             owner,
@@ -44,16 +44,23 @@ pub(crate) unsafe fn open(owner: HWND, ptr: *mut WindowContext, url: &str) -> Op
     }
     created
 }
-unsafe fn build(ptr: *mut WindowContext, url: &str) -> Option<HWND> {
+unsafe fn build(ptr: *mut WindowContext, url: &str, private: bool) -> Option<HWND> {
     let data = ApplicationPaths::resolve().ok()?.engine_data_dir;
     let mode = (*ptr).streaming_engine_mode;
     let parent = (*ptr).webview.clone()?;
     let tabs = Rc::new(RefCell::new(crate::tabs::TabManager::new()));
-    let id = tabs
-        .borrow_mut()
-        .create_private_tab(url, Some("Private · New tab"));
+    let id = if private {
+        tabs.borrow_mut()
+            .create_private_tab(url, Some("Private · New tab"))
+    } else {
+        tabs.borrow_mut().create_tab(url, None)
+    };
     let win = HostWindow::new(
-        "Private · Nexora",
+        if private {
+            "Private · Nexora"
+        } else {
+            "Nexora"
+        },
         1100,
         730,
         (*ptr).theme,
@@ -67,7 +74,7 @@ unsafe fn build(ptr: *mut WindowContext, url: &str) -> Option<HWND> {
     .ok()?;
     let h = win.hwnd();
     let ctx = GetWindowLongPtrW(h, GWLP_USERDATA) as *mut WindowContext;
-    (*ctx).private_window = true;
+    (*ctx).private_window = private;
 
     if win.init_chrome().is_err() {
         let _ = DestroyWindow(h);
@@ -93,4 +100,57 @@ unsafe fn build(ptr: *mut WindowContext, url: &str) -> Option<HWND> {
     win.update_omnibox_url(url);
     win.show();
     Some(h)
+}
+pub(super) unsafe fn move_to_window(
+    h: HWND,
+    p: *mut WindowContext,
+    id: usize,
+    target: Option<HWND>,
+) {
+    let Some(url) = (*p)
+        .tab_manager
+        .borrow()
+        .get_tab(id)
+        .filter(|t| !t.is_private && !t.locked && crate::app::application::valid_launch_url(&t.url))
+        .map(|t| t.url.clone())
+    else {
+        return;
+    };
+    let choice = HostWindow::choose(
+        h,
+        "Reopen the address in another window? Unsaved edits and back history stay here.",
+        &[
+            "Open copy".into(),
+            "Move address and close original".into(),
+            "Cancel".into(),
+        ],
+    );
+    if !matches!(choice, 1 | 2) || GetWindowLongPtrW(h, GWLP_USERDATA) != p as isize {
+        return;
+    }
+    let opened = if let Some(other) = target {
+        if self::target(other).is_none() || is_private(other) {
+            return;
+        }
+        let dest = GetWindowLongPtrW(other, GWLP_USERDATA) as *mut WindowContext;
+        if dest.is_null() || dest == p {
+            return;
+        }
+        let before = (*dest).tab_manager.borrow().tab_count();
+        HostWindow::open_tab_at(other, dest, false, url.clone());
+        (*dest).tab_manager.borrow().tab_count() > before
+    } else {
+        build(p, &url, false).is_some()
+    };
+    if choice == 2
+        && opened
+        && GetWindowLongPtrW(h, GWLP_USERDATA) == p as isize
+        && (*p)
+            .tab_manager
+            .borrow()
+            .get_tab(id)
+            .is_some_and(|t| t.url == url)
+    {
+        HostWindow::close_tabs(h, p, id, IDM_TAB_CLOSE_TAB);
+    }
 }

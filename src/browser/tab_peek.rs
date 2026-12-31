@@ -47,7 +47,7 @@ pub(super) unsafe fn open(h: HWND, p: *mut WindowContext) {
         None,
     ) {
         (*p).preview_window = card;
-        let _ = SetTimer(card, 1, 4200, None);
+        let _=SetTimer(card,2,800,None);let _ = SetTimer(card, 1, 4200, None);
     }
 }
 unsafe extern "system" fn paint(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -56,6 +56,7 @@ unsafe extern "system" fn paint(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESUL
     if m == WM_NCHITTEST {
         return LRESULT(HTTRANSPARENT as isize);
     }
+    if m==WM_TIMER&&w.0==2{let _=InvalidateRect(h,None,false);return LRESULT(0)}
     if m == WM_TIMER && !p.is_null() {
         hide(p);
         return LRESULT(0);
@@ -101,7 +102,9 @@ unsafe extern "system" fn paint(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESUL
             surface::text(
                 dc,
                 surface::rect(15, 33, 294, 20),
-                &format!("{state} · {site}"),
+                &{let pid=match (*p).webview.as_deref(){Some(BrowserEngine::Servo(s))=>s.tab_pid(tab.id),Some(BrowserEngine::Ultralight(u))=>u.media.get().and_then(|s|s.tab_pid(tab.id)),_=>None};
+            let ram=pid.and_then(crate::performance::memory::renderer_mib).map(|(n,_)|format!("{n} MiB")).unwrap_or_else(||"Shared".into());
+            format!("{state} · {ram} · {site}")},
                 c.accent,
                 13,
                 400,
