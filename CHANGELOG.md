@@ -9,6 +9,14 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.8.5] — Servo background scheduling
+
+**Preview.** Functional testing is scheduled for Phase 6.
+
+- Reduce unnecessary worker wakeups after a background tab passes its idle checks. Activation and queued commands still wake the monitor. Keep frequent sampling for visible tabs and skip redundant idle probes while processing commands.
+
+[Desktop test scope](https://github.com/aksh120/Nexora/blob/v1.8.5/VALIDATION.md)
+
 ## [1.8.4] — Network cache tuning
 
 **Preview.** Functional testing is scheduled for Phase 6.

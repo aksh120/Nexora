@@ -820,7 +820,8 @@ impl ServoBackend {
             let activated = is_active && !was_active;
             was_active = is_active;
             if !activated && !(active_sess.is_some() && shared_bg.queued()) && last_poll.elapsed() < interval {
-                std::thread::park_timeout(interval.saturating_sub(last_poll.elapsed()).min(Duration::from_secs(5)));
+                let cap=if !is_active&&safe>hidden&&active_sess.is_some(){15}else{5};
+                std::thread::park_timeout(interval.saturating_sub(last_poll.elapsed()).min(Duration::from_secs(cap)));
                 continue;
             }
             last_poll = Instant::now();
@@ -884,7 +885,8 @@ impl ServoBackend {
             };
 
             let commanded = shared_bg.run_next(sess_id);
-            if !is_active {
+            if commanded {shared_bg.safe_idle_secs.store(0,Ordering::Release);}
+            if !is_active && !commanded {
                 let started = crate::storage::history::current_epoch_secs().max(0) as u64;
                 let safe = wd_exec(wd_port, sess_id, include_str!("servo_idle.js")).ok()
                     .and_then(|body| serde_json::from_str::<serde_json::Value>(&body).ok())
