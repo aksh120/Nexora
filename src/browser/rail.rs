@@ -7,6 +7,7 @@ pub struct Library {
     pub enabled: bool,
     pub notes: Vec<String>,
     pub saved: Vec<String>,
+    pub apps:Vec<String>,
 }
 const ACTIONS: &[(&str, &str)] = &[
     ("\u{e711}", "Close sidebar"),
@@ -21,6 +22,7 @@ const ACTIONS: &[(&str, &str)] = &[
     ("\u{e768}", "Media sidebar"),
     ("\u{e70b}", "Notes"),
     ("\u{e718}", "Reading list & pins"),
+    ("\u{e774}","Web apps"),
 ];
 impl WindowContext {
     pub(super) fn tools_width(&self) -> i32 {
@@ -275,6 +277,33 @@ impl HostWindow {
             }
             8 => Self::workspaces(h, p),
             9 => Self::toggle_media_sidebar(h, p),
+            12 if !(*p).private_window=>{
+                let mut sites=["https://web.whatsapp.com/","https://discord.com/app","https://open.spotify.com/","https://web.telegram.org/","https://mail.google.com/","https://calendar.google.com/"].map(String::from).to_vec();
+                sites.extend((*p).library.apps.clone());
+                let mut rows=vec!["Pin current address".to_string()];
+                rows.extend(sites.iter().map(|s|s.chars().take(66).collect::<String>()));
+                let choice=Self::choose(h,"Sidebar web apps",&rows);
+                if GetWindowLongPtrW(h,GWLP_USERDATA)!=p as isize{return}
+                if choice==1{
+                    let address=(*p).tab_manager.borrow().get_active_tab().filter(|t|!t.is_private).map(|t|t.url.clone());
+                    if let Some(url)=address.filter(|s|crate::app::application::valid_launch_url(s)&&url::Url::parse(s).is_ok_and(|u|u.username().is_empty()&&u.password().is_none())){
+                        (*p).library.apps.retain(|v|v!=&url);
+                        (*p).library.apps.insert(0,url);
+                        (*p).library.apps.truncate(20);(*p).save_library();
+                    }
+                }else if let Some(site)=sites.get(choice.wrapping_sub(2)).filter(|s|crate::app::application::valid_launch_url(s)){
+                    let mut opts=vec!["Open in tab".into(),"Open beside current page".into()];
+                    if choice>=8{opts.push("Unpin".into())}
+                    let open=Self::choose(h,"Open web app",&opts);
+                    if GetWindowLongPtrW(h,GWLP_USERDATA)!=p as isize{return}
+                    match open{
+                     1=>Self::open_tab_at(h,p,false,site.clone()),
+                     2=>{let _=tools::workspace::split(h,p,site);},
+                     3=>{(*p).library.apps.retain(|s|s!=site);(*p).save_library();},
+                     _=>{}
+                    }
+                }
+            }
             10 | 11 => {
                 let notes = n == 10;
                 let mut items = vec![if notes {

@@ -9,6 +9,14 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.1.0] — Pinned sidebar applications
+
+**Preview.** Functional testing is scheduled for Phase 6.
+
+- Open Web apps in the tools sidebar for WhatsApp, Discord, Spotify, Telegram, Gmail and Calendar. Pin the current regular web address, remove pins and launch in a tab or split pane. Private tabs cannot create pins.
+
+[Desktop test scope](https://github.com/aksh120/Nexora/blob/v2.1.0/VALIDATION.md)
+
 ## [2.0.0] — Nexora 2 desktop interface
 
 **Preview.** Functional testing is scheduled for Phase 6.
