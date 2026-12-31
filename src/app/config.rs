@@ -149,6 +149,8 @@ pub struct NexoraConfig {
     #[serde(default)]
     pub limits: crate::performance::limits::Limits,
     pub suspension_timeout_minutes: u32,
+    #[serde(default)]
+    pub adaptive_cache:bool,
     pub disk_cache_limit_mb: u32,
     pub media_cache_limit_mb: u32,
     pub ad_block_enabled: bool,
@@ -202,6 +204,7 @@ impl Default for NexoraConfig {
             appearance: Default::default(),
             limits: Default::default(),
             suspension_timeout_minutes: 10,
+            adaptive_cache:false,
             disk_cache_limit_mb: 256,
             media_cache_limit_mb: 128,
             ad_block_enabled: true,

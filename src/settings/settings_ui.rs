@@ -29,6 +29,7 @@ impl SettingsUi {
         let trim_ws_checked = if config.memory_governor.auto_trim_working_set { "checked" } else { "" };
         let pressure_thresh = config.memory_governor.pressure_threshold_percent;
         let susp_timeout = config.suspension_timeout_minutes;
+        let adaptive=if config.adaptive_cache{"checked"}else{""};
         let disk_cache = config.disk_cache_limit_mb;
         let media_cache = config.media_cache_limit_mb;
         let version = BrandIdentity::version();
@@ -650,6 +651,7 @@ impl SettingsUi {
                                 <div class="setting-title">Disk Cache Limit</div>
                                 <div class="setting-desc">Maximum disk space allocated for web resource caching</div>
                             </div>
+                            <label>Auto size on restart <input type="checkbox" {adaptive} onchange="saveSetting('adaptive_cache',this.checked)"></label>
                             <select class="select-input" onchange="saveSetting('disk_cache_limit_mb', parseInt(this.value))">
                                 <option value="64" {dc64_sel}>64 MB</option>
                                 <option value="128" {dc128_sel}>128 MB</option>

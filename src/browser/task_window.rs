@@ -118,9 +118,10 @@ impl Monitor {
             } else {
                 title.as_str()
             };
+            let network=tab.page_metrics.map(|(_,_,bytes)|format!(" · {} KiB loaded",bytes/1024)).unwrap_or_default();
             let (process, metrics) = cost.split_once('\t').unwrap_or(("", "—\t—"));
             let row = format!(
-                "{title}\tTab {n} · {process}\t{state} {sound}\t{}\t{metrics}",
+                "{title}\tTab {n}{network} · {process}\t{state} {sound}\t{}\t{metrics}",
                 (*ptr).engine_label(n)
             );
             if row.to_lowercase().contains(&query) || tab.url.to_lowercase().contains(&query) {

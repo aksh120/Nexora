@@ -9,6 +9,14 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.8.4] — Network cache tuning
+
+**Preview.** Functional testing is scheduled for Phase 6.
+
+- In Storage and Cache choose automatic sizing for Standard to adjust disk and media cache budgets to free memory at startup. Manual sizes remain available. No speculative third-party requests are made. Task manager shows per-page transfer totals where reported by the runtime.
+
+[Desktop test scope](https://github.com/aksh120/Nexora/blob/v1.8.4/VALIDATION.md)
+
 ## [1.8.3] — Task manager trends and quick cleanup
 
 **Preview.** Functional testing is scheduled for Phase 6.

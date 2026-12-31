@@ -128,8 +128,12 @@ impl WebViewEngine {
             .map(String::from)
             .collect();
 
-        browser_args_vec.extend(crate::storage::cache::size_arguments(
-            cfg.disk_cache_limit_mb, cfg.media_cache_limit_mb));
+        let (disk,media)=if cfg.adaptive_cache{
+            crate::performance::MemoryPressureMonitor::query_system_memory().map(|info|match info.avail_phys_bytes>>30{
+                0..=1=>(128,64),2..=5=>(256,128),_=>(512,256)
+            }).unwrap_or((256,128))
+        }else{(cfg.disk_cache_limit_mb,cfg.media_cache_limit_mb)};
+        browser_args_vec.extend(crate::storage::cache::size_arguments(disk,media));
 
         if let Some(angle_sw) = cfg.angle_backend.as_chromium_switch().filter(|_|cfg.hardware_acceleration) {
             browser_args_vec.push(angle_sw.to_string());
@@ -2634,6 +2638,7 @@ impl WebViewEngine {
         let mut config = crate::app::config::NexoraConfig::load_or_default(&paths.app_data_dir);
 
         match key {
+            "adaptive_cache"=>config.adaptive_cache=val.as_bool().unwrap_or(false),
             "homepage" => {
                 if let Some(s) = val.as_str() {
                     config.homepage = s.to_string();
