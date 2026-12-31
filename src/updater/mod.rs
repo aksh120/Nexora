@@ -94,8 +94,9 @@ impl UpdateService {
     }
     fn work(&self, install: bool, retry: bool) {
         if !install && !retry {
+            let cfg=crate::app::application::ApplicationPaths::resolve().ok().map(|p|crate::app::config::NexoraConfig::load_or_default(&p.app_data_dir));
             #[cfg(not(test))]
-            let result = UpdateDetector::latest();
+            let result = UpdateDetector::channel(cfg.as_ref().is_some_and(|c|c.beta_updates));
             #[cfg(test)]
             let result =
                 UpdateDetector::parse_release_json(r#"{"tag_name":"v0.9.9"}"#).map(|x| x.unwrap());
@@ -114,7 +115,7 @@ impl UpdateService {
                 s.phase = "current";
                 return;
             }
-            let auto = installer::valid(&r)
+            let auto = cfg.is_some_and(|c|!c.manual_updates)&& installer::valid(&r)
                 && installer::installed()
                 && crate::app::application::container().is_none()
                 && crate::app::application::site_mode().is_none();

@@ -151,6 +151,8 @@ pub struct NexoraConfig {
     pub suspension_timeout_minutes: u32,
     #[serde(default)]
     pub adaptive_cache:bool,
+    #[serde(default)] pub beta_updates:bool,
+    #[serde(default)] pub manual_updates:bool,
     pub disk_cache_limit_mb: u32,
     pub media_cache_limit_mb: u32,
     pub ad_block_enabled: bool,
@@ -204,7 +206,7 @@ impl Default for NexoraConfig {
             appearance: Default::default(),
             limits: Default::default(),
             suspension_timeout_minutes: 10,
-            adaptive_cache:false,
+            adaptive_cache:false,beta_updates:false,manual_updates:false,
             disk_cache_limit_mb: 256,
             media_cache_limit_mb: 128,
             ad_block_enabled: true,

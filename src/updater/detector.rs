@@ -23,7 +23,11 @@ pub struct ReleaseInfo {
 pub struct UpdateDetector;
 impl UpdateDetector {
     pub fn latest() -> Result<ReleaseInfo> {
+        Self::channel(false)
+    }
+    pub fn channel(beta:bool)->Result<ReleaseInfo>{
         for endpoint in ["latest", "?per_page=25"] {
+            if beta&&endpoint=="latest"{continue}
             let url = if endpoint == "latest" {
                 "https://api.github.com/repos/aksh120/Nexora/releases/latest"
             } else {
@@ -52,7 +56,7 @@ impl UpdateDetector {
             if let Ok(out) = out {
                 if out.status.success() {
                     if let Ok(Some(r)) =
-                        Self::parse_release_json(&String::from_utf8_lossy(&out.stdout))
+                        Self::parse_channel(&String::from_utf8_lossy(&out.stdout),beta)
                     {
                         return Ok(r);
                     }
@@ -64,6 +68,9 @@ impl UpdateDetector {
         ))
     }
     pub fn parse_release_json(json_str: &str) -> Result<Option<ReleaseInfo>> {
+        Self::parse_channel(json_str,false)
+    }
+    fn parse_channel(json_str:&str,beta:bool)->Result<Option<ReleaseInfo>>{
         let val: serde_json::Value = serde_json::from_str(json_str)
             .map_err(|e| NexoraError::Other(format!("JSON parse error: {}", e)))?;
 
@@ -84,7 +91,7 @@ impl UpdateDetector {
 
         for obj in candidates {
             // Skip unpublished drafts
-            if obj["draft"].as_bool() == Some(true) || obj["prerelease"].as_bool() == Some(true) {
+            if obj["draft"].as_bool() == Some(true) || (!beta && obj["prerelease"].as_bool() == Some(true)) {
                 continue;
             }
 

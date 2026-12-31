@@ -9,6 +9,15 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.9.7] — Update channels and download preferences
+
+**Preview.** Functional testing is scheduled for Phase 6.
+
+- Choose Stable or Beta and turn background installer downloads on or off from Shields → Update preferences. Changes take effect after restart. Stable ignores previews. Beta includes GitHub prereleases and can be ahead of Stable until a newer stable release appears.
+- Downloads retain size and SHA-256 checks. Publisher signing, delta delivery and automatic rollback are not enabled.
+
+[Desktop test scope](https://github.com/aksh120/Nexora/blob/v1.9.7/VALIDATION.md)
+
 ## [1.9.6] — Privacy overview
 
 **Preview.** Functional testing is scheduled for Phase 6.

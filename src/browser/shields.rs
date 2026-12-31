@@ -44,6 +44,7 @@ impl HostWindow {
         rows.push("Engine automation".into());
         rows.push("Cookies for this page".into());
         rows.push("Privacy overview".into());
+        rows.push("Update preferences".into());
         let action = Self::picker(
             h,
             "Nexora Shields and tools",
@@ -59,6 +60,16 @@ impl HostWindow {
             return;
         }
         match action {
+            17=>{
+              let Ok(path)=ApplicationPaths::resolve()else{return};
+              let c=NexoraConfig::load_or_default(&path.app_data_dir);
+              let n=Self::choose(h,"Updates · Applies after restart",&[format!("Channel · {}",if c.beta_updates{"Beta"}else{"Stable"}),format!("Automatic downloads · {}",if c.manual_updates{"Off"}else{"On"})]);
+              if n==1{
+                 let x=Self::choose(h,"Beta includes untested previews",&["Stable".into(),"Beta".into()]);
+                 if x>0{settings(h,|c|c.beta_updates=x==2);}
+              }else if n==2{settings(h,|c|c.manual_updates=!c.manual_updates);}
+              return
+            }
             16=>{
                let stats=(*p).adblock_engine.get_stats();
                let mut entries=vec!["Review site permissions".into(),
