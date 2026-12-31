@@ -9,6 +9,15 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.6.7] — Browsing sessions in History
+
+**Untested preview.** Testing is deferred to the final phase.
+
+- Group history by browsing session, local date or website. Search within a rolling time range, collapse groups or restore up to 12 entries into separate tabs.
+- A gap of more than 30 minutes starts a new group. Nexora stores the latest visit per address, so the groups approximate past sessions.
+
+[Desktop test scope](https://github.com/aksh120/Nexora/blob/v1.6.7/VALIDATION.md)
+
 ## [1.6.6] — Bookmark folders and quick access
 
 **Untested preview.** Testing is deferred to the final phase.

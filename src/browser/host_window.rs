@@ -2409,7 +2409,7 @@ impl HostWindow {
         }
     }
 
-    unsafe fn open_tab_at(hwnd: HWND, ptr: *mut WindowContext, is_private: bool, homepage: String) {
+    pub(crate) unsafe fn open_tab_at(hwnd: HWND, ptr: *mut WindowContext, is_private: bool, homepage: String) {
         unsafe {
             if is_private&&!(*ptr).private_window{private_window::open(hwnd,ptr,&homepage);return}
             let is_private=(*ptr).private_window;

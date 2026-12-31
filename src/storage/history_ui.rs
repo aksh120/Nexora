@@ -36,7 +36,7 @@ impl HistoryUi {
 
                 entry_cards.push_str(&format!(
                     r###"
-                    <div class="history-row" data-id="{id}" data-search="{search_term}">
+                    <div class="history-row" data-when="{stamp}" data-id="{id}" data-search="{search_term}">
                         <div class="time-col num">{time_str}</div>
                         <div class="icon-col">{globe_icon}</div>
                         <div class="info-col">
@@ -56,7 +56,7 @@ impl HistoryUi {
                         </div>
                     </div>
                     "###,
-                    id = entry.id,
+                    stamp = entry.visit_time,id = entry.id,
                     escaped_title = escaped_title,
                     escaped_url = escaped_url,
                     escaped_domain = escaped_domain,
@@ -289,7 +289,11 @@ impl HistoryUi {
     </div>
 
     <div class="content-container">
-        <div class="history-list" id="history-container">
+        <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:12px 0">
+          <select id="history-mode" class="input-text" style="width:auto" aria-label="Group history by"><option value="session">Sessions</option><option value="site">Website</option><option value="date">Day</option></select>
+          <select id="history-range" class="input-text" style="width:auto" aria-label="Time range"><option value="0">All records</option><option value="1">Last 24 hours</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option></select>
+          <span id="history-count" role="status"></span>
+        </div><div class="history-list" id="history-container">
             {entry_cards}
         </div>
     </div>
@@ -326,7 +330,7 @@ impl HistoryUi {
             }}
             const row = document.querySelector(`.history-row[data-id="${{id}}"]`);
             if (row) {{
-                row.remove();
+                row.remove();regroup();
             }}
             showToast("Entry removed");
         }}
@@ -339,7 +343,7 @@ impl HistoryUi {
                     }}));
                 }}
                 const container = document.getElementById('history-container');
-                container.innerHTML = `
+                document.getElementById("history-count").textContent="";container.innerHTML = `
                     <div class="empty-state">
                         <h3>Browsing history cleared</h3>
                         <p>Visited webpages will appear here as you browse</p>
@@ -349,18 +353,56 @@ impl HistoryUi {
             }}
         }}
 
-        function filterHistory(query) {{
-            const q = query.toLowerCase().trim();
-            const rows = document.querySelectorAll('.history-row');
-            rows.forEach(r => {{
-                const text = r.getAttribute('data-search') || '';
-                if (!q || text.includes(q)) {{
-                    r.style.display = 'flex';
-                }} else {{
-                    r.style.display = 'none';
-                }}
-            }});
-        }}
+        const list=document.getElementById('history-container');
+const modes=document.getElementById('history-mode');
+const range=document.getElementById('history-range');
+function restoreGroup(group){{
+ const ids=Array.from(group.querySelectorAll('.history-row')).map(row=>Number(row.dataset.id));
+ if(!ids.length)return;
+ window.chrome?.webview?.postMessage(JSON.stringify({{action:'restore_history',value:ids.slice(0,12)}}));
+}}
+function filterHistory(query){{
+ const all=Array.from(list.querySelectorAll('.history-row'));
+ if(!all.length)return;
+ all.sort((a,b)=>Number(b.dataset.when)-Number(a.dataset.when));
+ const groups=new Map(),limit=Number(range.value),q=query.trim().toLowerCase();
+ let previous=0,session=0;
+ const store=document.createDocumentFragment();
+ for(const row of all){{
+   const ms=Number(row.dataset.when)*1000,date=new Date(ms);
+   if(previous-ms>1800000)session++;
+   previous=ms;
+   const dateLabel=date.toLocaleDateString(undefined,{{weekday:'short',month:'short',day:'numeric',year:'numeric'}});
+   const time=date.toLocaleTimeString(undefined,{{hour:'2-digit',minute:'2-digit'}});
+   row.querySelector('.time-col').textContent=time;
+   row.title=date.toLocaleString();
+   row.style.display='';
+   if((limit && ms<Date.now()-limit*86400000)||!row.dataset.search.toLowerCase().includes(q)){{
+     row.style.display='none';store.appendChild(row);continue;
+   }}
+   const host=row.querySelector('.domain-text').textContent;
+   const key=modes.value==='date'?dateLabel:modes.value==='site'?host:session;
+   if(!groups.has(key))groups.set(key,{{label:modes.value==='session'?dateLabel+' · '+time:key,rows:[]}});
+   groups.get(key).rows.push(row);
+ }}
+ list.innerHTML='';
+ document.getElementById('history-count').textContent=groups.size+' groups';
+ for(const entry of groups.values()){{
+    const group=document.createElement('details');group.open=true;
+    group.style.cssText='padding:12px 0;border-bottom:1px solid var(--border)';
+    const head=document.createElement('summary');head.style.cssText='cursor:pointer;font-weight:600;padding:6px';
+    head.textContent=entry.label+'  ·  '+entry.rows.length;
+    const btn=document.createElement('button');btn.className='btn btn-sm';btn.style.marginLeft='16px';
+    btn.textContent=entry.rows.length>12?'Restore latest 12':'Restore tabs';
+    btn.onclick=e=>{{e.preventDefault();restoreGroup(group)}};
+    head.appendChild(btn);group.appendChild(head);
+    for(const row of entry.rows)group.appendChild(row);
+    list.appendChild(group);
+ }}
+ list.appendChild(store);
+}}
+function regroup(){{filterHistory(document.getElementById('history-search').value)}}
+modes.onchange=range.onchange=regroup;regroup();
     </script>
 </body>
 </html>"###,

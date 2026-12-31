@@ -2207,6 +2207,18 @@ impl WebViewEngine {
                     if ok{(*p).refresh_bar(hwnd);let _=engine.navigate_tab(tab_id,"nexora://bookmarks");}
                     else{let _=engine.execute_script_tab(tab_id,"showToast('Unable to update. Check the website and try again.')");}
                 },
+                "restore_history" => unsafe{
+                    use windows::Win32::UI::WindowsAndMessaging::*;
+                    let p=GetWindowLongPtrW(hwnd,GWLP_USERDATA)as *mut crate::browser::host_window::WindowContext;
+                    if p.is_null()||(*p).private_window||!(*p).tab_manager.borrow().get_active_tab().is_some_and(|t|t.id==tab_id&&!t.is_private&&t.url.trim_end_matches('/')=="nexora://history"){return}
+                    let Some(ids)=payload.value.as_ref().and_then(|v|v.as_array()).filter(|a|!a.is_empty()&&a.len()<=12)else{return};
+                    let Ok(db)=crate::storage::db::shared_db()else{return};
+                    let Ok(entries)=crate::storage::HistoryManager::new(db).get_recent(10000)else{return};
+                    for entry in entries.into_iter().filter(|e|ids.iter().any(|i|i.as_i64()==Some(e.id))&&crate::app::application::valid_launch_url(&e.url)).rev(){
+                        if GetWindowLongPtrW(hwnd,GWLP_USERDATA)!=p as isize{break}
+                        crate::browser::HostWindow::open_tab_at(hwnd,p,false,entry.url);
+                    }
+                }
                 "delete_history_entry" => {
                     if let Some(id) = payload.id {
                         log::info!("[IPC Action] Deleting history entry #{}", id);
