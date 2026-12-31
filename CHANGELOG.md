@@ -9,6 +9,14 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.3.0] — Split layout controls
+
+**Preview.** Functional testing is scheduled for Phase 6.
+
+- The split view menu now offers 35/65, 50/50 and 65/35 ratios, plus swapping secondary panes. Layouts keep the existing two to four independent windows, drag-to-split, linked scroll and workspace restoration.
+
+[Desktop test scope](https://github.com/aksh120/Nexora/blob/v2.3.0/VALIDATION.md)
+
 ## [2.2.0] — Workspace focus and cleanup
 
 **Preview.** Functional testing is scheduled for Phase 6.

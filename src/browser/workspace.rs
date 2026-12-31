@@ -629,6 +629,7 @@ pub(crate) unsafe fn panes(h: HWND, p: *mut WindowContext) {
         }
         .into(),
         "Close extra panes".into(),
+        "Narrow first pane · 35%".into(),"Wide first pane · 65%".into(),"Swap secondary panes".into(),
     ];
     for (title, _) in &tabs {
         actions.push(format!("Add · {title}"));
@@ -657,8 +658,10 @@ pub(crate) unsafe fn panes(h: HWND, p: *mut WindowContext) {
             (*p).sync_scroll = !(*p).sync_scroll;
         }
         5 => close_sides(p),
+        6|7=>{(*p).division=if n==6{35}else{65};tile(h,p);}
+        8=>{if !(*p).extras.is_empty(){if let Some(side)=(*p).side.replace((&(*p).extras)[0]){(&mut (*p).extras)[0]=side;}tile(h,p);}}
         _ => {
-            if let Some((_, url)) = tabs.get(n.wrapping_sub(6)) {
+            if let Some((_, url)) = tabs.get(n.wrapping_sub(9)) {
                 if !split(h, p, url) {
                     HostWindow::choose(
                         h,
