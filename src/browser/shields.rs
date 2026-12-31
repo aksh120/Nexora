@@ -547,7 +547,6 @@ impl HostWindow {
                 return;
             }
             8 => {
-                use crate::app::config::StreamingEngineMode as Mode;
                 let Some((id, _)) = selected else {
                     Self::choose(h, "Open a site for a recommendation", &[]);
                     return;
@@ -577,19 +576,10 @@ impl HostWindow {
                             .iter()
                             .any(|&suffix| host == suffix || host.ends_with(&format!(".{suffix}")))
                     });
-                let (target, reason) = match current {
-                    Mode::Ultralight if issue.is_some() || stressed || playing || video => {
-                        (Mode::Servo, "Native media path without WebView2")
-                    }
-                    Mode::Servo if issue.is_some() || stressed => {
-                        (Mode::Standard, "Try Standard for compatibility")
-                    }
-                    Mode::Standard if issue.is_some() || stressed => {
-                        (Mode::Servo, "Try a different renderer")
-                    }
-                    _ if playing || video => (current, "Keep the current media session"),
-                    _ => (current, "No failure signal · Keep this engine"),
-                };
+                let failures=(*p).tab_manager.borrow().get_tab(id).map(|t|t.failed_loads).unwrap_or_default();
+                let saved=tools::site_key(&address).and_then(|k|(*p).site_modes.get(&k).copied());
+                let (target,reason)=automation::recommend(current,&address,issue.is_some()||stressed||failures>=2,playing||video,saved);
+                let reason=if failures>=2{format!("{reason} · {failures} failures in this tab")}else{reason.to_owned()};
                 let mut list = vec![
                     reason.to_string(),
                     format!("Current renderer · {}", (*p).engine_label(id)),
@@ -603,13 +593,17 @@ impl HostWindow {
                 if blocks > 0 {
                     list.push(format!("{blocks} requests blocked · Check Shields"))
                 }
-                let handoff = current != target && crate::app::application::container().is_none();
+                let handoff=tools::eligible(current,target,false,&address)&&crate::app::application::container().is_none();
+                let can_save=issue.is_none()&&failures==0&&crate::app::application::site_mode().is_none()&&crate::app::application::container().is_none()&&tools::site_key(&address).is_some();
+                if can_save{list.push("Remember this working engine".into());}
+                let save_index=list.len();
                 if handoff {
-                    list.push(format!("Review opening in {}", target.display_name()));
+                    list.push(format!("Open URL in separate {} profile", target.display_name()));
                 }
                 list.push("Website engine settings".into());
                 let answer =
                     Self::choose(h, &format!("Suggested · {}", target.display_name()), &list);
+                if GetWindowLongPtrW(h,GWLP_USERDATA)!=p as isize{return}
                 let same = (*p)
                     .tab_manager
                     .borrow()
@@ -621,7 +615,11 @@ impl HostWindow {
                 if answer == list.len() {
                     Self::engines(h, p);
                 } else if handoff && answer + 1 == list.len() {
-                    Self::handoff(h, p, &address, target, false);
+                    if !automation::launch(&address,target){Self::choose(h,"Engine unavailable",&[]);}
+                }else if can_save&&answer==save_index{
+                    if let Some(key)=tools::site_key(&address){
+                        if settings(h,|c|{c.site_modes.insert(key.clone(),current);}){(*p).site_modes.insert(key,current);}
+                    }
                 }
                 return;
             }

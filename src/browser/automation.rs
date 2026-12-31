@@ -166,3 +166,89 @@ fn typed_addresses_only_match_exact_secure_origins() {
     rules.insert("https://example.org".into(), Standard);
     assert_eq!(route(&rules, Ultralight, url, false), None);
 }
+pub(super) fn recommend(
+    current: Mode,
+    url: &str,
+    failed: bool,
+    media: bool,
+    saved: Option<Mode>,
+) -> (Mode, &'static str) {
+    let fallback = if current == Mode::Servo {
+        Mode::Standard
+    } else {
+        Mode::Servo
+    };
+    if failed {
+        return (fallback, "Compatibility or playback issue");
+    }
+    if let Some(m) =
+        saved.filter(|&m| m == current || super::tools::eligible(current, m, false, url))
+    {
+        return (m, "Your saved website choice");
+    }
+    if media {
+        return (
+            if current == Mode::Ultralight {
+                Mode::Servo
+            } else {
+                current
+            },
+            "Video or audio detected",
+        );
+    }
+    let Ok(u) = url::Url::parse(url) else {
+        return (current, "Keep current renderer");
+    };
+    let host = u.host_str().unwrap_or("");
+    let section = u.path_segments().and_then(|mut p| p.next()).unwrap_or("");
+    if matches!(
+        section,
+        "docs" | "article" | "articles" | "blog" | "wiki" | "manual"
+    ) || (host.starts_with("docs.") && host != "docs.google.com")
+        || host.ends_with(".wikipedia.org")
+    {
+        return (Mode::Ultralight, "Article or documentation");
+    }
+    if matches!(section, "app" | "editor" | "dashboard" | "mail")
+        || matches!(
+            host,
+            "discord.com" | "docs.google.com" | "mail.google.com" | "app.slack.com"
+        )
+    {
+        return (
+            if current == Mode::Ultralight {
+                Mode::Servo
+            } else {
+                Mode::Standard
+            },
+            "Interactive application",
+        );
+    }
+    (current, "No compatibility warning")
+}
+#[test]
+fn respects_lightweight_boundary() {
+    use Mode::*;
+    for address in [
+        "https://discord.com",
+        "https://s.test/app",
+        "https://s.test/docs",
+    ] {
+        for failed in [true, false] {
+            for media in [true, false] {
+                assert_ne!(
+                    recommend(Ultralight, address, failed, media, Some(Standard)).0,
+                    Standard
+                )
+            }
+        }
+    }
+    assert_eq!(
+        recommend(Standard, "https://example.com/docs/a", false, false, None).0,
+        Ultralight
+    );
+    assert_eq!(
+        recommend(Servo, "https://example.com/app", false, false, None).0,
+        Standard
+    );
+}

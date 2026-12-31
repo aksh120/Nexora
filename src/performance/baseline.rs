@@ -1342,9 +1342,25 @@ mod tests {
             ui.getElementById('toggle').click();
             const slider=ui.getElementById('volume');
             slider.value=30;slider.oninput();
-            const good=hits===1 && a.volume===0.3 && b.volume===0.3;
+            const speed=ui.getElementById('speed');
+            speed.value='4';speed.onchange();
+            const good=hits===1 && a.volume===0.3 && b.volume===0.3 &&
+                 speed.value==='4' && ui.getElementById('previousFrame') &&
+                 ui.getElementById('frameTools') && ui.getElementById('decode') &&
+                 ui.getElementById('balance') && ui.getElementById('remember').disabled;
+            const raw=document.createElement('iframe');
+            raw.style.cssText='position:absolute;width:300px;height:190px';
+            document.body.appendChild(raw);
+            pick.onchange();
+            const frameList=ui.getElementById('frameList');
+            frameList.selectedIndex=frameList.options.length-1;
+            ui.getElementById('expandFrame').click();
+            const expanded=raw.style.position==='fixed';
+            ui.getElementById('expandFrame').click();
+            const restored=raw.style.position==='absolute';
+            raw.remove();
             ui.getElementById('close').click();
-            window.reportProbe('player-check',Number(good&&!document.getElementById('nexora-media-panel')));
+            window.reportProbe('player-check',Number(good&&expanded&&restored&&!document.getElementById('nexora-media-panel')));
             }}catch(e){{window.reportProbe('player-check', ...Array.from(String(e),c=>c.charCodeAt(0)))}}
         "#);
         engine.execute_script_tab(id,&script).unwrap();

@@ -9,6 +9,14 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [3.0.0] — Intelligent engine recommendations
+
+- Fix the media panel script error in previews v1.7.6 through v2.6.0. Frame stall monitoring and frame rate reporting now keep separate samples.
+- Shields → Recommend an engine combines the active renderer, article or app URL patterns, detected media, frame drops, saved engine preferences and repeated failure signals. Review the reason, remember a working choice or launch a compatible engine in a separate profile.
+- Recommendations never hand off private or container pages. Option 1 excludes WebView2. Address automation remains opt-in. Handoffs send the URL, not cookies, forms or video state.
+
+[Desktop test scope](https://github.com/aksh120/Nexora/blob/v3.0.0/VALIDATION.md)
+
 ## [2.6.0] — Browser data migration
 
 **Preview.** Functional testing is scheduled for Phase 6.

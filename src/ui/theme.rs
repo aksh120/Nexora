@@ -147,8 +147,12 @@ mod tests {
         let dark = ThemePalette::dark();
         assert!(dark.is_dark);
         assert_eq!(dark.window_bg, rgb(11, 14, 18));
-        assert_eq!(dark.tab_bar_bg,rgb(14,17,22));
-        assert_eq!(dark.accent_color,rgb(96,138,255));
+        assert_eq!(dark.tab_bar_bg,rgb(15,18,24));
+        assert_eq!(dark.accent_color,rgb(134,176,255));
+        assert_eq!(dark.tab_inactive_bg,dark.tab_bar_bg);
+        assert_eq!(dark.toolbar_bg,rgb(24,28,36));
+        assert_eq!(dark.tab_active_bg,rgb(36,42,54));
+        assert_ne!(dark.tab_active_bg,dark.tab_inactive_bg);
 
         let light = ThemePalette::light();
         assert!(!light.is_dark);

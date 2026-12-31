@@ -2384,7 +2384,7 @@ impl HostWindow {
             let ptr = GetWindowLongPtrW(hwnd,GWLP_USERDATA) as *mut WindowContext;
             if ptr.is_null() { return; }
             (*ptr).reset_loader(hwnd);
-            if let Some(t)=(*ptr).tab_manager.borrow_mut().get_tab_mut(tab){t.page_issue=Some(crate::tabs::tab::RENDERER_STOPPED);}
+            if let Some(t)=(*ptr).tab_manager.borrow_mut().get_tab_mut(tab){t.failed_loads=t.failed_loads.saturating_add(1);t.page_issue=Some(crate::tabs::tab::RENDERER_STOPPED);}
             (*ptr).tab_manager.borrow_mut().update_title(tab,"Could not open tab — Reload to retry");
             let _ = InvalidateRect(hwnd,None,false);
         }

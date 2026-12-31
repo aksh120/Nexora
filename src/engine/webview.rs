@@ -1524,6 +1524,7 @@ impl WebViewEngine {
                                     if let Some(ref event) = args { let _ = event.WebErrorStatus(&mut code); }
                                     navigation_issue(code)
                                 };
+                                if is_success.as_bool(){tab.failed_loads=0}else if tab.page_issue.is_some(){tab.failed_loads=tab.failed_loads.saturating_add(1)}
                             }
                             let active = tabs.active_tab_id() == Some(tab_id);
                             drop(tabs);

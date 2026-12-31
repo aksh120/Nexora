@@ -317,7 +317,7 @@ impl HostWindow {
 
 use crate::app::config::StreamingEngineMode as Mode;
 
-fn site_key(url: &str) -> Option<String> {
+pub(super) fn site_key(url: &str) -> Option<String> {
     let rest = url
         .strip_prefix("https://")
         .or_else(|| url.strip_prefix("http://"))?;

@@ -524,7 +524,7 @@
     }
     if(current===p)out.textContent=' Estimates at '+width+'×'+height+' 30 fps · '+results.join(' · ');
   };
-  let lastSample, resumeTime, offered;
+  let frameCheckpoint, resumeTime, offered;
   function stream(p){
     const now=performance.now(),q=p?.getVideoPlaybackQuality?.();
     let buffer=0;
@@ -533,11 +533,11 @@
     }
     let frozen=false;
     if(!document.hidden&&p?.videoWidth&&!p.paused&&!p.seeking&&!p.ended&&q?.totalVideoFrames){
-      if(lastSample?.p!==p||lastSample.src!==p.currentSrc||lastSample.frames!==q.totalVideoFrames)
-        lastSample={p,src:p.currentSrc,frames:q.totalVideoFrames,now};
-      else frozen=now-lastSample.now>6000;
+      if(frameCheckpoint?.p!==p||frameCheckpoint.src!==p.currentSrc||frameCheckpoint.frames!==q.totalVideoFrames)
+        frameCheckpoint={p,src:p.currentSrc,frames:q.totalVideoFrames,now};
+      else frozen=now-frameCheckpoint.now>6000;
       if(frozen&&state.watched===p)state.onFreeze?.();
-    }else lastSample=null;
+    }else frameCheckpoint=null;
     $('health').textContent=p?(frozen?'Possible freeze · ':'')+buffer.toFixed(1)+'s buffered':'';
     const ok=!!p&&location.protocol==='https:'&&p.currentSrc&&!p.mediaKeys&&!p.srcObject&&Number.isFinite(p.duration)&&p.duration>30;
     $('remember').disabled=!ok;

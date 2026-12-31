@@ -1733,6 +1733,7 @@ impl UltralightBackend {
         if !ptr.is_null() {
             let is_active = (*ptr).tab_manager.borrow().active_tab_id() == Some(st.tab_id);
             (*ptr).tab_manager.borrow_mut().set_loading(st.tab_id, false);
+            if let Some(t)=(*ptr).tab_manager.borrow_mut().get_tab_mut(st.tab_id){t.failed_loads=t.failed_loads.saturating_add(1);t.page_issue=Some("Ultralight load failed");}
             if is_active {
                 (*ptr).stop_loader_timer(st.parent_hwnd);
             }
@@ -1930,6 +1931,9 @@ impl UltralightBackend {
         if !ptr.is_null() {
             let is_active = (*ptr).tab_manager.borrow().active_tab_id() == Some(st.tab_id);
             (*ptr).tab_manager.borrow_mut().set_loading(st.tab_id, true);
+            if st.api.read_ul_string(_url).starts_with("http"){
+                if let Some(t)=(*ptr).tab_manager.borrow_mut().get_tab_mut(st.tab_id){t.page_issue=None;}
+            }
             if is_active {
                 (*ptr).start_loader_timer(st.parent_hwnd);
             }
@@ -1977,6 +1981,7 @@ impl UltralightBackend {
             let is_active = tabs.active_tab_id() == Some(st.tab_id);
             tabs.set_loading(st.tab_id, false);
             if let Some(tab) = tabs.get_tab_mut(st.tab_id) {
+                if !tab.url.starts_with("data:") && tab.page_issue!=Some("Ultralight load failed"){tab.failed_loads=0;}
                 tab.pending_restore_scroll = None;
                 tab.record_visit(&tab.url.clone());
             }

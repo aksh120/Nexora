@@ -17,3 +17,9 @@ Installers are extracted into isolated directories without registration or short
 - The workload in each rendering mode injects a reading add-on and checks its stylesheet in the page. Parser tests cover mismatched origins and invalid manifest content.
 - Local folder sync tests cover bookmark and reading-list merging, a wrong key and tampering. They do not cover concurrent writes from cloud providers.
 - Engine rule tests cover origin normalization, query and fragment exclusion, isolation and prohibited routes. They do not verify every cross-process handoff on a live site.
+
+## Phase 6 prereleases
+
+The v3.x release process runs the regular Rust suite and JavaScript media and idle checks, one local workload and a 30-second iframe run per mode, plus individual desktop checks for tab visibility, settings, search, filters, bookmarks, onboarding, player controls, handoff and recovery. The visibility test observes the screen through 100 switches and requires an unobstructed interactive desktop. The installer comparison uses a fresh folder without shortcuts or registration. The public updater smoke check downloads the stable setup without installing it.
+
+The fixture exercises simulated media objects in addition to local video playback. Ultralight uses the Servo handoff for the player panel. A pass does not certify live streaming providers, DRM, Windows startup integration, microphone or notification grants, metered networks, the appearance on every display or the behavior of third-party extensions. Previews stay out of the stable channel.
