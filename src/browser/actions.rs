@@ -55,9 +55,7 @@ impl HostWindow {
             2 => Self::mute_id(h, p, id),
             3 => Self::media_controls(h, p),
             4 => {
-                if let Some(e) = &(*p).webview {
-                    let _ = e.trigger_pip();
-                }
+                Self::picture(h,p);
             }
             5 => {
                 let _ = tools::palette::open(h);

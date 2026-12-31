@@ -9,6 +9,13 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.7.0] — Floating video and window controls
+
+- Choose **Page actions → Picture in picture** or Ctrl+Shift+P. Float the largest playing video where supported, or keep the current browser window above other apps for cross-origin players and optional engines. Repeat the command to restore its size and position.
+- The window fallback keeps the entire page visible and resizable. It does not extract a protected stream. The Media center offers automatic video PiP on supported players.
+
+[Desktop test scope](https://github.com/aksh120/Nexora/blob/v1.7.0/VALIDATION.md)
+
 ## [1.6.9] — Personalize the toolbar and Home
 
 **Untested preview.** Testing is deferred to the final phase.

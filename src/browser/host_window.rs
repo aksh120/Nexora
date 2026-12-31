@@ -142,6 +142,7 @@ pub struct WindowContext {
     pub drag_start_y: i32,
     pub is_dragging_tab: bool,
     pub drag_tab_idx: Option<usize>,
+    floating:Option<floating::Floating>,
     audio_focus:bool,
     bindings:bindings::Bindings,
     gesture:Option<(i32,i32)>,
@@ -307,6 +308,7 @@ mod shields;
 mod profiles;
 #[path="actions.rs"]
 mod actions;
+#[path="floating.rs"]mod floating;
 #[path="automation.rs"]
 mod automation;
 #[path="sync.rs"]
@@ -528,7 +530,7 @@ impl HostWindow {
                 drag_start_y: 0,
                 is_dragging_tab: false,
                 drag_tab_idx: None,
-                audio_focus:false,bindings:app_cfg.bindings,gesture:None,
+                floating:None,audio_focus:false,bindings:app_cfg.bindings,gesture:None,
                 library:app_cfg.library,rail_hover:None,
                 media_sidebar:false,media_page:0,media_hits:Default::default(),
                 preview_window: HWND::default(),
@@ -1905,9 +1907,7 @@ impl HostWindow {
                             }
                             'P' | 'p' => {
                                 if shift_pressed {
-                                    if let Some(ref webview) = (*ptr).webview {
-                                        let _ = webview.trigger_pip();
-                                    }
+                                    Self::picture(hwnd,ptr);
                                     return LRESULT(0);
                                 }
                             }
@@ -2177,7 +2177,7 @@ impl HostWindow {
                         13 => Self::open_tab_at(hwnd,ptr,(*ptr).private_window,"nexora://home".into()),
                         14 => Self::tab_layout(hwnd,ptr),
                         15 => Self::profiles(hwnd,ptr),
-                        16 => if let Some(engine)=&(*ptr).webview{let _=engine.trigger_pip();},
+                        16 => Self::picture(hwnd,ptr),
                         18 => Self::customize(hwnd,ptr),
                         19..=21 if !(*ptr).private_window=>Self::open_tab_at(hwnd,ptr,false,["nexora://downloads","nexora://bookmarks","nexora://history"][wparam.0-19].into()),
                         17 if lparam.0==0||(*ptr).tab_manager.borrow().active_tab_id()==Some(lparam.0 as usize)=>Self::page_actions(hwnd,ptr),
