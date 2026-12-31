@@ -8,6 +8,8 @@ struct TreeSample {
     cpu: String,
 }
 struct Monitor {
+    sort:Option<usize>,reverse:bool,
+    samples:std::collections::VecDeque<[usize;2]>,
     status: HWND,
     filter: HWND,
     colors: Colors,
@@ -46,6 +48,8 @@ impl Monitor {
     unsafe fn refresh(&mut self, ptr: *mut WindowContext) {
         let query = label(self.filter).to_lowercase();
         while let Ok(sample) = self.response.try_recv() {
+            if self.samples.len()>=42{self.samples.pop_front();}
+            self.samples.push_back([sample.cpu.trim_end_matches('%').parse::<f32>().unwrap_or(0.) as usize,(sample.memory.0+sample.memory.1)>>20]);
             self.sample = Some(sample);
         }
         let mut pids = vec![];
@@ -123,6 +127,16 @@ impl Monitor {
                 rows.push((n, row));
             }
         }
+        if let Some(col)=self.sort{
+            rows.sort_by_cached_key(|(_,row)|{
+                let value=row.split('\t').nth([0,2,3,4,5][col]).unwrap_or("");
+                if col<3{(0,value.to_lowercase())}else{
+                    let number=value.trim_end_matches('%').split_whitespace().next().and_then(|n|n.parse::<f32>().ok()).unwrap_or(-1.);
+                    ((number*100.)as i64,String::new())
+                }
+            });
+            if self.reverse{rows.reverse()}
+        }
         let _ = self.request.try_send(pids);
 
         let summary=format!("{total}\t{} MiB\t{}\t{:?} mode  ·  {private} private memory  ·  Shared tabs use the same process. Its memory is counted once.", (host+child)>>20,num+1,(*ptr).profile);
@@ -185,6 +199,24 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESU
     }
     if !raw.is_null() {
         match msg {
+            WM_LBUTTONUP=>{
+                let x=l.0&65535;let y=(l.0>>16)&65535;
+                let owner=(*raw).owner;
+                let ptr=GetWindowLongPtrW(owner,GWLP_USERDATA) as *mut WindowContext;
+                if ptr.is_null(){return LRESULT(0)}
+                if (178..206).contains(&y){
+                    let key=[325,481,602,699].iter().filter(|&&cut|x>=cut).count();
+                    (*raw).reverse=if (*raw).sort==Some(key){!(*raw).reverse}else{key>=3};
+                    (*raw).sort=Some(key);
+                }else if (572..834).contains(&x)&&(91..169).contains(&y){
+                    if let Some(engine)=(*ptr).webview.clone(){
+                        let ids=(*ptr).tab_manager.borrow().tabs().iter().filter(|t|!t.is_suspended()&&t.can_be_suspended()&&t.last_accessed.elapsed().as_secs()>=t.idle_grace_secs()).map(|t|t.id).collect::<Vec<_>>();
+                        for id in ids{if !engine.protects_background_work(id)&&(*ptr).tab_manager.borrow_mut().suspend_tab(id){engine.suspend_tab_view(id);}}
+                        let _=InvalidateRect(owner,None,false);
+                    }
+                }
+                (*raw).refresh(ptr);return LRESULT(0)
+            }
             WM_ERASEBKGND => return LRESULT(1),
             WM_PAINT => {
                 paint(h, raw);
@@ -382,7 +414,8 @@ pub(crate) unsafe fn open(owner: HWND) -> windows::core::Result<HWND> {
                         cores,
                     );
                     current.insert(pid, u);
-                    renderers.insert(pid, format!("PID {pid} · {p} MiB private\t{c}\t{ws} MiB"));
+                    let flag=if p>512||c.trim_end_matches('%').parse::<f32>().unwrap_or_default()>35.{"Heavy · "}else{""};
+                    renderers.insert(pid, format!("{flag}PID {pid} · {p} MiB private\t{c}\t{ws} MiB"));
                 }
             }
             samples = current;
@@ -411,7 +444,7 @@ pub(crate) unsafe fn open(owner: HWND) -> windows::core::Result<HWND> {
         edit_brush: CreateSolidBrush(rgb(c.card)),
         request,
         response,
-        sample: None,
+        sample: None,sort:None,reverse:false,samples:Default::default(),
         owner,
         list,
         info,
@@ -476,7 +509,7 @@ unsafe fn paint(h: HWND, raw: *mut Monitor) {
     text(
         dc,
         rect(24, 48, 460, 20),
-        "Select a tab to switch, mute or free up memory.",
+        "Click headings to sort or Processes to sleep idle tabs.",
         c.muted,
         14,
         400,
@@ -504,6 +537,14 @@ unsafe fn paint(h: HWND, raw: *mut Monitor) {
     {
         let x = 24 + i as i32 * 274;
         fill(dc, rect(x, 91, 262, 78), c.card, 10);
+        if i<2{
+            let series=&(*raw).samples;
+            let max=if i==0{100}else{series.iter().map(|p|p[i]).max().unwrap_or(1).max(1)};
+            for(j,item)in series.iter().enumerate(){
+                let height=(item[i]*25/max).clamp(1,25) as i32;
+                fill(dc,rect(x+156+j as i32*2,156-height,1,height),c.accent,0);
+            }
+        }
         text(
             dc,
             rect(x + 14, 100, 205, 20),

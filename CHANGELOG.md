@@ -9,6 +9,14 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.8.3] — Task manager trends and quick cleanup
+
+**Preview.** Functional testing is scheduled for Phase 6.
+
+- Click a task manager column heading to sort, then click again to reverse. CPU and memory cards show recent samples. The process card sleeps eligible idle tabs on click. Renderer IDs distinguish dedicated processes from shared resources. High CPU or private memory readings are flagged when attributable. GPU and network counters are not available per tab.
+
+[Desktop test scope](https://github.com/aksh120/Nexora/blob/v1.8.3/VALIDATION.md)
+
 ## [1.8.2] — Warm controller switching
 
 **Preview.** Functional testing is scheduled for Phase 6.
