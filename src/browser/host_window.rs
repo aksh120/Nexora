@@ -90,7 +90,6 @@ use crate::ui::theme::ThemePalette;
 pub const IDT_SUSPENSION_TIMER: usize = 1001;
 pub const IDT_TAB_HOVER_PREVIEW: usize = 1002;
 pub const IDT_PAGE_LOADER: usize = 1003;
-pub const WM_NEXORA_EXEC_SCRIPT: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 101;
 pub const WM_NEXORA_ATTACH_CHILD: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 102;
 pub const WM_NEXORA_IPC_MESSAGE: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 103;
 pub const WM_NEXORA_SYNC_TAB_META: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 104;
@@ -541,46 +540,18 @@ impl HostWindow {
                 update_service: Arc::new(crate::updater::UpdateService::default()),
             });
 
-            let update_svc = context.update_service.clone();
+
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(context) as isize);
             private_window::register(hwnd);
 
             // Start 5-second periodic timer for memory pressure, working set trimming & smart tab suspension
             let _ = SetTimer(hwnd, IDT_SUSPENSION_TIMER, 5_000, None);
 
-            // Asynchronous background check for GitHub releases (marshalled to UI thread via PostMessageW)
-            let hwnd_raw = hwnd.0 as isize;
-            update_svc.check_in_background(move |release| {
-                log::info!("[Updater] Update available: v{} ({})", release.version, release.name);
-                let script = crate::updater::UpdateBanner::script_show(&release);
-                Self::post_execute_script(hwnd_raw, script);
-            });
+
 
             log::info!("Native Win32 Host Window created (HWND: {:?}, size: {}x{})", hwnd.0, width, height);
 
             Ok(Self { hwnd, is_closing })
-        }
-    }
-
-    /// Safely posts a JavaScript snippet from any background thread to execute on the UI thread's active WebView.
-    pub fn post_execute_script(hwnd_raw: isize, script: String) {
-        if hwnd_raw == 0 {
-            return;
-        }
-        let boxed_ptr = Box::into_raw(Box::new(script));
-        let hwnd = HWND(hwnd_raw as *mut _);
-        let res = unsafe {
-            windows::Win32::UI::WindowsAndMessaging::PostMessageW(
-                hwnd,
-                WM_NEXORA_EXEC_SCRIPT,
-                WPARAM(boxed_ptr as usize),
-                LPARAM(0),
-            )
-        };
-        if res.is_err() {
-            unsafe {
-                let _ = Box::from_raw(boxed_ptr);
-            }
         }
     }
 
@@ -2106,17 +2077,6 @@ impl HostWindow {
                     }
                     let rect = (*ptr).loader_invalidate_rect();
                     let _ = InvalidateRect(hwnd, Some(&rect), false);
-                }
-                LRESULT(0)
-            }
-            WM_NEXORA_EXEC_SCRIPT => {
-                if wparam.0 != 0 {
-                    let script = Box::from_raw(wparam.0 as *mut String);
-                    if !ptr.is_null() {
-                        if let Some(ref webview) = (*ptr).webview {
-                            let _ = webview.execute_script(&script);
-                        }
-                    }
                 }
                 LRESULT(0)
             }

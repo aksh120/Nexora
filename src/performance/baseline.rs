@@ -1130,7 +1130,7 @@ mod tests {
         for _ in 0..60 {
             pump_messages_for(Duration::from_millis(400));
             let _=engine.execute_script_tab(id,r#"
-                if (window.settingResult && window.saveSetting && !window.testStarted) {
+                if (window.settingResult && window.saveSetting && !window.testStarted && document.getElementById('updates')?.dataset.phase === 'current' && document.getElementById('update-download').hidden) {
                     window.testStarted=true;
                     const original=window.settingResult;
                     window.settingResult=state=>{
@@ -1150,7 +1150,7 @@ mod tests {
             let cfg=crate::app::config::NexoraConfig::load_or_default(&paths.app_data_dir);
             eprintln!("Timeout saved {} minutes, tab {:?}",cfg.suspension_timeout_minutes,tabs.borrow().get_tab(id).map(|t|&t.url));
             if let BrowserEngine::Servo(sv)=engine.as_ref() {
-                eprintln!("Page status {:?}",sv.eval_tab_json(id,"return [typeof window.saveSetting,window.testStarted,document.getElementById('engine-state')?.textContent,document.getElementById('effective-timeout')?.textContent]"));
+                eprintln!("Page status {:?}",sv.eval_tab_json(id,"return [typeof window.saveSetting,window.testStarted,document.getElementById('updates')?.dataset.phase,document.getElementById('update-detail')?.textContent,document.getElementById('engine-state')?.textContent,document.getElementById('effective-timeout')?.textContent]"));
             }
         }
         engine.close_tab_view(id);

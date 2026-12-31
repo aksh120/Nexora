@@ -1,151 +1,82 @@
-//! GitHub release notifications. Only signed, digest-verified browser packages
-//! are eligible for a binary swap. Unverified releases use manual setup.
-pub mod installer;
-pub mod detector;
-
-pub mod banner;
-
-pub use detector::{CheckStatus, ReleaseInfo, UpdateDetector};
-
-pub use banner::UpdateBanner;
-
-#[derive(Debug, Clone)]
-pub enum UpdateCheckOutcome {
-    UpdateAvailable(ReleaseInfo),
-    UpToDate { current: String, latest: Option<String> },
-    Error(String),
-}
-
-use std::sync::atomic::{AtomicBool, Ordering};
+mod detector;
+mod installer;
+use detector::{ReleaseInfo, UpdateDetector};
 use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
+const CURRENT: &str = env!("CARGO_PKG_VERSION");
 
-pub const DEFAULT_REPO_OWNER: &str = "aksh120";
-pub const DEFAULT_REPO_NAME: &str = "Nexora";
-
-#[derive(Clone)]
-pub struct UpdateService {
-    repo_owner: String,
-    repo_name: String,
-    cached_release: Arc<Mutex<Option<ReleaseInfo>>>,
-    is_checking: Arc<AtomicBool>,
-    is_updating: Arc<AtomicBool>,
-    dismissed: Arc<AtomicBool>,
+#[derive(Default)]
+struct State {
+    phase: &'static str,
+    release: Option<ReleaseInfo>,
+    received: u64,
+    checked: u64,
+    message: &'static str,
 }
-
-impl Default for UpdateService {
-    fn default() -> Self {
-        Self::new(DEFAULT_REPO_OWNER, DEFAULT_REPO_NAME)
-    }
-}
-
+#[derive(Default, Clone)]
+pub struct UpdateService(Arc<Mutex<State>>);
 impl UpdateService {
-    pub fn new(repo_owner: &str, repo_name: &str) -> Self {
-        Self {
-            repo_owner: repo_owner.to_string(),
-            repo_name: repo_name.to_string(),
-            cached_release: Arc::new(Mutex::new(None)),
-            is_checking: Arc::new(AtomicBool::new(false)),
-            is_updating: Arc::new(AtomicBool::new(false)),
-            dismissed: Arc::new(AtomicBool::new(false)),
+    pub fn snapshot(&self) -> String {
+        let s = self.0.lock().unwrap();
+        let rel = s.release.as_ref();
+        serde_json::json!({"phase":s.phase,"version":rel.map(|r|&r.version),"total":rel.and_then(|r|r.asset_size),"received":s.received,"checked":s.checked,"message":s.message,"downloadable":rel.is_some_and(installer::valid)}).to_string()
+    }
+    pub fn request(&self, action: &str, version: Option<&str>) {
+        let mut s = self.0.lock().unwrap();
+        if matches!(s.phase, "checking" | "downloading" | "verifying") {
+            return;
         }
-    }
-
-    pub fn cached_update(&self) -> Option<ReleaseInfo> {
-        self.cached_release.lock().ok().and_then(|g| g.clone())
-    }
-
-    pub fn is_dismissed(&self) -> bool {
-        self.dismissed.load(Ordering::SeqCst)
-    }
-
-    pub fn dismiss(&self) {
-        self.dismissed.store(true, Ordering::SeqCst);
-    }
-
-    pub fn install_verified(&self,hwnd:isize) {
-        use std::os::windows::process::CommandExt;
-        let Some(release) = self.cached_update() else { return };
-        let Some(hash) = installer::binary_digest(&release).map(str::to_owned) else { return };
-        if self.is_updating.swap(true,Ordering::SeqCst) {return}
-        let updating = self.is_updating.clone();
-        std::thread::spawn(move || {
-            let system = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
-            let shell = std::path::PathBuf::from(system).join("System32/WindowsPowerShell/v1.0/powershell.exe");
-            let outcome = std::process::Command::new(shell)
-                .args(["-NoProfile","-NonInteractive","-Command",include_str!("../../scripts/verified_update.ps1")])
-                .env("NEXORA_VERSION",release.version).env("NEXORA_SHA256",hash)
-                .env("NEXORA_PARENT",std::process::id().to_string()).creation_flags(0x08000000).status();
-            updating.store(false,Ordering::SeqCst);
-            if !outcome.is_ok_and(|s|s.success()) {
-                crate::browser::HostWindow::post_execute_script(hwnd,
-                    "window.__nexora_on_update_check_result?.('error','Signed update unavailable. Use the release installer.','')".into());
-            }
-        });
-    }
-
-    pub fn is_updating(&self) -> bool {
-        self.is_updating.load(Ordering::SeqCst)
-    }
-
-    /// Spawns an asynchronous background check for GitHub releases.
-    pub fn check_in_background<F>(&self, on_update_found: F)
-    where
-        F: Fn(ReleaseInfo) + Send + 'static,
-    {
-        self.check_in_background_with_outcome(false, move |outcome| {
-            if let UpdateCheckOutcome::UpdateAvailable(rel) = outcome {
-                on_update_found(rel);
-            }
-        });
-    }
-
-    /// Spawns an asynchronous background check returning detailed status (Available / Up-to-date / Error).
-    pub fn check_in_background_with_outcome<F>(&self, reset_dismissed: bool, on_complete: F)
-    where
-        F: Fn(UpdateCheckOutcome) + Send + 'static,
-    {
-        if self.is_checking.swap(true, Ordering::SeqCst) {
-            return; // Check already in flight
+        if action == "update_status" && !s.phase.is_empty() {
+            return;
         }
-        if reset_dismissed {
-            self.dismissed.store(false, Ordering::SeqCst);
-        }
-
-        let owner = self.repo_owner.clone();
-        let name = self.repo_name.clone();
-        let is_checking = self.is_checking.clone();
-        let cached = self.cached_release.clone();
-        let current_version = env!("CARGO_PKG_VERSION").to_string();
-
-        std::thread::Builder::new()
-            .name("nexora-update-checker".into())
-            .spawn(move || {
-                log::info!("[UpdateService] Querying GitHub releases for {}/{}...", owner, name);
-                let outcome = match UpdateDetector::check_for_updates_detailed(&owner, &name, &current_version) {
-                    Ok(CheckStatus::UpdateAvailable(release)) => {
-                        log::info!("[UpdateService] Found update: {}", release.version);
-                        if let Ok(mut g) = cached.lock() {
-                            *g = Some(release.clone());
-                        }
-                        UpdateCheckOutcome::UpdateAvailable(release)
-                    }
-                    Ok(CheckStatus::UpToDate { current, latest }) => {
-                        log::info!("[UpdateService] Current version {} is up to date (latest: {:?}).", current, latest);
-                        if let Ok(mut g) = cached.lock() {
-                            *g = None;
-                        }
-                        UpdateCheckOutcome::UpToDate { current, latest }
-                    }
-                    Err(e) => {
-                        let msg = e.to_string();
-                        log::warn!("[UpdateService] Update check failed: {}", msg);
-                        UpdateCheckOutcome::Error(msg)
-                    }
-                };
-                is_checking.store(false, Ordering::SeqCst);
-                on_complete(outcome);
-            })
-            .expect("Failed to spawn update checker thread");
+        let svc = self.clone();
+        let download = action == "download_update";
+        let rel = if download {
+            let Some(r) = s.release.as_ref().filter(|r| {
+                Some(r.version.as_str()) == version
+                    && installer::valid(r)
+                    && UpdateDetector::is_newer_version(CURRENT, &r.version)
+            }) else {
+                return;
+            };
+            Some(r.clone())
+        } else {
+            None
+        };
+        s.received = 0;
+        s.message = "";
+        s.phase = if download {
+            "downloading"
+        } else {
+            s.release = None;
+            "checking"
+        };
+        if std::thread::Builder::new().name("nexora-updates".into()).spawn(move||{
+ if let Some(r)=rel{
+ let outcome=installer::download(&r,|n|{let mut s=svc.0.lock().unwrap();s.received=n;if Some(n)==r.asset_size{s.phase="verifying"}});
+ let mut s=svc.0.lock().unwrap();
+ match outcome{
+ Ok(())=>s.phase="ready",
+ Err(msg)=>{s.phase="failed";s.message=msg;}
+ }
+ }else{
+ #[cfg(not(test))]
+let result = UpdateDetector::latest();
+#[cfg(test)]
+let result=UpdateDetector::parse_release_json(r#"{"tag_name":"v0.9.9","prerelease":false}"#).map(|x|x.unwrap());
+ let mut s=svc.0.lock().unwrap();
+ match result {
+ Ok(r)=>{s.checked=SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+ if UpdateDetector::is_newer_version(CURRENT,&r.version){s.phase="available";s.release=Some(r)}else{s.phase="current"}},
+ Err(err)=>{log::warn!("Update check failed: {err}");s.phase="error";s.message="Could not reach a stable GitHub release. Check your connection or try again later."}
+ }
+ }
+ }).is_err(){s.phase="error";s.message="Could not start the update worker. Try again."}
     }
-
+}
+#[test]
+fn old_or_mismatched_download_is_rejected() {
+    let service = UpdateService::default();
+    service.request("download_update", Some("0.9.9"));
+    assert!(service.0.lock().unwrap().phase.is_empty());
 }

@@ -20,246 +20,49 @@ pub struct ReleaseInfo {
     pub digest: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CheckStatus {
-    UpdateAvailable(ReleaseInfo),
-    UpToDate { current: String, latest: Option<String> },
-}
-
 pub struct UpdateDetector;
-
 impl UpdateDetector {
-    /// Checks the specified GitHub repository for releases newer than `current_version`.
-    pub fn check_for_updates(
-        repo_owner: &str,
-        repo_name: &str,
-        current_version: &str,
-    ) -> Result<Option<ReleaseInfo>> {
-        match Self::check_for_updates_detailed(repo_owner, repo_name, current_version)? {
-            CheckStatus::UpdateAvailable(rel) => Ok(Some(rel)),
-            CheckStatus::UpToDate { .. } => Ok(None),
-        }
-    }
-
-    /// Detailed release check returning either a newer `ReleaseInfo` or current vs latest version info.
-    pub fn check_for_updates_detailed(
-        repo_owner: &str,
-        repo_name: &str,
-        current_version: &str,
-    ) -> Result<CheckStatus> {
-        // Query full releases feed first so both standard releases and pre-releases/tags are inspected,
-        // selecting the highest semantic version among non-draft releases.
-        let releases_url = format!(
-            "https://api.github.com/repos/{}/{}/releases?per_page=25",
-            repo_owner, repo_name
-        );
-        let latest_url = format!(
-            "https://api.github.com/repos/{}/{}/releases/latest",
-            repo_owner, repo_name
-        );
-
-        log::info!("[Updater] Checking GitHub releases at: {}", releases_url);
-
-        let candidate = match Self::fetch_http(&releases_url).and_then(|b| Self::parse_release_json(&b)) {
-            Ok(Some(rel)) => Some(rel),
-            Ok(None) => {
-                log::info!("[Updater] Releases list empty; checking latest endpoint: {}", latest_url);
-                let latest_body = Self::fetch_http(&latest_url)?;
-                Self::parse_release_json(&latest_body)?
-            }
-            Err(first_err) => {
-                log::warn!("[Updater] Releases endpoint failed ({}); trying latest endpoint: {}", first_err, latest_url);
-                let latest_body = Self::fetch_http(&latest_url).map_err(|_| first_err)?;
-                Self::parse_release_json(&latest_body)?
-            }
-        };
-
-        if let Some(release) = candidate {
-            if Self::is_newer_version(current_version, &release.version) {
-                log::info!(
-                    "[Updater] New version detected: {} (Current: {})",
-                    release.version,
-                    current_version
-                );
-                return Ok(CheckStatus::UpdateAvailable(release));
-            }
-            log::info!(
-                "[Updater] Up to date (Current: {}, Latest on GitHub: {})",
-                current_version,
-                release.version
+    pub fn latest() -> Result<ReleaseInfo> {
+        for endpoint in ["latest", "?per_page=25"] {
+            let url = if endpoint == "latest" {
+                "https://api.github.com/repos/aksh120/Nexora/releases/latest"
+            } else {
+                "https://api.github.com/repos/aksh120/Nexora/releases?per_page=25"
+            };
+            let out = super::installer::curl()
+                .args([
+                    "--max-time",
+                    "12",
+                    "--max-filesize",
+                    "4194304",
+                    "-H",
+                    "Cache-Control: no-cache",
+                    url,
+                ])
+                .output();
+            #[cfg(test)]
+            eprintln!(
+                "Metadata response {:?}",
+                out.as_ref().map(|o| (
+                    o.status,
+                    o.stdout.len(),
+                    String::from_utf8_lossy(&o.stderr)
+                ))
             );
-            return Ok(CheckStatus::UpToDate {
-                current: current_version.to_string(),
-                latest: Some(release.version),
-            });
-        }
-
-        Ok(CheckStatus::UpToDate {
-            current: current_version.to_string(),
-            latest: None,
-        })
-    }
-
-    /// Fetches response text using Windows built-in curl.exe with WinINet fallback.
-    pub fn fetch_http(url: &str) -> Result<String> {
-        // 1. Try unauthenticated request first (works reliably for public repos even if local gh CLI token is stale)
-        if let Ok(output) = Self::fetch_with_curl(url, false) {
-            if !Self::is_auth_or_not_found_error(&output) {
-                return Ok(output);
-            }
-        }
-
-        // 2. Retry with auth token (for private repos or authenticated rate limits)
-        if let Ok(output) = Self::fetch_with_curl(url, true) {
-            return Ok(output);
-        }
-
-        // 3. WinINet native fallback
-        Self::fetch_with_wininet(url)
-    }
-
-    fn is_auth_or_not_found_error(body: &str) -> bool {
-        if let Ok(val) = serde_json::from_str::<serde_json::Value>(body) {
-            if let Some(msg) = val.get("message").and_then(|m| m.as_str()) {
-                let lower = msg.to_lowercase();
-                return lower.contains("not found")
-                    || lower.contains("bad credentials")
-                    || lower.contains("requires authentication")
-                    || lower.contains("rate limit");
-            }
-        }
-        false
-    }
-
-    fn resolve_github_token() -> Option<String> {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x08000000;
-
-        if let Ok(token) = std::env::var("GITHUB_TOKEN").or_else(|_| std::env::var("GH_TOKEN")) {
-            let trimmed = token.trim().to_string();
-            if !trimmed.is_empty() {
-                return Some(trimmed);
-            }
-        }
-        if let Ok(out) = std::process::Command::new("gh.exe")
-            .args(["auth", "token"])
-            .creation_flags(CREATE_NO_WINDOW)
-            .output()
-        {
-            if out.status.success() {
-                let token = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                if !token.is_empty() {
-                    return Some(token);
+            if let Ok(out) = out {
+                if out.status.success() {
+                    if let Ok(Some(r)) =
+                        Self::parse_release_json(&String::from_utf8_lossy(&out.stdout))
+                    {
+                        return Ok(r);
+                    }
                 }
             }
         }
-        None
+        Err(NexoraError::Other(
+            "No stable release metadata available".into(),
+        ))
     }
-
-    fn fetch_with_curl(url: &str, use_auth: bool) -> Result<String> {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x08000000;
-
-        let mut cmd = std::process::Command::new("curl.exe");
-        cmd.args([
-            "-s",
-            "-L",
-            "--max-time",
-            "15",
-            "-H",
-            "User-Agent: Nexora-Browser",
-            "-H",
-            "Accept: application/vnd.github.v3+json",
-            "-H",
-            "Cache-Control: no-cache",
-        ]);
-
-        if use_auth {
-            let token = Self::resolve_github_token()
-                .ok_or_else(|| NexoraError::Other("No GitHub authentication token available".into()))?;
-            cmd.arg("-H").arg(format!("Authorization: Bearer {}", token));
-        }
-
-        let output = cmd
-            .arg(url)
-            .creation_flags(CREATE_NO_WINDOW)
-            .output()
-            .map_err(|e| NexoraError::Other(format!("Failed to execute curl.exe: {}", e)))?;
-
-        if !output.status.success() {
-            return Err(NexoraError::Other(format!(
-                "curl.exe exited with status code: {:?}",
-                output.status.code()
-            )));
-        }
-
-        String::from_utf8(output.stdout)
-            .map_err(|e| NexoraError::Other(format!("curl.exe returned invalid UTF-8: {}", e)))
-    }
-
-    fn fetch_with_wininet(url: &str) -> Result<String> {
-        use windows::core::PCWSTR;
-        use windows::Win32::Networking::WinInet::{
-            InternetCloseHandle, InternetOpenUrlW, InternetOpenW, InternetReadFile,
-            INTERNET_FLAG_NO_CACHE_WRITE, INTERNET_FLAG_RELOAD, INTERNET_FLAG_SECURE,
-            INTERNET_OPEN_TYPE_PRECONFIG,
-        };
-
-        unsafe {
-            let wide_agent: Vec<u16> = "Nexora-Browser".encode_utf16().chain(std::iter::once(0)).collect();
-            let h_internet = InternetOpenW(
-                PCWSTR(wide_agent.as_ptr()),
-                INTERNET_OPEN_TYPE_PRECONFIG.0,
-                PCWSTR::null(),
-                PCWSTR::null(),
-                0,
-            );
-            if h_internet.is_null() {
-                return Err(NexoraError::Other("InternetOpenW failed".into()));
-            }
-
-            let wide_url: Vec<u16> = url.encode_utf16().chain(std::iter::once(0)).collect();
-            let flags = INTERNET_FLAG_RELOAD | INTERNET_FLAG_NO_CACHE_WRITE | INTERNET_FLAG_SECURE;
-
-            let h_file = InternetOpenUrlW(
-                h_internet,
-                PCWSTR(wide_url.as_ptr()),
-                None,
-                flags,
-                0,
-            );
-
-            if h_file.is_null() {
-                let _ = InternetCloseHandle(h_internet);
-                return Err(NexoraError::Other(format!("InternetOpenUrlW failed for {}", url)));
-            }
-
-            let mut buffer = Vec::new();
-            let mut chunk = [0u8; 8192];
-            let mut bytes_read: u32 = 0;
-
-            loop {
-                let ok = InternetReadFile(
-                    h_file,
-                    chunk.as_mut_ptr() as *mut _,
-                    chunk.len() as u32,
-                    &mut bytes_read,
-                );
-                if ok.is_err() || bytes_read == 0 {
-                    break;
-                }
-                buffer.extend_from_slice(&chunk[..bytes_read as usize]);
-            }
-
-            let _ = InternetCloseHandle(h_file);
-            let _ = InternetCloseHandle(h_internet);
-
-            String::from_utf8(buffer)
-                .map_err(|e| NexoraError::Other(format!("WinInet returned non-UTF8 response: {}", e)))
-        }
-    }
-
-    /// Parses a GitHub Release JSON object or array of release objects into the highest-version non-draft `ReleaseInfo`.
     pub fn parse_release_json(json_str: &str) -> Result<Option<ReleaseInfo>> {
         let val: serde_json::Value = serde_json::from_str(json_str)
             .map_err(|e| NexoraError::Other(format!("JSON parse error: {}", e)))?;
@@ -281,7 +84,7 @@ impl UpdateDetector {
 
         for obj in candidates {
             // Skip unpublished drafts
-            if obj.get("draft").and_then(|d| d.as_bool()).unwrap_or(false) {
+            if obj["draft"].as_bool() == Some(true) || obj["prerelease"].as_bool() == Some(true) {
                 continue;
             }
 
@@ -291,7 +94,11 @@ impl UpdateDetector {
                 .unwrap_or("")
                 .to_string();
 
-            if tag_name.is_empty() {
+            if !tag_name.strip_prefix('v').is_some_and(|v| {
+                v.split('.').count() == 3
+                    && v.split('.')
+                        .all(|n| n.parse::<u32>().is_ok_and(|x| x.to_string() == n))
+            }) {
                 continue;
             }
 
@@ -322,9 +129,9 @@ impl UpdateDetector {
             let mut digest = None;
 
             if let Some(assets) = obj.get("assets").and_then(|a| a.as_array()) {
-                // Setup packages must never be passed to the binary updater.
-                if let Some(asset) = assets.iter().find(|a| matches!(a["name"].as_str().map(super::installer::classify), Some(super::installer::Package::Browser))) {
-                    asset_name = Some("Nexora.exe".to_owned());
+                let setup = format!("Nexora-Setup-v{clean_version}.exe");
+                if let Some(asset) = assets.iter().find(|a| a["name"].as_str() == Some(&setup)) {
+                    asset_name = Some(setup);
                     download_url = asset["browser_download_url"].as_str().map(String::from);
                     asset_size = asset["size"].as_u64();
                     digest = asset["digest"].as_str().map(String::from);
@@ -339,7 +146,8 @@ impl UpdateDetector {
                 html_url,
                 download_url,
                 asset_name,
-                asset_size, digest,
+                asset_size,
+                digest,
             };
 
             let replace = match &best_release {
@@ -386,12 +194,22 @@ impl UpdateDetector {
 
         let maj: u32 = parts[0].parse().ok()?;
         let min: u32 = if parts.len() > 1 {
-            parts[1].split('-').next().unwrap_or("0").parse().unwrap_or(0)
+            parts[1]
+                .split('-')
+                .next()
+                .unwrap_or("0")
+                .parse()
+                .unwrap_or(0)
         } else {
             0
         };
         let pat: u32 = if parts.len() > 2 {
-            parts[2].split('-').next().unwrap_or("0").parse().unwrap_or(0)
+            parts[2]
+                .split('-')
+                .next()
+                .unwrap_or("0")
+                .parse()
+                .unwrap_or(0)
         } else {
             0
         };
@@ -431,8 +249,8 @@ mod tests {
             "html_url": "https://github.com/aksh120/Nexora/releases/tag/v0.2.0",
             "assets": [
                 {
-                    "name": "Nexora.exe",
-                    "browser_download_url": "https://github.com/aksh120/Nexora/releases/download/v0.2.0/Nexora.exe",
+                    "name": "Nexora-Setup-v0.2.0.exe",
+                    "browser_download_url": "https://github.com/aksh120/Nexora/releases/download/v0.2.0/Nexora-Setup-v0.2.0.exe",
                     "size": 1646080
                 }
             ]
@@ -442,9 +260,12 @@ mod tests {
         assert_eq!(info.tag_name, "v0.2.0");
         assert_eq!(info.version, "0.2.0");
         assert_eq!(info.name, "Nexora v0.2.0 - High Performance Release");
-        assert_eq!(info.asset_name.as_deref(), Some("Nexora.exe"));
+        assert_eq!(info.asset_name.as_deref(), Some("Nexora-Setup-v0.2.0.exe"));
         assert_eq!(info.asset_size, Some(1646080));
-        assert!(info.download_url.unwrap().contains("Nexora.exe"));
+        assert!(info
+            .download_url
+            .unwrap()
+            .contains("Nexora-Setup-v0.2.0.exe"));
     }
 
     #[test]
@@ -471,13 +292,14 @@ mod tests {
             }
         ]"#;
         let info = UpdateDetector::parse_release_json(json).unwrap().unwrap();
-        assert_eq!(info.version, "0.2.0");
-        assert!(UpdateDetector::is_newer_version("0.1.1", &info.version));
+        assert_eq!(info.version, "0.1.1");
+        assert!(!UpdateDetector::is_newer_version("1.6.0", &info.version));
     }
 
     #[test]
     fn test_parse_release_error_object_returns_err() {
-        let json = r#"{"message": "Bad credentials", "documentation_url": "https://docs.github.com"}"#;
+        let json =
+            r#"{"message": "Bad credentials", "documentation_url": "https://docs.github.com"}"#;
         assert!(UpdateDetector::parse_release_json(json).is_err());
     }
 }

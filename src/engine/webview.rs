@@ -1547,14 +1547,6 @@ impl WebViewEngine {
                                 drop(tabs);
                                 let _ = windows::Win32::Graphics::Gdi::InvalidateRect(hwnd_parent, None, false);
 
-                                // Auto-inject update banner if a new release is available and active
-                                if let Some(ref release) = (*ptr).update_service.cached_update() {
-                                    if !(*ptr).update_service.is_dismissed() {
-                                        let script = crate::updater::UpdateBanner::script_show(release);
-                                        let wide_up = windows::core::HSTRING::from(script.as_str());
-                                        let _ = s.ExecuteScript(PCWSTR(wide_up.as_ptr()), None);
-                                    }
-                                }
                             }
 
                             if is_success.as_bool() { crate::storage::ZoomManager::restore(ptr,tab_id,&url_str); }
@@ -1987,7 +1979,7 @@ impl WebViewEngine {
         if msg_str.len()>1_048_576{return}
         let parsed: std::result::Result<IpcPayload, _> = serde_json::from_str(msg_str);
         if let Ok(payload)=&parsed{
-            if matches!(payload.action.as_str(),"settings_status"|"save_setting"|"compact_wal"|"clear_cache"|"reset_defaults"|"restart_browser"|"save_custom_adblock_rules"|"trigger_update"|"check_for_updates"){
+            if matches!(payload.action.as_str(),"settings_status"|"save_setting"|"compact_wal"|"clear_cache"|"reset_defaults"|"restart_browser"|"save_custom_adblock_rules"|"download_update"|"check_for_updates"|"update_status"){
                 unsafe{
                     use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW,GWLP_USERDATA};
                     let ptr=GetWindowLongPtrW(hwnd,GWLP_USERDATA) as *mut crate::browser::host_window::WindowContext;
@@ -2521,88 +2513,15 @@ impl WebViewEngine {
                         }
                     }
                 }
-                "trigger_update" => {
-                    unsafe {
-                        let ptr = windows::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(hwnd,
-                            windows::Win32::UI::WindowsAndMessaging::GWLP_USERDATA) as *mut crate::browser::host_window::WindowContext;
-                        if ptr.is_null() { return; }
-                        let Some(s) = sender else {return};
-                        let Some(crate::engine::BrowserEngine::WebView2(engine)) = (*ptr).webview.as_deref() else {return};
-                        if engine.tab_views.borrow().get(&tab_id).is_some_and(|v|v.is_internal_page &&
-                            v.current_url=="nexora://settings" && &v.webview==s) &&
-                            (*ptr).tab_manager.borrow().active_tab_id()==Some(tab_id) {
-                            (*ptr).update_service.install_verified(hwnd.0 as isize);
-                        }
-                    }
-                }
-                "dismiss_update" => {
-                    log::info!("[IPC Action] Update banner dismissed by user.");
-                    let ptr = unsafe {
-                        windows::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(
-                            hwnd,
-                            windows::Win32::UI::WindowsAndMessaging::GWLP_USERDATA,
-                        ) as *mut crate::browser::host_window::WindowContext
-                    };
-                    if !ptr.is_null() {
-                        unsafe {
-                            (*ptr).update_service.dismiss();
-                        }
-                    }
-                }
-                "check_for_updates" => {
-                    log::info!("[IPC Action] Manual check for updates requested by user.");
-                    let ptr = unsafe {
-                        windows::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(
-                            hwnd,
-                            windows::Win32::UI::WindowsAndMessaging::GWLP_USERDATA,
-                        ) as *mut crate::browser::host_window::WindowContext
-                    };
-                    if !ptr.is_null() {
-                        let update_service = unsafe { (*ptr).update_service.clone() };
-                        let hwnd_raw = hwnd.0 as isize;
-                        update_service.check_in_background_with_outcome(true, move |outcome| {
-                            let escape_js = |s: &str| -> String {
-                                s.replace('\\', "\\\\")
-                                    .replace('\'', "\\'")
-                                    .replace('\n', " ")
-                                    .replace('\r', "")
-                            };
-                            match outcome {
-                                crate::updater::UpdateCheckOutcome::UpdateAvailable(release) => {
-                                    if crate::updater::installer::binary_digest(&release).is_some() {
-                                        crate::browser::HostWindow::post_execute_script(hwnd_raw,
-                                            "document.getElementById('verified-update')?.removeAttribute('hidden')".into());
-                                    }
-                                    let banner_script = crate::updater::UpdateBanner::script_show(&release);
-                                    crate::browser::HostWindow::post_execute_script(hwnd_raw, banner_script);
-                                    let ui_script = format!(
-                                        "if (window.__nexora_on_update_check_result) {{ window.__nexora_on_update_check_result('available', 'v{} available', '{}'); }}",
-                                        escape_js(&release.version),
-                                        escape_js(&release.version)
-                                    );
-                                    crate::browser::HostWindow::post_execute_script(hwnd_raw, ui_script);
-                                }
-                                crate::updater::UpdateCheckOutcome::UpToDate { current, latest } => {
-                                    let detail = match latest {
-                                        Some(ref l) => format!("Current v{} (GitHub latest: v{})", current, l),
-                                        None => format!("Current v{} (no releases found)", current),
-                                    };
-                                    let ui_script = format!(
-                                        "if (window.__nexora_on_update_check_result) {{ window.__nexora_on_update_check_result('uptodate', '{}', '{}'); }}",
-                                        escape_js(&detail),
-                                        escape_js(&current)
-                                    );
-                                    crate::browser::HostWindow::post_execute_script(hwnd_raw, ui_script);
-                                }
-                                crate::updater::UpdateCheckOutcome::Error(err) => {
-                                    let ui_script = format!(
-                                        "if (window.__nexora_on_update_check_result) {{ window.__nexora_on_update_check_result('error', '{}', ''); }}",
-                                        escape_js(&err)
-                                    );
-                                    crate::browser::HostWindow::post_execute_script(hwnd_raw, ui_script);
-                                }
-                            }
-                        });
+                "check_for_updates"|"download_update"|"update_status" => unsafe {
+                    use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW,GWLP_USERDATA};
+                    let ptr=GetWindowLongPtrW(hwnd,GWLP_USERDATA) as *mut crate::browser::host_window::WindowContext;
+                    if ptr.is_null(){return}
+                    if payload.action=="download_update" && (*ptr).tab_manager.borrow().active_tab_id()!=Some(tab_id){return}
+                    let svc=&(*ptr).update_service;
+                    svc.request(&payload.action,payload.version.as_deref());
+                    if let Some(engine)=&(*ptr).webview{
+                        let _=engine.execute_script_tab(tab_id,&format!("window.updateResult?.({})",svc.snapshot()));
                     }
                 }
                 other => {

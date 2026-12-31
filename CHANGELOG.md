@@ -9,6 +9,14 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.6.1] — Stable update center
+
+- Open Settings → About Nexora to check for updates. A dot beside About marks a newer stable version. Update notices no longer cover websites or show raw changelog text.
+- Download the exact Windows setup with real progress and retry controls. Nexora checks its size and GitHub SHA-256 digest before saving it to Downloads. Close Nexora and run setup yourself. The browser never replaces itself with a setup executable.
+- Checks use the public GitHub API without access to personal GitHub tokens. Drafts, prereleases, malformed versions and older builds are ignored. If verification is unavailable, open Release notes to review the release manually.
+
+[Desktop test scope](https://github.com/aksh120/Nexora/blob/v1.6.1/VALIDATION.md)
+
 ## [1.6.0] — Engine automation and compatibility guide
 
 - Under Shields and tools → Engine automation, save an exact HTTPS origin, inspect the compatibility guide or remove individual rules. Address bar visits send the URL including its path to the selected engine’s separate profile. Cookies and forms stay in the original window. A launch failure falls back to normal navigation.

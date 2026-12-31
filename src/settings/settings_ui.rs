@@ -89,7 +89,24 @@ impl SettingsUi {
 
         {settings_css}
 
-        /* Contact & Repo Links */
+        #updates {{border:1px solid var(--border);border-radius:14px;padding:0 22px;margin-bottom:22px}}
+#updates [hidden],#update-dot[hidden]{{display:none!important}}
+.update-head,.update-body,.update-foot{{display:flex;align-items:center;gap:12px;flex-wrap:wrap}}
+.update-head{{padding:20px 0;border-bottom:1px solid var(--border)}}
+.update-head strong{{font-size:19px;font-weight:600}}
+.update-logo{{display:flex;align-items:center;justify-content:center;width:46px;height:46px;border-radius:12px;background:var(--accent-dim)}}
+.update-logo svg{{height:32px;width:32px}}
+.update-head .badge{{margin-left:auto}}
+.update-body{{padding:20px 0 14px}}
+.update-copy{{flex:1 1 230px}}
+.update-foot{{justify-content:space-between;font-size:12px;padding:8px 0 18px;color:var(--text-muted)}}
+.update-foot a{{color:var(--text-secondary);text-decoration:underline;text-underline-offset:3px}}
+#update-meter{{display:block;width:100%;height:6px;accent-color:var(--accent)}}
+#update-title:before,#update-dot{{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--text-muted);margin-right:8px}}
+#update-dot{{background:var(--accent);margin-left:auto}}
+#updates[data-phase="current"] #update-title:before,#updates[data-phase="ready"] #update-title:before{{background:#38af79}}
+#updates[data-phase="available"] #update-title:before{{background:var(--accent)}}
+#updates[data-phase="failed"] #update-title:before,#updates[data-phase="error"] #update-title:before{{background:#ec9540}}
         .support-links {{
             display: flex;
             flex-wrap: wrap;
@@ -245,7 +262,7 @@ impl SettingsUi {
             {storage_icon_svg} Storage & Cache
         </button>
         <button class="nav-item" onclick="switchCategory('about', this)">
-            {about_icon_svg} About Nexora
+            {about_icon_svg} About Nexora <span id="update-dot" hidden aria-label="Update available"></span>
         </button>
         </nav>
         <div class="rail-footer">Nexora {version}</div>
@@ -661,36 +678,28 @@ impl SettingsUi {
                     <h2 class="category-title">About Nexora</h2>
                     <p class="category-desc">Desktop browser engineered in Rust for Windows</p>
 
-                    <div class="card">
-                        <div class="setting-row">
-                            <div class="setting-info">
-                                <div class="setting-title">Nexora Desktop Browser</div>
-                                <div class="setting-desc num">Version {version} (Windows x86_64)</div>
-                            </div>
-                            <span class="badge num">v{version}</span>
-                        </div>
-
-                        <div class="setting-row">
-                            <div class="setting-info">
-                                <div class="setting-title">Rendering Engine Core</div>
-                                <div class="setting-desc">Multi-Controller Architecture with Direct3D 11 NVDEC and modular engine support</div>
-                            </div>
-                            <span class="status-meta">Modular Core</span>
-                        </div>
-
-                        <div class="setting-row">
-                            <div class="setting-info">
-                                <div class="setting-title">Software Updates</div>
-                                <div class="setting-desc">Check GitHub releases for the latest build</div>
-                            </div>
-                            <div style="display: flex; align-items: center; gap: 8px;">
-                                <span id="update-status-badge" class="badge num">v{version}</span>
-                                <button hidden class="btn btn-primary btn-sm" id="verified-update" onclick="window.chrome.webview.postMessage(JSON.stringify({{action:'trigger_update'}}))">Verify, install and restart</button>
-                                <button class="btn btn-primary btn-sm" id="btn-check-updates" onclick="checkForUpdates()">Check for Updates</button>
-                            </div>
-                        </div>
-
-                        <div class="setting-row">
+                    <section id="updates" class="card" aria-label="Software updates">
+    <div class="update-head">
+        <div class="update-logo">{logo_svg}</div>
+        <div><strong>Nexora</strong><div class="setting-desc num">Version {version} · Windows x64</div></div>
+        <span class="badge">Stable</span>
+    </div>
+    <div class="update-body">
+        <div class="update-copy">
+            <div id="update-title" class="setting-title" role="status">Software updates</div>
+            <div id="update-detail" class="setting-desc">Check for a newer stable version.</div>
+        </div>
+        <button id="update-download" hidden class="btn btn-primary btn-sm">Download setup</button>
+        <button id="update-check" class="btn btn-sm">Check for updates</button>
+    </div>
+    <progress aria-label="Setup download" id="update-meter" hidden max="100"></progress>
+    <div class="update-foot">
+        <span id="update-time"></span>
+        <a id="update-notes" href="https://github.com/aksh120/Nexora/releases/latest" target="_blank" rel="noopener">Release notes ↗</a>
+    </div>
+</section>
+<div class="card">
+<div class="setting-row">
                             <div class="setting-info">
                                 <div class="setting-title">Official GitHub Repository</div>
                                 <div class="setting-desc">Source code, release notes, issue tracker, and roadmap</div>
@@ -793,6 +802,7 @@ impl SettingsUi {
         }}
 
         function switchCategory(catId, clickedItem) {{
+            if(catId==="about") window.refreshUpdate?.();
             document.getElementById('settings-filter').value = '';
             filterSettings('');
             document.querySelectorAll('.nav-item').forEach(el => {{
@@ -874,67 +884,63 @@ impl SettingsUi {
             }}
         }}
 
-        let update_check_timer = null;
-
-        window.__nexora_on_update_check_result = function(status, detail, ver) {{
-            if (update_check_timer) {{
-                clearTimeout(update_check_timer);
-                update_check_timer = null;
-            }}
-            const btn = document.getElementById('btn-check-updates');
-            const badge = document.getElementById('update-status-badge');
-            if (btn) {{
-                btn.disabled = false;
-                btn.textContent = "Check for Updates";
-            }}
-            if (status === 'available') {{
-                if (badge) {{
-                    badge.textContent = "v" + ver + " available";
-                    badge.className = "badge badge-warning num";
-                }}
-                showToast("Update available: v" + ver);
-            }} else if (status === 'uptodate') {{
-                if (badge) {{
-                    badge.textContent = "Up to date (v" + ver + ")";
-                    badge.className = "badge badge-success num";
-                }}
-                showToast("No newer release found (" + detail + ")");
-            }} else {{
-                if (badge) {{
-                    badge.textContent = "Check failed";
-                    badge.className = "badge badge-danger";
-                }}
-                showToast("Update check failed: " + detail);
-            }}
+        (() => {{
+    const byId = id => document.getElementById('update-' + id);
+    const check = byId('check'), download = byId('download'), meter = byId('meter');
+    const size = n => (n / 1048576).toFixed(1) + ' MB';
+    let timer, version;
+    function request(action) {{
+        clearTimeout(timer);
+        check.disabled = download.disabled = true;
+        timer = setTimeout(() => window.updateResult({{phase:'error',message:'No response. Try again in a regular Settings tab.'}}), 6000);
+        window.chrome?.webview?.postMessage(JSON.stringify({{action,version}}));
+    }}
+    window.updateResult = s => {{
+        clearTimeout(timer);
+        version = s.version;
+        const phase = s.phase;
+        const busy = ['checking','downloading','verifying'].includes(phase);
+        const offer = phase === 'available' || phase === 'failed';
+        const percent = s.total ? Math.floor(s.received * 100 / s.total) : 0;
+        const titles = {{
+            checking:'Checking for updates…',current:'Nexora is up to date',
+            available:'Nexora '+version+' is available',error:'Couldn’t check for updates',
+            failed:'Download failed',downloading:'Downloading setup · '+percent+'%',
+            verifying:'Verifying setup…',ready:'Setup verified and saved'
         }};
-
-        function checkForUpdates() {{
-            const btn = document.getElementById('btn-check-updates');
-            const badge = document.getElementById('update-status-badge');
-            if (btn) {{
-                btn.disabled = true;
-                btn.textContent = "Checking...";
-            }}
-            if (badge) {{
-                badge.textContent = "Checking GitHub...";
-                badge.className = "badge num";
-            }}
-            if (window.chrome && window.chrome.webview) {{
-                window.chrome.webview.postMessage(JSON.stringify({{
-                    action: "check_for_updates"
-                }}));
-            }}
-            if (update_check_timer) clearTimeout(update_check_timer);
-            update_check_timer = setTimeout(() => {{
-                if (btn && btn.disabled) {{
-                    btn.disabled = false;
-                    btn.textContent = "Check for Updates";
-                    if (badge) badge.textContent = "Timed out";
-                    showToast("Update check timed out waiting for GitHub");
-                }}
-            }}, 20000);
-        }}
-
+        const details = {{
+            checking:'Looking for a stable release on GitHub.',
+            current:'You’re running the latest stable version.',
+            available:s.downloadable ? 'Windows setup · '+size(s.total)+' · Includes all three engine modes.' : 'Verified download unavailable. See the release notes for installation options.',
+            downloading:size(s.received)+' of '+size(s.total)+' · Keep Nexora open.',
+            verifying:'Checking the file size and SHA-256 checksum.',
+            ready:'Close Nexora, then run Nexora-Setup-v'+version+'.exe from Downloads.'
+        }};
+        document.getElementById('updates').dataset.phase = phase;
+        byId('title').textContent = titles[phase] || 'Software updates';
+        byId('detail').textContent = s.message || details[phase] || '';
+        byId('time').textContent = s.checked ? 'Last checked '+new Date(s.checked*1000).toLocaleString() : '';
+        byId('notes').href = 'https://github.com/aksh120/Nexora/releases/' + (version ? 'tag/v'+version : 'latest');
+        byId('dot').hidden = !offer;
+        meter.hidden = phase !== 'downloading';
+        meter.value = percent;
+        check.disabled = busy;
+        check.textContent = phase === 'error' ? 'Try again' : 'Check for updates';
+        download.disabled = busy;
+        download.hidden = !offer || !s.downloadable;
+        download.textContent = phase === 'failed' ? 'Retry download' : 'Download setup';
+        if (busy) timer = setTimeout(()=>request('update_status'),650);
+    }};
+    check.onclick = ()=>request('check_for_updates');
+    download.onclick = ()=>request('download_update');
+    window.refreshUpdate = ()=>request('update_status');
+    addEventListener('load',()=>{{
+        window.refreshUpdate();
+        for (const delay of [1500,4000,8000]) setTimeout(()=>{{
+            if (!document.getElementById('updates').dataset.phase) window.refreshUpdate();
+        }},delay);
+    }});
+}})();
         function closeRestartModal() {{
             const modal = document.getElementById('restart-modal');
             if (modal) {{
