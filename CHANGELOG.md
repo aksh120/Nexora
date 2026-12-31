@@ -9,6 +9,14 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.9.2] — Site permission dashboard
+
+**Preview.** Functional testing is scheduled for Phase 6.
+
+- Website permissions shows counts of allowed and blocked rules by origin. Review or revoke saved grants for a single site without deleting explicit blocks. Current site appears first.
+
+[Desktop test scope](https://github.com/aksh120/Nexora/blob/v1.9.2/VALIDATION.md)
+
 ## [1.9.1] — Site cookie manager
 
 **Preview.** Functional testing is scheduled for Phase 6.

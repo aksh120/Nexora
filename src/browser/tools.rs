@@ -440,11 +440,8 @@ impl HostWindow {
             .get_active_tab()
             .filter(|t| !t.is_private && site_key(&t.url).is_some())
             .map(|t| Manager::normalize_origin(&t.url));
-        let mut origins = mgr
-            .get_all_permissions()
-            .unwrap_or_default()
-            .into_iter()
-            .map(|p| p.origin)
+        let permissions=mgr.get_all_permissions().unwrap_or_default();
+        let mut origins=permissions.iter().map(|p|p.origin.clone())
             .filter(|s| site_key(s).is_some())
             .collect::<Vec<_>>();
         origins.sort();
@@ -458,7 +455,11 @@ impl HostWindow {
         } else {
             "Website permissions"
         };
-        let index = HostWindow::picker(hwnd, heading, &origins, "\u{e774}", &[], &[]);
+        let labels=origins.iter().map(|o|{
+            let count=|state|permissions.iter().filter(|p|p.origin==*o&&p.state==state).count();
+            format!("{o}\t{} allowed · {} blocked",count(State::Allow),count(State::Block))
+        }).collect::<Vec<_>>();
+        let index = HostWindow::picker(hwnd, heading, &labels, "\u{e774}", &[], &[]);
         let Some(origin) = origins.get(index.wrapping_sub(1)) else {
             return;
         };
@@ -483,10 +484,13 @@ impl HostWindow {
                     )
                 })
                 .collect::<Vec<_>>();
+            rows.push("Revoke saved grants".into());
             rows.push("Reset site permissions".into());
             let n = HostWindow::picker(hwnd, origin, &rows, "\u{e73d}", &["\u{e722}","\u{e720}","\u{e707}","\u{e7ed}","\u{e768}","\u{e77f}","\u{e777}"], &[6]);
             let outcome = if n == rows.len() {
                 mgr.clear_all_for_origin(origin)
+            } else if n+1==rows.len(){
+                mgr.get_all_permissions().and_then(|rules|rules.into_iter().filter(|p|p.origin==*origin&&p.state==State::Allow).try_for_each(|p|mgr.clear_permission(origin,p.kind)))
             } else if let Some(&kind) = kinds.get(n.wrapping_sub(1)) {
                 match HostWindow::picker(
                     hwnd,
