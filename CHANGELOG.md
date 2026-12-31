@@ -9,6 +9,14 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.4.0] — Command palette actions
+
+**Preview.** Functional testing is scheduled for Phase 6.
+
+- Ctrl+K now searches more browser commands including private browsing, tab layout, performance profiles, controls, reload, mute, customization, downloads, history, bookmarks and restore. Private sessions keep their restricted command set.
+
+[Desktop test scope](https://github.com/aksh120/Nexora/blob/v2.4.0/VALIDATION.md)
+
 ## [2.3.0] — Split layout controls
 
 **Preview.** Functional testing is scheduled for Phase 6.

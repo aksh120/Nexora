@@ -36,6 +36,19 @@ fn entries(
     if !active.is_private {
         rows.extend([
             ("Groups and workspaces".into(), Action::Workspace),
+            ("Restore last closed tab".into(),Action::Tool(1)),
+            ("Open private window".into(),Action::Tool(6)),
+            ("Show tools sidebar".into(),Action::Tool(8)),
+            ("Reload page".into(),Action::Tool(11)),
+            ("Mute or unmute tab".into(),Action::Tool(12)),
+            ("Change tab layout".into(),Action::Tool(14)),
+            ("Battery saver and performance profiles".into(),Action::Tool(15)),
+            ("Picture in picture".into(),Action::Tool(16)),
+            ("Website and engine actions".into(),Action::Tool(17)),
+            ("Customize toolbar".into(),Action::Tool(18)),
+            ("Downloads".into(),Action::Tool(19)),
+            ("Bookmarks".into(),Action::Tool(20)),
+            ("History".into(),Action::Tool(21)),
             ("Recently closed tabs and windows".into(), Action::Recent),
             ("Settings".into(), Action::Settings),
         ])
