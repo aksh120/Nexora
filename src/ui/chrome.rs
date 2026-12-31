@@ -1055,6 +1055,11 @@ impl BrowserChrome {
                         let border=SelectObject(mem_dc,gdi.pen_omnibox_border);
                         let d=match layout.appearance.corners{1=>2,2=>28,_=>14};
                         let _=windows::Win32::Graphics::Gdi::RoundRect(mem_dc,tx,ty,tx+tw,ty+th,d,d);
+                        if is_active&&tw>38{
+                            let cx=tx+tw/2;
+                            let line=RECT{left:cx-12,top:ty+th-3,right:cx+12,bottom:ty+th-1};
+                            FillRect(mem_dc,&line,gdi.brush_accent);
+                        }
                         let _=SelectObject(mem_dc,border);
                         let _=SelectObject(mem_dc,old);
                     }

@@ -9,6 +9,15 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.0.0] — Nexora 2 desktop interface
+
+**Preview.** Functional testing is scheduled for Phase 6.
+
+- Updated graphite browser surfaces, softer tab separation, consistent selection colors across menus and sidebar, and an optional centered address field in Customize toolbar. Compact layouts retain full input width. Existing Home widgets, wallpapers and vertical tabs remain available.
+- A two-column setup screen shows labeled progress on wide windows and adapts to narrower displays. Home has a wider search field, keyboard focus outlines and reduced-motion support.
+
+[Desktop test scope](https://github.com/aksh120/Nexora/blob/v2.0.0/VALIDATION.md)
+
 ## [1.9.9] — Privacy and stability review
 
 **Preview.** Functional testing is scheduled for Phase 6.

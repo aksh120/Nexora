@@ -18,12 +18,12 @@ pub(super) struct Colors {
 pub(super) fn colors(dark: bool) -> Colors {
     if dark {
         Colors {
-            bg: 0x14181f,
-            card: 0x1d232d,
+            bg: 0x181c24,
+            card: 0x242a36,
             text: 0xf2f5fb,
             muted: 0xabb6ca,
-            accent: 0x97b5ff,
-            selected: 0x263958,
+            accent: 0x86b0ff,
+            selected: 0x283c60,
             line: 0x303845,
         }
     } else {

@@ -42,18 +42,18 @@ impl ThemePalette {
         Self {
             is_dark: true,
             window_bg: rgb(11,14,18),
-            tab_bar_bg: rgb(14,17,22),
-            tab_active_bg: rgb(28,33,41),
-            tab_inactive_bg: rgb(14,17,22),
+            tab_bar_bg: rgb(15,18,24),
+            tab_active_bg: rgb(36,42,54),
+            tab_inactive_bg: rgb(15,18,24),
             tab_hover_bg: rgb(23,27,34),
             tab_text_active: rgb(237,240,245),
             tab_text_inactive: rgb(153,164,182),
-            toolbar_bg: rgb(14,17,22),
-            omnibox_bg: rgb(20,24,31),
-            omnibox_border: rgb(40,45,54),
+            toolbar_bg: rgb(24,28,36),
+            omnibox_bg: rgb(13,16,22),
+            omnibox_border: rgb(53,61,76),
             omnibox_text: rgb(237,240,245),
             button_hover_bg: rgb(30,36,45),
-            accent_color: rgb(96,138,255),
+            accent_color: rgb(134,176,255),
             divider_color: rgb(33,38,46),
         }
     }
@@ -173,6 +173,7 @@ pub struct Appearance {
     pub reverse: bool,
     pub compact: bool,
     pub comfortable: bool,
+    pub centered:bool,
     pub corners:u8,
     pub accent:Option<[u8;3]>,
 }

@@ -61,6 +61,7 @@ impl HostWindow {
                     }
                 ),
                 "Keyboard shortcuts".into(),
+                format!("Center address field\t{}",if a.centered{"On"}else{"Off"}),
             ];
             let n = Self::picker(
                 hwnd,
@@ -86,6 +87,7 @@ impl HostWindow {
                 }
                 2..=4 => a.hidden ^= 1 << (4 - n),
                 5 => a.reverse = !a.reverse,
+                11=>a.centered=!a.centered,
 
                 6 => {
                     let choice = Self::choose(

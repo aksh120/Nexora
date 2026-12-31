@@ -329,7 +329,11 @@ impl BrowserLayout {
         let (x,y,w,h)=self.home_button_rect();
         let left=x+w+8;
         let end=(1..=3).map(|i|self.utility(i)).filter(|r|r.2>0).map(|r|r.0).min().unwrap_or(self.menu_button_rect().0);
-        (left,y,(end-6-left).max(48),h)
+        let width=(end-6-left).max(48);
+        if self.appearance.centered&&width>820{
+            let x=((self.window_width-820)/2).clamp(left,end-826);
+            (x,y,820,h)
+        }else{(left,y,width,h)}
     }
 }
 
