@@ -9,6 +9,14 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.8.0] — Adaptive memory budgets
+
+**Preview.** Functional testing is scheduled for Phase 6.
+
+- Balanced mode adapts its warm view budget to installed memory. Around 4, 8, 16 and 32 GiB it targets 2, 4, 6 and 10 warm views respectively. Low free memory, elevated pressure and user limits can reduce these counts. Battery Saver and Streaming retain their separate profiles.
+
+[Desktop test scope](https://github.com/aksh120/Nexora/blob/v1.8.0/VALIDATION.md)
+
 ## [1.7.6] — Streaming recovery and playback memory
 
 **Preview.** Functional testing is scheduled for Phase 6.

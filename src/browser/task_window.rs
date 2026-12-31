@@ -155,10 +155,16 @@ impl Monitor {
     }
 }
 
+fn tier(total:u64)->(usize,u64){
+ match total>>30 {0..=5=>(2,45),6..=11=>(4,90),12..=23=>(6,150),_=>(10,210)}
+}
+#[test]
+fn physical_memory_tiers(){for(gb,count)in[(4,2),(8,4),(16,6),(32,10)]{assert_eq!(tier(gb<<30).0,count)}}
 pub(crate) fn budget(profile: Profile) -> (usize, u64) {
     let (_, n, s) = profile.policy(0);
     use crate::performance::MemoryPressureMonitor;
     let Ok(info) = MemoryPressureMonitor::query_system_memory() else { return (n, s) };
+    let (n,s)=if profile==Profile::Balanced{tier(info.total_phys_bytes)}else{(n,s)};
     let pressure = Some(MemoryPressureMonitor::new().evaluate_pressure(&info));
     // Leave 1 GiB for other apps. The slot estimate is a soft ceiling.
     let slots = (info.avail_phys_bytes.saturating_sub(1 << 30) / (320 << 20)) as usize;
