@@ -808,6 +808,14 @@ impl HostWindow {
         match msg {
             windows::Win32::UI::WindowsAndMessaging::WM_MEASUREITEM if wparam.0==0 && surface::measure(lparam)=>LRESULT(1),
             windows::Win32::UI::WindowsAndMessaging::WM_DRAWITEM if wparam.0==0 && !ptr.is_null() && surface::draw(lparam,(*ptr).theme.is_dark)=>LRESULT(1),
+            windows::Win32::UI::WindowsAndMessaging::WM_APPCOMMAND if !ptr.is_null() => {
+                let cmd=match (lparam.0>>16)&0xfff{11=>"forward",12=>"back",13|47=>"pause",14=>"toggle",46=>"play",_=>return DefWindowProcW(hwnd,msg,wparam,lparam)};
+                let id={let tabs=(*ptr).tab_manager.borrow();tabs.tabs().iter().filter(|t|!t.is_suspended()&&(t.media_active||t.is_playing_audio||t.has_active_pip)).max_by_key(|t|Some(t.id)==tabs.active_tab_id()).or_else(||tabs.get_active_tab()).map(|t|t.id)};
+                if let (Some(id),Some(engine))=(id,(*ptr).webview.clone()){
+                    if engine.execute_script_tab(id,&format!("({})('{}');",include_str!("media_control.js"),cmd)).is_ok(){return LRESULT(1)}
+                }
+                return DefWindowProcW(hwnd,msg,wparam,lparam)
+            }
             WM_NCCALCSIZE => {
                 if wparam.0 != 0 {
                     // When maximized (not F11 fullscreen), inset by the invisible OS sizing border

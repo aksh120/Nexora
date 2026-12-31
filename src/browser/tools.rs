@@ -288,6 +288,7 @@ impl HostWindow {
                 "Mute / unmute",
                 "Switch to tab",
                 "Player controls and automatic PiP",
+                "Mute other tabs", "Pause other players", "Float playback",
             ]
             .map(String::from);
             match HostWindow::picker(hwnd, title, &actions, "\u{e768}", &["\u{e768}","\u{e769}","\u{e892}","\u{e893}","\u{e767}","\u{e8a5}","\u{e713}"], &[4]) {
@@ -297,6 +298,10 @@ impl HostWindow {
                 4 => send(*id, "forward"),
                 5 => Self::mute_id(hwnd, ptr, *id),
                 6 => Self::select_tab(hwnd, ptr, *id),
+                8|9|10 if GetWindowLongPtrW(hwnd,GWLP_USERDATA)!=ptr as isize => return,
+                8=>{for (other,_,_,muted) in &players {if other!=id&& !muted{Self::mute_id(hwnd,ptr,*other);}}}
+                9=>{for (other,..) in &players{if other!=id{send(*other,"pause");}}}
+                10=>{Self::select_tab(hwnd,ptr,*id);Self::picture(hwnd,ptr);}
                 7 => {
                     if (*ptr).tab_manager.borrow().get_tab(*id).is_none_or(|t|t.is_private||t.is_suspended()){return}
                     Self::select_tab(hwnd,ptr,*id);

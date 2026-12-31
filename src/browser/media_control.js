@@ -15,7 +15,8 @@ function control(command) {
     const player = players.find(p => !p.paused) ||
         players.find(p => p.currentTime > 0 && !p.ended) || players[0];
     if (!player) return;
-    if (command === 'play') {
+    if (command === 'toggle' && !player.paused) { player.pause();return; }
+    if (command === 'play' || command === 'toggle') {
         const result = player.play();
         if (result) result.catch(() => {});
     } else if (command === 'back' || command === 'forward') {

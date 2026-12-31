@@ -9,6 +9,15 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.7.2] — Global media center and media keys
+
+**Preview.** Functional testing is scheduled for Phase 6.
+
+- Media center now includes Play, Pause, seek, mute, solo, pause others and floating playback actions for regular tabs. Solo leaves already-muted tabs alone.
+- When Nexora receives Windows playback keys, it targets the active playing tab or the first playing tab in this window. Stop pauses playback. Previous and next seek ten seconds on accessible players.
+
+[Desktop test scope](https://github.com/aksh120/Nexora/blob/v1.7.2/VALIDATION.md)
+
 ## [1.7.1] — Embedded player focus and interaction
 
 **Preview.** Functional testing is scheduled for Phase 6.

@@ -7,4 +7,5 @@ run('forward'); assert.equal(player.currentTime,8);
 run('back'); assert.equal(player.currentTime,0);
 run('pause'); assert.equal(player.paused,true);
 run('play'); assert.equal(player.paused,false);
+run('toggle'); assert.equal(player.paused,true);run('toggle');assert.equal(player.paused,false);
 console.log('Media actions passed');
