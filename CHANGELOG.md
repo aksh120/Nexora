@@ -9,6 +9,14 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.8.6] — Laptop power adaptation
+
+**Preview.** Functional testing is scheduled for Phase 6.
+
+- When the on-battery option is enabled, adjust the warm tab budget for normal battery use, low charge and Windows energy saver. Existing RAM and gaming limits remain in effect. Unknown power status leaves the current policy alone.
+
+[Desktop test scope](https://github.com/aksh120/Nexora/blob/v1.8.6/VALIDATION.md)
+
 ## [1.8.5] — Servo background scheduling
 
 **Preview.** Functional testing is scheduled for Phase 6.

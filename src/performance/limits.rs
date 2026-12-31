@@ -27,13 +27,13 @@ struct PowerStatus {
 extern "system" {
     fn GetSystemPowerStatus(status: *mut PowerStatus) -> i32;
 }
-fn battery() -> bool {
+fn battery() -> Option<bool> {
     let mut status = PowerStatus::default();
     unsafe {
-        GetSystemPowerStatus(&mut status) != 0
+        (GetSystemPowerStatus(&mut status) != 0
             && status.ac == 0
             && status.flags != 255
-            && status.flags & 128 == 0
+            && status.flags & 128 == 0).then_some(status.saver==1||status.percent<=20||status.flags&6!=0)
     }
 }
 fn fullscreen() -> bool {
@@ -93,8 +93,8 @@ impl Limits {
         if gaming || (self.auto_game && fullscreen()) {
             return (1, 30, "Gaming");
         }
-        if self.on_battery && battery() {
-            return (1, 45, "On battery");
+        if self.on_battery {
+            match battery(){Some(true)=>return(1,seconds.min(30),"Low battery"),Some(false) if self.mib==0||sample_mib()<=self.mib=>return(keep.min(2),seconds.min(60),"On battery"),_=>{}}
         }
         if self.mib > 0 && sample_mib() > self.mib {
             return (1, 30, "Over RAM target");
