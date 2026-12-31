@@ -42,3 +42,51 @@ pub(crate) unsafe fn exercise_profile(engine: &WebViewEngine) {
     assert!(clear(&profile, true));
     assert!(clear(&profile, false));
 }
+impl WebViewEngine {
+    pub(crate) unsafe fn cookies_for(
+        &self,
+        addr: &str,
+    ) -> Option<(
+        ICoreWebView2CookieManager,
+        Vec<(String, ICoreWebView2Cookie)>,
+    )> {
+        let id = self.active_tab_id()?;
+        let page = self.tab_views.try_borrow().ok()?.get(&id)?.webview.clone();
+        let mgr = page.cast::<ICoreWebView2_2>().ok()?.CookieManager().ok()?;
+        let (tx, rx) = channel();
+        let done = GetCookiesCompletedHandler::create(Box::new(move |status, data| {
+            let _ = tx.send(if status.is_ok() { data } else { None });
+            Ok(())
+        }));
+        mgr.GetCookies(&windows::core::HSTRING::from(addr), &done)
+            .ok()?;
+        let list = wait_with_pump(rx).ok()??;
+        let mut count = 0;
+        list.Count(&mut count).ok()?;
+        let mut entries = Vec::new();
+        for i in 0..count {
+            let cookie = list.GetValueAtIndex(i).ok()?;
+            let mut n = PWSTR::null();
+            cookie.Name(&mut n).ok()?;
+            let name = take_pwstr(n);
+            let mut d = PWSTR::null();
+            cookie.Domain(&mut d).ok()?;
+            let domain = take_pwstr(d);
+            let mut secure = BOOL(0);
+            let _ = cookie.IsSecure(&mut secure);
+            let mut http = BOOL(0);
+            let _ = cookie.IsHttpOnly(&mut http);
+            entries.push((
+                format!(
+                    "{} · {}{}{}",
+                    name.chars().take(44).collect::<String>(),
+                    domain,
+                    if secure.as_bool() { " · Secure" } else { "" },
+                    if http.as_bool() { " · HTTP only" } else { "" }
+                ),
+                cookie,
+            ));
+        }
+        Some((mgr, entries))
+    }
+}

@@ -9,6 +9,14 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.9.1] — Site cookie manager
+
+**Preview.** Functional testing is scheduled for Phase 6.
+
+- Standard → Shields → Cookies for this page shows the names, domains and protection flags of matching cookies. Values are never requested. Remove individual cookies after confirmation. Deleting a domain cookie may sign you out of related sites.
+
+[Desktop test scope](https://github.com/aksh120/Nexora/blob/v1.9.1/VALIDATION.md)
+
 ## [1.9.0] — Nexora Shields 2.0
 
 **Preview.** Functional testing is scheduled for Phase 6.
