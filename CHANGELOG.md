@@ -9,6 +9,13 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.3.0] — Extension manager and compatibility
+
+- Open Shields and tools → Extensions in a regular Standard profile. Put each trusted, unpacked Manifest V3 extension in its own subfolder of the opened Extensions directory. Review its manifest before installing. Enable, disable or remove installed extensions from the profile.
+- Compatibility depends on WebView2. Store installation, browser toolbar popups and every Chrome API are not supported. The manager is unavailable in Guest, private, Ultralight and Servo windows. Unpacked folders must remain in place.
+
+[Desktop test scope](https://github.com/aksh120/Nexora/blob/v1.3.0/VALIDATION.md)
+
 ## [1.2.0] — Profile password management and autofill
 
 - In Shields and tools → Passwords and autofill, use Standard's WebView2 profile to offer saving and updating logins, suggest saved credentials, and control form autofill independently. Clear passwords or form data separately with confirmation. Nexora does not export or sync credentials.

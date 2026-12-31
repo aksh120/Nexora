@@ -38,6 +38,7 @@ impl HostWindow {
         rows.push("Recommend an engine".into());
         rows.push("Website profiles".into());
         rows.push("Passwords and autofill".into());
+        rows.push("Extensions".into());
         let action = Self::picker(
             h,
             "Nexora Shields and tools",
@@ -53,6 +54,29 @@ impl HostWindow {
             return;
         }
         match action {
+            11 => {
+                use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Profile7;
+                use windows::core::Interface;
+                if crate::app::application::ephemeral() {
+                    Self::choose(h, "Extensions are disabled in temporary profiles", &[]);
+                    return;
+                }
+                if let Some(BrowserEngine::WebView2(view)) = (*p).webview.as_deref() {
+                    if let Some(profile) = view
+                        .active_profile()
+                        .and_then(|v| v.cast::<ICoreWebView2Profile7>().ok())
+                    {
+                        crate::engine::webview::extensions::menu(h, profile);
+                        return;
+                    }
+                }
+                Self::choose(
+                    h,
+                    "Requires Standard and a compatible WebView2 runtime",
+                    &[],
+                );
+                return;
+            }
             10 => {
                 use crate::engine::webview::vault;
                 use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Profile6;

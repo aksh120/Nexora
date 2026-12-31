@@ -1,5 +1,7 @@
 #[path="vault.rs"]
 pub(crate) mod vault;
+#[path="extensions.rs"]
+pub(crate) mod extensions;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::Path;
@@ -165,6 +167,7 @@ impl WebViewEngine {
         let options = CoreWebView2EnvironmentOptions::default();
         unsafe {
             options.set_additional_browser_arguments(browser_args);
+            options.set_are_browser_extensions_enabled(!crate::app::application::ephemeral());
         }
         let options_iface: ICoreWebView2EnvironmentOptions = options.into();
 

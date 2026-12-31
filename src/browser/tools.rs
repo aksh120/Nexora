@@ -1,7 +1,7 @@
 //! Native tools shared by the three browser modes.
 use super::*;
 
-pub(super) fn menu_text(title: &str) -> String {
+pub(crate) fn menu_text(title: &str) -> String {
     title
         .chars()
         .filter(|c| {
@@ -20,7 +20,7 @@ fn menu_labels_cannot_insert_shortcuts() {
 pub(crate) mod task_window;
 impl HostWindow {
     // Return a one-based selection. No model borrow crosses the nested message loop.
-    pub(super) unsafe fn choose(hwnd: HWND, heading: &str, items: &[String]) -> usize {
+    pub(crate) unsafe fn choose(hwnd: HWND, heading: &str, items: &[String]) -> usize {
         Self::picker(hwnd,heading,items,"\u{e946}",&[],&[])
     }
 

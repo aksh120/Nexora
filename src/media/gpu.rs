@@ -46,7 +46,6 @@ impl GpuCapabilities {
             "--disable-component-update",
             "--disable-domain-reliability",
             "--no-pings",
-            "--disable-extensions",
         ]
     }
 
