@@ -9,6 +9,14 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.5.0] — Encrypted device tab exchange
+
+**Preview.** Functional testing is scheduled for Phase 6.
+
+- Shields → Encrypted sync offers sending the active regular tab by adding its URL to the encrypted reading list. Opt in to merge regular open addresses and sidebar web apps. Imported tabs remain in a review list and never open automatically. The original key must be transferred separately. Passwords, cookies and private browsing are excluded.
+
+[Desktop test scope](https://github.com/aksh120/Nexora/blob/v2.5.0/VALIDATION.md)
+
 ## [2.4.0] — Command palette actions
 
 **Preview.** Functional testing is scheduled for Phase 6.

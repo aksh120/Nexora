@@ -13,6 +13,8 @@ const MAX: u64 = 4 * 1024 * 1024;
 #[derive(Default, serde::Serialize, serde::Deserialize, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct Library {
+    #[serde(default,skip_serializing_if="BTreeSet::is_empty")] tabs:BTreeSet<String>,
+    #[serde(default,skip_serializing_if="BTreeSet::is_empty")] apps:BTreeSet<String>,
     bookmarks: BTreeMap<String, String>,
     reading: BTreeSet<String>,
 }
@@ -43,7 +45,7 @@ fn open(raw: &[u8], data: &[u8]) -> Option<Library> {
         .decrypt_in_place(&nonce.into(), HEADER, &mut payload)
         .ok()?;
     let library: Library = serde_json::from_slice(&payload).ok()?;
-    if library.bookmarks.len() > 10000
+    if library.apps.len()>20||library.tabs.len()>100||library.tabs.iter().chain(&library.apps).any(|s|!valid(s))||library.bookmarks.len() > 10000
         || library.reading.len() > 50
         || library
             .bookmarks
@@ -107,6 +109,8 @@ fn sync(dir: &Path, keyfile: &Path, local: &Library) -> std::result::Result<Libr
             .or_insert_with(|| t.clone());
     }
     merged.reading.extend(local.reading.iter().cloned());
+    merged.apps.extend(local.apps.iter().cloned());merged.tabs.extend(local.tabs.iter().cloned());
+    if merged.tabs.len()>100||merged.apps.len()>20{return Err("Too many shared tabs or pins. Choose a new shared folder.")}
     if merged.reading.len() > 50 || merged.bookmarks.len() > 10000 {
         return Err("Library limit exceeded");
     }
@@ -160,16 +164,20 @@ impl HostWindow {
             Self::choose(h, "Cannot open local key folder", &[]);
             return;
         }
-        match Self::choose(
+        let choice=Self::choose(
             h,
             "Encrypted sync · Bookmarks and reading list",
             &[
                 "Sync with a shared folder…".into(),
                 "Open local key folder".into(),
                 "Pair another device".into(),
+                "Send current page to shared reading list".into(),
+                "Merge library, open tabs and sidebar pins".into(),
             ],
-        ) {
-            1 => {}
+        );
+        if GetWindowLongPtrW(h,GWLP_USERDATA)!=p as isize{return}
+        match choice {
+             1|4|5 => {}
             2 => {
                 let _ = std::process::Command::new("explorer.exe").arg(keys).spawn();
                 return;
@@ -204,7 +212,10 @@ impl HostWindow {
         };
         let mgr = crate::storage::BookmarkManager::new(db);
         let Ok(rows) = mgr.get_all() else { return };
-        let local = Library {
+        if GetWindowLongPtrW(h,GWLP_USERDATA)!=p as isize{return}
+        let mut local = Library {
+            tabs:if choice==5{(*p).tab_manager.borrow().tabs().iter().filter(|t|!t.is_private&&valid(&t.url)).map(|t|t.url.clone()).collect()}else{Default::default()},
+            apps:if choice==5{(*p).library.apps.iter().filter(|u|valid(u)).cloned().collect()}else{Default::default()},
             bookmarks: rows
                 .into_iter()
                 .filter(|e| !e.is_folder && valid(&e.url) && e.title.len() <= 8192)
@@ -218,11 +229,16 @@ impl HostWindow {
                 .cloned()
                 .collect(),
         };
+        if choice==4{
+             let Some(page)=(*p).tab_manager.borrow().get_active_tab().filter(|t|!t.is_private&&valid(&t.url)).map(|t|t.url.clone())else{return};
+             local=Library::default();local.reading.insert(page);
+        }
         match sync(&dir, &keys.join("nexora.key"), &local) {
             Err(msg) => {
                 Self::choose(h, msg, &[]);
             }
             Ok(merged) => {
+                if choice==4{Self::choose(h,"Sent to shared reading list",&[]);return}
                 let incoming: Vec<_> = merged
                     .bookmarks
                     .iter()
@@ -236,8 +252,15 @@ impl HostWindow {
                 for u in merged.reading.difference(&local.reading) {
                     (*p).library.saved.push(u.clone());
                 }
+                if choice==5{(*p).library.apps=merged.apps.iter().cloned().collect();}
                 (*p).save_library();
                 (*p).bookmark_bar = None;
+                if choice==5{
+                  let entries=merged.tabs.difference(&local.tabs).cloned().collect::<Vec<_>>();
+                  let index=Self::choose(h,"Shared tabs · Choose one to open",&entries);
+                  if GetWindowLongPtrW(h,GWLP_USERDATA)==p as isize{if let Some(u)=entries.get(index.wrapping_sub(1)){Self::open_tab_at(h,p,false,u.clone());}}
+                  return
+                }
                 Self::choose(h, "Merged. Back up nexora.key separately.", &[]);
             }
         }
