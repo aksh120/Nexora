@@ -40,6 +40,7 @@ impl HostWindow {
         rows.push("Passwords and autofill".into());
         rows.push("Extensions".into());
         rows.push("Page add-ons".into());
+        rows.push("Encrypted sync".into());
         let action = Self::picker(
             h,
             "Nexora Shields and tools",
@@ -55,6 +56,10 @@ impl HostWindow {
             return;
         }
         match action {
+            13 => {
+                Self::sync_library(h, p);
+                return;
+            }
             12 => {
                 Self::addons(h, p);
                 return;

@@ -305,6 +305,8 @@ pub mod tools;
 mod shields;
 #[path="profiles.rs"]
 mod profiles;
+#[path="sync.rs"]
+mod library_sync;
 #[path="addons.rs"]
 pub(crate) mod addons;
 

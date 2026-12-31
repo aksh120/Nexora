@@ -9,6 +9,14 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.5.0] — Optional encrypted library sync
+
+- In a regular profile choose Shields and tools → Encrypted sync. Select a dedicated shared folder to merge bookmarks and the reading list on demand. Sync one device at a time and wait for the folder to finish updating. Only URLs and bookmark titles are included. Saved URLs can contain sensitive query strings.
+- Nexora writes an authenticated AES-256-GCM file (Nexora.nxsync). Open the local key folder and securely copy nexora.key to the same menu location on the other device before its first merge. The local key is a raw file. Keep it private and backed up separately from your shared folder. Losing it prevents access to the encrypted file.
+- Sync adds missing items. Deletions, folder structure and title changes do not propagate. No automatic uploads, accounts, private or guest sync. The merge stops if the combined reading list exceeds 50 items or the combined bookmark list exceeds 10,000.
+
+[Desktop test scope](https://github.com/aksh120/Nexora/blob/v1.5.0/VALIDATION.md)
+
 ## [1.4.0] — Cross-engine Nexora add-ons
 
 - Choose Page add-ons in Shields and tools on a website. Apply Comfort reading, Reduce motion or a custom style manifest. Restore site styles removes the active add-on. Actions run once on the current page.
