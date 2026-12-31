@@ -43,6 +43,7 @@ impl HostWindow {
         rows.push("Encrypted sync".into());
         rows.push("Engine automation".into());
         rows.push("Cookies for this page".into());
+        rows.push("Privacy overview".into());
         let action = Self::picker(
             h,
             "Nexora Shields and tools",
@@ -58,6 +59,18 @@ impl HostWindow {
             return;
         }
         match action {
+            16=>{
+               let stats=(*p).adblock_engine.get_stats();
+               let mut entries=vec!["Review site permissions".into(),
+               format!("Ads {} · Trackers {}",stats.blocked_ads,stats.blocked_trackers),
+               format!("Telemetry {} · Miners {}",stats.blocked_telemetry,stats.blocked_miners),
+               format!("Sites with blocks · {}",(*p).tab_manager.borrow().tabs().iter().filter(|t|!t.is_private&&t.blocked_count>0).filter_map(|t|filter_origin(&t.url)).collect::<std::collections::BTreeSet<_>>().len()),
+               format!("Saved exceptions · {}",(*p).filter_exceptions.len()),
+               format!("Session exceptions · {}",(*p).temporary_allow.len())];
+               entries.extend((*p).filter_exceptions.iter().chain((*p).temporary_allow.iter()).take(15).cloned());
+               if Self::choose(h,"Privacy overview · Standard filtering",&entries)==1&&GetWindowLongPtrW(h,GWLP_USERDATA)==p as isize{Self::permission_center(h,p)}
+               return
+            }
             15=>{
               let Some((id,origin))=selected else{return};
               let Some(BrowserEngine::WebView2(view))=(*p).webview.as_deref()else{Self::choose(h,"Cookie inspection requires Standard",&[]);return};

@@ -9,6 +9,14 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.9.6] — Privacy overview
+
+**Preview.** Functional testing is scheduled for Phase 6.
+
+- Open Shields → Privacy overview to review request blocking totals, persistent and session exceptions and filtered website counts. A shortcut opens permission controls. Private windows are excluded.
+
+[Desktop test scope](https://github.com/aksh120/Nexora/blob/v1.9.6/VALIDATION.md)
+
 ## [1.9.5] — Private window controls
 
 **Preview.** Functional testing is scheduled for Phase 6.
