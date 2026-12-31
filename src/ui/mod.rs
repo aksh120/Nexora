@@ -2,6 +2,7 @@
 #![allow(unused_imports)]
 
 pub mod chrome;
+pub(crate) mod favicon;
 pub mod layout;
 pub mod theme;
 pub mod branding;

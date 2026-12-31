@@ -276,8 +276,8 @@ pub(super) unsafe fn popup(
     let _ = DeleteObject(brush);
     cmd
 }
-pub(super) unsafe fn menu(hwnd: HWND, x: i32, y: i32, private: bool) -> usize {
-    let rows = ITEMS
+pub(super) unsafe fn menu(hwnd: HWND, x: i32, y: i32, private: bool, ready:bool) -> usize {
+    let mut rows:Vec<Row> = ITEMS
         .iter()
         .filter_map(|&(id, icon, label, hint, line)| {
             if private && matches!(id, 5038 | 5037 | 5036 | 5035 | 5033 | 5025 | 5026 | 5022 | 5023 | IDM_HISTORY | IDM_BOOKMARKS) {
@@ -290,6 +290,7 @@ pub(super) unsafe fn menu(hwnd: HWND, x: i32, y: i32, private: bool) -> usize {
             })
         })
         .collect();
+    if ready && !private {rows.insert(0,Row::new(5059,"\u{e72c}","Relaunch to update"));}
     popup(hwnd, POINT { x, y: y + 4 }, rows, 312, true)
 }
 fn height(row: &Row, width: u32) -> i32 {
@@ -409,7 +410,7 @@ pub(crate) unsafe fn preview(hwnd: HWND) {
             GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut WindowContext,
         );
     } else {
-        let _ = menu(hwnd, 700, 120, false);
+        let _ = menu(hwnd, 700, 120, false, true);
     }
     let _ = KillTimer(hwnd, timer);
 }

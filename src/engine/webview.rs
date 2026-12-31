@@ -1453,6 +1453,7 @@ impl WebViewEngine {
         }));
         let mut title_token = EventRegistrationToken::default();
         unsafe {
+            crate::ui::favicon::attach(webview,hwnd);
             let _ = webview.add_DocumentTitleChanged(&title_handler, &mut title_token);
         }
 
@@ -1979,7 +1980,7 @@ impl WebViewEngine {
         if msg_str.len()>1_048_576{return}
         let parsed: std::result::Result<IpcPayload, _> = serde_json::from_str(msg_str);
         if let Ok(payload)=&parsed{
-            if matches!(payload.action.as_str(),"settings_status"|"save_setting"|"compact_wal"|"clear_cache"|"reset_defaults"|"restart_browser"|"save_custom_adblock_rules"|"download_update"|"check_for_updates"|"update_status"){
+            if matches!(payload.action.as_str(),"settings_status"|"save_setting"|"compact_wal"|"clear_cache"|"reset_defaults"|"restart_browser"|"save_custom_adblock_rules"|"relaunch_update"|"download_update"|"check_for_updates"|"update_status"){
                 unsafe{
                     use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW,GWLP_USERDATA};
                     let ptr=GetWindowLongPtrW(hwnd,GWLP_USERDATA) as *mut crate::browser::host_window::WindowContext;
@@ -2513,11 +2514,11 @@ impl WebViewEngine {
                         }
                     }
                 }
-                "check_for_updates"|"download_update"|"update_status" => unsafe {
+                "check_for_updates"|"relaunch_update"|"download_update"|"update_status" => unsafe {
                     use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW,GWLP_USERDATA};
                     let ptr=GetWindowLongPtrW(hwnd,GWLP_USERDATA) as *mut crate::browser::host_window::WindowContext;
                     if ptr.is_null(){return}
-                    if payload.action=="download_update" && (*ptr).tab_manager.borrow().active_tab_id()!=Some(tab_id){return}
+                    if matches!(payload.action.as_str(),"download_update"|"relaunch_update") && (*ptr).tab_manager.borrow().active_tab_id()!=Some(tab_id){return}
                     let svc=&(*ptr).update_service;
                     svc.request(&payload.action,payload.version.as_deref());
                     if let Some(engine)=&(*ptr).webview{

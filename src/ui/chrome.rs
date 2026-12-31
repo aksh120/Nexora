@@ -893,7 +893,7 @@ impl BrowserChrome {
                         } else if tab.is_pinned {
                             let pin_idx = if is_hovered { ICON_PIN_HOVER } else { ICON_PIN_NORMAL };
                             Self::draw_atlas_icon(mem_dc, self.atlas_dc, pin_idx, icon_cx, icon_cy, 16, 16);
-                        } else {
+                        } else if !super::favicon::draw(self.hwnd_parent,mem_dc,tab,icon_cx,icon_cy,is_active) {
                             let ch = tab
                                 .title
                                 .chars()
@@ -909,6 +909,7 @@ impl BrowserChrome {
                         }
                     } else {
                         let mut text_left = tx + 10;
+                        if !tab.is_pinned && super::favicon::draw(self.hwnd_parent,mem_dc,tab,tx+8,ty+(th-16)/2,is_active){text_left=tx+30;}
                         if tab.is_pinned {
                             let pin_idx = if is_hovered { ICON_PIN_HOVER } else { ICON_PIN_NORMAL };
                             Self::draw_atlas_icon(mem_dc, self.atlas_dc, pin_idx, tx + 8, ty + (th - 14) / 2, 14, 14);
@@ -1081,7 +1082,7 @@ impl BrowserChrome {
                         let title=Self::tab_label(tab);
                         if tab.url.starts_with("nexora://"){
                             Self::draw_atlas_icon(mem_dc,self.atlas_dc,ICON_LOGO,tx+9,ty+7,16,16);
-                        }else{
+                        }else if !super::favicon::draw(self.hwnd_parent,mem_dc,tab,tx+9,ty+(th-16)/2,is_active){
                             let mut letter=tab.strip_title().chars().find(|c|c.is_alphanumeric()).unwrap_or('•').to_uppercase().to_string().encode_utf16().collect::<Vec<_>>();
                             let mut icon=RECT{left:tx+7,top:ty,right:tx+27,bottom:ty+th};
                             DrawTextW(mem_dc,&mut letter,&mut icon,DT_CENTER|DT_VCENTER|DT_SINGLELINE);

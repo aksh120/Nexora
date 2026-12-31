@@ -323,17 +323,84 @@ fn browse_for_folder(owner: HWND) -> Option<PathBuf> {
 // Only the matching installation receives WM_CLOSE. Its normal close handler
 // checkpoints the session. A cancelled or slow shutdown aborts the upgrade.
 fn close_installation(dir: &Path) -> bool {
+    use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
+    use windows::Win32::System::Threading::*;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetClassNameW, GetWindowThreadProcessId, PostMessageW, WM_CLOSE,
+    };
+    struct Targets {
+        exe: PathBuf,
+        processes: Vec<HANDLE>,
+    }
+    // MainWindowHandle misses hidden windows and only addresses one window per process.
+    unsafe extern "system" fn close_matching(hwnd: HWND, param: LPARAM) -> BOOL {
+        let targets = &mut *(param.0 as *mut Targets);
+        let mut class = [0u16; 128];
+        let len = GetClassNameW(hwnd, &mut class);
+        if len <= 0 || !String::from_utf16_lossy(&class[..len as usize]).starts_with("Nexora") {
+            return BOOL(1);
+        }
+        let mut pid = 0;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pid == 0 || pid == std::process::id() {
+            return BOOL(1);
+        }
+        let Ok(handle) = OpenProcess(
+            PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
+            false,
+            pid,
+        ) else {
+            return BOOL(1);
+        };
+        let mut path = vec![0u16; 32768];
+        let mut size = path.len() as u32;
+        let matches = QueryFullProcessImageNameW(
+            handle,
+            PROCESS_NAME_WIN32,
+            PWSTR(path.as_mut_ptr()),
+            &mut size,
+        )
+        .is_ok()
+            && PathBuf::from(String::from_utf16_lossy(&path[..size as usize]))
+                .canonicalize()
+                .is_ok_and(|p| p == targets.exe);
+        if matches {
+            let _ = PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0));
+            targets.processes.push(handle);
+        } else {
+            let _ = CloseHandle(handle);
+        }
+        BOOL(1)
+    }
     let exe = dir.join("Nexora.exe");
-    if !exe.is_file() { return true; }
-    let Ok(exe) = exe.canonicalize() else {return false};
-    Command::new("powershell.exe")
-        .env("NEXORA_TARGET_EXE",exe.display().to_string().trim_start_matches(r"\\?\"))
-        .args(["-NoProfile","-NonInteractive","-Command", r#"
-            $apps = @(Get-Process -Name Nexora -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $env:NEXORA_TARGET_EXE })
-            foreach ($p in $apps) { if (!$p.HasExited) { [void]$p.CloseMainWindow() } }
-            foreach ($p in $apps) { if (!$p.WaitForExit(15000)) { exit 1 } }
-            exit 0"#])
-        .creation_flags(CREATE_NO_WINDOW).status().is_ok_and(|s| s.success())
+    if !exe.is_file() {
+        return true;
+    }
+    let Ok(exe) = exe.canonicalize() else {
+        return false;
+    };
+    let mut targets = Targets {
+        exe,
+        processes: Vec::new(),
+    };
+    unsafe {
+        let mut ok = EnumWindows(
+            Some(close_matching),
+            LPARAM(&mut targets as *mut Targets as isize),
+        )
+        .is_ok();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        for process in targets.processes {
+            ok &= WaitForSingleObject(
+                process,
+                deadline
+                    .saturating_duration_since(std::time::Instant::now())
+                    .as_millis() as u32,
+            ) == WAIT_OBJECT_0;
+            let _ = CloseHandle(process);
+        }
+        ok
+    }
 }
 
 struct Staging(PathBuf);
@@ -1560,13 +1627,30 @@ fn main() {
     }
 
     if is_silent {
+        let update = args.iter().any(|s|s=="--relaunch-after-update");
         let target_dir = explicit_dir.unwrap_or_else(get_default_install_dir);
+        if update && (!target_dir.join("Nexora.exe").is_file() || !target_dir.join("uninstall.exe").is_file()) {
+            std::process::exit(1);
+        }
         let mut silent_cb = |pct: i32, text: &str| {
             println!("[{:>3}%] {}", pct, text);
         };
         if let Err(e) = install_engine(&target_dir, !no_shortcuts, !no_shortcuts, !no_reg, &mut silent_cb) {
             eprintln!("Installation error: {}", e);
+            if update {
+                let msg=to_wide(&format!("Nexora could not update. {e}"));
+                unsafe { MessageBoxW(None,PCWSTR(msg.as_ptr()),windows::core::w!("Nexora update"),MB_OK|MB_ICONERROR); }
+            }
             std::process::exit(1);
+        }
+        if update {
+            let mut browser = Command::new(target_dir.join("Nexora.exe"));
+            if let Some(profile)=args.iter().find(|arg|arg.starts_with("--profile=")) {
+                browser.arg(profile);
+            }
+            if browser.current_dir(&target_dir).arg("--restart").spawn().is_err() {
+                unsafe { MessageBoxW(None,windows::core::w!("Update installed. Open Nexora from the Start menu."),windows::core::w!("Nexora update"),MB_OK|MB_ICONERROR); }
+            }
         }
         return;
     }

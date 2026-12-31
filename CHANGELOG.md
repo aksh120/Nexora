@@ -9,6 +9,14 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.6.2] — Relaunch to update, site icons and privacy settings
+
+- Installed copies check for stable updates in the regular default window and download the verified setup in the background. Use Relaunch to update in the main menu or Settings → About Nexora when ready. Save work in every window first. Setup closes windows for this installation, updates it in place and reopens the browser.
+- Standard tabs use WebView2 site icons. Ultralight and Servo try the active HTTPS site's /favicon.ico without sending cookies or page paths. Private tabs skip that extra lookup. A letter remains when no supported icon loads.
+- Privacy & Security now separates web protection, browsing data and custom filters. Session statistics have a proper switch, compact controls and a status area.
+
+[Desktop test scope](https://github.com/aksh120/Nexora/blob/v1.6.2/VALIDATION.md)
+
 ## [1.6.1] — Stable update center
 
 - Open Settings → About Nexora to check for updates. A dot beside About marks a newer stable version. Update notices no longer cover websites or show raw changelog text.

@@ -88,6 +88,20 @@ impl SettingsUi {
         {shared_css}
 
         {settings_css}
+#privacy .card{{background:var(--bg-surface);border:1px solid var(--border);border-radius:12px;padding:0 18px}}
+#privacy .setting-row:last-child{{border-bottom:0}}
+#privacy .setting-info{{min-width:0}}
+#privacy .toggle{{flex-shrink:0}}
+#privacy .privacy-actions{{display:flex;gap:8px;align-items:center;flex-wrap:wrap}}
+#privacy .privacy-actions .btn,#privacy .setting-row>.btn{{width:auto;flex:0 0 auto;white-space:nowrap}}
+#privacy .btn-ghost{{border:1px solid var(--border);border-radius:7px}}
+#privacy .setting-info .privacy-actions{{margin-top:8px}}
+#privacy .filter-editor{{align-items:stretch;flex-direction:column;gap:12px}}
+#privacy .filter-editor textarea{{width:100%;box-sizing:border-box;min-height:105px;padding:12px;resize:vertical;font:13px/1.55 Consolas,monospace}}
+#privacy .btn-primary{{margin-left:auto}}
+#privacy #counts:empty,#privacy [hidden]{{display:none!important}}
+#privacy #counts{{overflow-wrap:anywhere}}
+@media(max-width:710px){{#privacy .card{{padding:0 12px}}#privacy .setting-row{{gap:10px;flex-wrap:wrap}}#privacy .setting-info{{flex:1 1 175px}}}}
 
         #updates {{border:1px solid var(--border);border-radius:14px;padding:0 22px;margin-bottom:22px}}
 #updates [hidden],#update-dot[hidden]{{display:none!important}}
@@ -471,64 +485,66 @@ impl SettingsUi {
                     <h2 class="category-title">Privacy & Security</h2>
                     <p class="category-desc">Manage ad blocking, tracker protection, and local browsing data</p>
 
+                    <h3 class="group-title">Web protection</h3>
+                    <h3 class="group-title">Web protection</h3>
+                    <div class="card">
+                        <div class="setting-row">
+                            <div class="setting-info">
+                                <div class="setting-title">Ad blocker</div>
+                                <div class="setting-desc">Block ad requests in Standard mode.</div>
+                            </div>
+                            <label class="toggle"><input aria-label="Ad blocker" type="checkbox" {adblock_checked} onchange="saveSetting('ad_block_enabled', this.checked)" /><span class="toggle-slider"></span></label>
+                        </div>
+                        <div class="setting-row">
+                            <div class="setting-info">
+                                <div class="setting-title">Tracker protection</div>
+                                <div class="setting-desc">Limit cross-site tracking and analytics in Standard mode.</div>
+                            </div>
+                            <label class="toggle"><input aria-label="Tracker protection" type="checkbox" {tracker_checked} onchange="saveSetting('tracker_protection_enabled', this.checked)" /><span class="toggle-slider"></span></label>
+                        </div>
+                        <div class="setting-row">
+                            <div class="setting-info">
+                                <div class="setting-title">Background reporting</div>
+                                <div class="setting-desc">Nexora limits background reporting by default.</div>
+                            </div>
+                            <span class="badge">Built in</span>
+                        </div>
+                    </div>
+                    <h3 class="group-title">Browsing data</h3>
                     <div class="card">
                         <div class="setting-row">
                             <div class="setting-info">
                                 <div class="setting-title">Local session statistics</div>
-                                <div class="setting-desc">Regular browsing only. Turning off or exiting clears the counts. Filtering and downloads require Standard.</div>
-                                <input aria-label="Enable session statistics" type="checkbox" {stats_checked} onchange="saveSetting('local_statistics',this.checked)">
-                                <button class="btn" onclick="stats('refresh')">Show</button>
-                                <button class="btn" onclick="stats('clear')">Clear</button>
-                                <p id="counts" role="status"></p>
+                                <div class="setting-desc">Count activity in regular tabs until you turn this off or exit Nexora.</div>
+                                <div class="privacy-actions">
+                                    <button type="button" class="btn btn-ghost btn-sm" onclick="stats('refresh')">Show counts</button>
+                                    <button type="button" class="btn btn-ghost btn-sm" onclick="stats('clear')">Reset counts</button>
+                                </div>
+                                <div id="counts" class="setting-desc" role="status"></div>
                             </div>
+                            <label class="toggle"><input aria-label="Enable session statistics" type="checkbox" {stats_checked} onchange="saveSetting('local_statistics', this.checked)" /><span class="toggle-slider"></span></label>
                         </div>
                         <div class="setting-row">
                             <div class="setting-info">
-                                <div class="setting-title">Ad Blocker</div>
-                                <div class="setting-desc">Block ad requests while preserving video streaming CDNs</div>
+                                <div class="setting-title">Browsing history</div>
+                                <div class="setting-desc">Remove saved visits and search queries from this profile.</div>
                             </div>
-                            <label class="toggle">
-                                <input type="checkbox" {adblock_checked} onchange="saveSetting('ad_block_enabled', this.checked)" />
-                                <span class="toggle-slider"></span>
-                            </label>
+                            <button class="btn btn-ghost btn-sm" id="btn-clear-history" onclick="clearHistory()">Clear history</button>
                         </div>
-
-                        <div class="setting-row">
+                    </div>
+                    <h3 class="group-title">Custom filters</h3>
+                    <div class="card">
+                        <div class="setting-row filter-editor">
                             <div class="setting-info">
-                                <div class="setting-title">Tracker Protection</div>
-                                <div class="setting-desc">Block cross-site tracking beacons and analytics scripts</div>
+                                <label for="custom-adblock-rules" class="setting-title">Ad blocker rules</label>
+                                <div class="setting-desc">Enter one rule per line or import text files in Standard mode. Review your changes before applying.</div>
                             </div>
-                            <label class="toggle">
-                                <input type="checkbox" {tracker_checked} onchange="saveSetting('tracker_protection_enabled', this.checked)" />
-                                <span class="toggle-slider"></span>
-                            </label>
-                        </div>
-
-                        <div class="setting-row">
-                            <div class="setting-info">
-                                <div class="setting-title">Zero-Telemetry Hardening</div>
-                                <div class="setting-desc">Seven runtime switches active: background pings, reporting, and cloud sync disabled</div>
-                            </div>
-                            <span class="status-meta">Enforced</span>
-                        </div>
-
-                        <div class="setting-row">
-                            <div class="setting-info">
-                                <div class="setting-title">Clear Browsing History</div>
-                                <div class="setting-desc">Remove all visit records and search queries from local storage</div>
-                            </div>
-                            <button class="btn btn-ghost btn-sm" id="btn-clear-history" onclick="clearHistory()">Clear History</button>
-                        </div>
-
-                        <div class="setting-row" style="flex-direction: column; align-items: stretch; gap: 8px;">
-                            <div class="setting-info">
-                                <div class="setting-title">Custom AdBlock Filter Rules</div>
-                                <div class="setting-desc">Import ABP/uBlock syntax rules, one per line (<code>||domain^</code>, <code>@@||whitelist^</code>, <code>/path/*</code>)</div>
-                            </div>
-                            <label>Append filter lists (1 MiB combined, Standard only)<input type="file" multiple accept=".txt" onchange="appendFilters(this)"></label>
-                            <textarea id="custom-adblock-rules" class="input-text" style="width: 100%; height: 112px; padding: 12px; font-family: var(--font-mono); font-size: 12px; resize: vertical;" placeholder="||ads.example.com^&#10;@@||safe-site.com^&#10;/tracking/pixel/*">{custom_rules_escaped}</textarea>
-                            <div style="display: flex; justify-content: flex-end; gap: 8px;">
-                                <button class="btn btn-primary btn-sm" onclick="saveCustomAdblockRules()">Apply Rules</button>
+                            <textarea id="custom-adblock-rules" class="input-text" spellcheck="false" placeholder="||ads.example.com^&#10;@@||safe-site.com^&#10;/tracking/pixel/*">{custom_rules_escaped}</textarea>
+                            <div class="privacy-actions">
+                                <input type="file" id="filter-files" hidden multiple accept=".txt" onchange="appendFilters(this)">
+                                <button class="btn btn-ghost btn-sm" onclick="document.getElementById('filter-files').click()">Import lists…</button>
+                                <span class="setting-desc">1 MiB total</span>
+                                <button class="btn btn-primary btn-sm" onclick="saveCustomAdblockRules()">Apply rules</button>
                             </div>
                         </div>
                     </div>
@@ -684,7 +700,7 @@ impl SettingsUi {
         <div><strong>Nexora</strong><div class="setting-desc num">Version {version} · Windows x64</div></div>
         <span class="badge">Stable</span>
     </div>
-    <div class="update-body">
+    <div class="update-body setting-row">
         <div class="update-copy">
             <div id="update-title" class="setting-title" role="status">Software updates</div>
             <div id="update-detail" class="setting-desc">Check for a newer stable version.</div>
@@ -899,14 +915,14 @@ impl SettingsUi {
         clearTimeout(timer);
         version = s.version;
         const phase = s.phase;
-        const busy = ['checking','downloading','verifying'].includes(phase);
+        const busy = ['checking','downloading','verifying','installing'].includes(phase);
         const offer = phase === 'available' || phase === 'failed';
         const percent = s.total ? Math.floor(s.received * 100 / s.total) : 0;
         const titles = {{
             checking:'Checking for updates…',current:'Nexora is up to date',
             available:'Nexora '+version+' is available',error:'Couldn’t check for updates',
             failed:'Download failed',downloading:'Downloading setup · '+percent+'%',
-            verifying:'Verifying setup…',ready:'Setup verified and saved'
+            verifying:'Verifying setup…',ready:'Update ready · v'+version,installing:'Relaunching Nexora…'
         }};
         const details = {{
             checking:'Looking for a stable release on GitHub.',
@@ -914,25 +930,25 @@ impl SettingsUi {
             available:s.downloadable ? 'Windows setup · '+size(s.total)+' · Includes all three engine modes.' : 'Verified download unavailable. See the release notes for installation options.',
             downloading:size(s.received)+' of '+size(s.total)+' · Keep Nexora open.',
             verifying:'Checking the file size and SHA-256 checksum.',
-            ready:'Close Nexora, then run Nexora-Setup-v'+version+'.exe from Downloads.'
+            ready:'Save your work. Relaunch closes all Nexora windows and installs the verified update.',installing:'Please wait while Nexora closes and reopens.'
         }};
         document.getElementById('updates').dataset.phase = phase;
         byId('title').textContent = titles[phase] || 'Software updates';
         byId('detail').textContent = s.message || details[phase] || '';
         byId('time').textContent = s.checked ? 'Last checked '+new Date(s.checked*1000).toLocaleString() : '';
         byId('notes').href = 'https://github.com/aksh120/Nexora/releases/' + (version ? 'tag/v'+version : 'latest');
-        byId('dot').hidden = !offer;
+        byId('dot').hidden = !offer && phase !== 'ready';
         meter.hidden = phase !== 'downloading';
         meter.value = percent;
         check.disabled = busy;
         check.textContent = phase === 'error' ? 'Try again' : 'Check for updates';
         download.disabled = busy;
-        download.hidden = !offer || !s.downloadable;
-        download.textContent = phase === 'failed' ? 'Retry download' : 'Download setup';
+        download.hidden = phase !== 'ready' && (!offer || !s.downloadable);
+        download.textContent = phase === 'ready' ? 'Relaunch to update' : phase === 'failed' ? 'Retry download' : 'Download setup';
         if (busy) timer = setTimeout(()=>request('update_status'),650);
     }};
     check.onclick = ()=>request('check_for_updates');
-    download.onclick = ()=>request('download_update');
+    download.onclick = ()=>request(document.getElementById('updates').dataset.phase === 'ready' ? 'relaunch_update' : 'download_update');
     window.refreshUpdate = ()=>request('update_status');
     addEventListener('load',()=>{{
         window.refreshUpdate();
@@ -1031,7 +1047,10 @@ impl SettingsUi {
                 const files=Array.from(input.files);
                 if(files.reduce((n,f)=>n+f.size,0)>1048576) throw Error();
                 const extra=await Promise.all(files.map(f=>f.text()));
-                document.getElementById('custom-adblock-rules').value+='\n'+extra.join('\n');
+                const editor=document.getElementById('custom-adblock-rules');
+                const combined=[editor.value,...extra].filter(Boolean).join('\n');
+                if(new Blob([combined]).size>1048576)throw Error();
+                editor.value=combined;input.value='';
                 showToast('Review the new rules and apply to save.');
             }} catch(e) {{showToast('Cannot read lists. Check the 1 MiB limit.');}}
         }}
@@ -1050,12 +1069,12 @@ impl SettingsUi {
         document.querySelectorAll('.setting-row').forEach((row, index) => {{
             const title = row.querySelector('.setting-title');
             if (!title) return;
-            title.id = 'setting-label-' + index;
+            if (!title.id) title.id = 'setting-label-' + index;
             row.querySelectorAll('select, textarea, .toggle input').forEach(input => {{
                 input.setAttribute('aria-labelledby', title.id);
                 const description = row.querySelector('.setting-desc');
                 if (description) {{
-                    description.id = 'setting-description-' + index;
+                    if (!description.id) description.id = 'setting-description-' + index;
                     input.setAttribute('aria-describedby', description.id);
                 }}
             }});

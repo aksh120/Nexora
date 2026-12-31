@@ -1322,13 +1322,14 @@ impl HostWindow {
                             let _ = ClientToScreen(hwnd, &mut pt);
 
                             {
-                                let cmd=surface::menu(hwnd,pt.x+menu_rect.2,pt.y,(*ptr).private_window);
+                                let cmd=surface::menu(hwnd,pt.x+menu_rect.2,pt.y,(*ptr).private_window,(*ptr).update_service.ready().is_some());
                                 if GetWindowLongPtrW(hwnd,GWLP_USERDATA)!=ptr as isize{return LRESULT(0)}
                                 match cmd {
                                     5027 => {let _=tools::palette::open(hwnd);}
                                     5035 => tools::workspace::timeline(hwnd,ptr),
                                     5038 => Self::profiles_menu(hwnd,ptr),
                                     5037 => Self::shields(hwnd,ptr),
+                                    5059 => {let svc=&(*ptr).update_service;svc.request("relaunch_update",svc.ready().as_deref());}
                                     5036 => Self::toggle_media_sidebar(hwnd,ptr),
                                     5034 => Self::bindings_menu(hwnd,ptr),
                                     5033 => tools::workspace::panes(hwnd,ptr),
@@ -1958,6 +1959,7 @@ impl HostWindow {
                     return LRESULT(0)
                 }
                 if !ptr.is_null() && wparam.0 == IDT_SUSPENSION_TIMER {
+                    if !(*ptr).private_window {(*ptr).update_service.tick();}
                     Self::apply_profiles(ptr);
                     let mut tabs = (*ptr).tab_manager.borrow_mut();
                     if let Some(engine) = (*ptr).webview.as_ref() {
@@ -2242,6 +2244,7 @@ impl HostWindow {
                 LRESULT(0)
             }
             WM_DESTROY => {
+                crate::ui::favicon::clear(hwnd);
                 let _ = KillTimer(hwnd, IDT_SUSPENSION_TIMER);
                 let _ = KillTimer(hwnd, IDT_TAB_HOVER_PREVIEW);
                 let _ = KillTimer(hwnd, IDT_PAGE_LOADER);

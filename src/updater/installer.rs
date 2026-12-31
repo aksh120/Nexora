@@ -51,7 +51,7 @@ pub fn valid(r: &ReleaseInfo) -> bool {
             .and_then(|s| s.strip_prefix("sha256:"))
             .is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
 }
-const DISK: &str = "Could not save setup. Check your Downloads folder and free space.";
+const DISK: &str = "Could not save setup. Check your update cache and free space.";
 const NETWORK: &str = "Download interrupted. Check your connection and retry.";
 const BAD: &str = "Verification failed. The incomplete or changed file was discarded.";
 fn copy_checked(
@@ -84,19 +84,84 @@ fn copy_checked(
     }
     Ok(())
 }
-pub fn download(r: &ReleaseInfo, progress: impl FnMut(u64)) -> Outcome {
+pub fn installed() -> bool {
+    std::env::current_exe().is_ok_and(|p| {
+        p.file_name()
+            .is_some_and(|name| name.eq_ignore_ascii_case("Nexora.exe"))
+            && p.with_file_name("uninstall.exe").is_file()
+    })
+}
+fn directory() -> Result<std::path::PathBuf, &'static str> {
+    let dirs = directories::BaseDirs::new().ok_or(DISK)?;
+    let dir = dirs.data_local_dir().join("Nexora").join("Updates");
+    fs::create_dir_all(&dir).map_err(|_| DISK)?;
+    Ok(dir)
+}
+fn locked(path: &Path) -> std::io::Result<fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    fs::OpenOptions::new().read(true).share_mode(1).open(path)
+}
+pub fn launch(r: &ReleaseInfo) -> Outcome {
+    if !valid(r) || !installed() {
+        return Err("Use the official installer to update this copy.");
+    }
+    let path = directory()?.join(r.asset_name.as_ref().unwrap());
+    let mut handle = locked(&path).map_err(|_| BAD)?;
+    copy_checked(&mut handle, std::io::sink(), r, |_| {})?;
+    let exe = std::env::current_exe().map_err(|_| DISK)?;
+    let mut target = std::ffi::OsString::from("--dir=");
+    target.push(exe.parent().ok_or(DISK)?);
+    let mut setup = Command::new(&path);
+    if let Some(name) = crate::app::application::named_profile() {
+        setup.arg(format!("--profile={name}"));
+    }
+    setup
+        .args(["--silent", "--relaunch-after-update", "--no-shortcuts"])
+        .arg(target)
+        .spawn()
+        .map_err(|_| "Could not launch setup. Check Windows permissions and retry.")?;
+    drop(handle);
+    Ok(())
+}
+pub fn download(r: &ReleaseInfo, mut progress: impl FnMut(u64)) -> Outcome {
     if !valid(r) {
         return Err(BAD);
     }
-    let dirs = directories::UserDirs::new().ok_or(DISK)?;
-    let dir = dirs.download_dir().ok_or(DISK)?;
-    save(dir, r, progress)
+    let dir = directory()?;
+    // Only retire packages from this cache after a newer build has started.
+    if let Ok(entries) = fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            if let Some(v) = name
+                .to_str()
+                .and_then(|s| s.strip_prefix("Nexora-Setup-v"))
+                .and_then(|s| s.strip_suffix(".exe"))
+            {
+                if v.split('.').count() == 3
+                    && v.split('.').all(|n| n.parse::<u32>().is_ok())
+                    && !super::UpdateDetector::is_newer_version(super::CURRENT, v)
+                    && entry.file_type().is_ok_and(|t| t.is_file())
+                {
+                    let _ = fs::remove_file(entry.path());
+                }
+            }
+        }
+    }
+    let path = dir.join(r.asset_name.as_ref().unwrap());
+    if path.exists() {
+        let file = locked(&path).map_err(|_| DISK)?;
+        if copy_checked(file, std::io::sink(), r, &mut progress).is_ok() {
+            return Ok(());
+        }
+        fs::remove_file(&path).map_err(|_| DISK)?;
+    }
+    save(&dir, r, progress)
 }
 fn save(dir: &Path, r: &ReleaseInfo, progress: impl FnMut(u64)) -> Outcome {
     let name = r.asset_name.as_ref().unwrap();
     let dest = dir.join(name);
     if dest.exists() {
-        return Err("This setup filename already exists in Downloads. Move it before retrying.");
+        return Err("Another window has already saved this update. Retry verification.");
     }
     let tmp = dir.join(format!(".{name}.{}.part", std::process::id()));
     let mut f = fs::OpenOptions::new()

@@ -198,6 +198,7 @@ impl BenchmarkFixtureServer {
                                         let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=fixture.txt\r\nContent-Length: 7\r\nConnection: close\r\n\r\nNexora!");
                                         return;
                                     }
+                                    "/favicon.ico" => ("image/x-icon", include_bytes!("../../assets/branding/icon.ico").to_vec()),
                                     "/clip.webm" => ("video/webm", SAMPLE_WEBM.to_vec()),
                                     #[cfg(test)]
                                     "/switch-green" => ("text/html", b"<!doctype html><title>First</title><body style='background:lime'></body>".to_vec()),
@@ -515,6 +516,12 @@ pub fn measure_engine_baseline(mode: StreamingEngineMode, server: &BenchmarkFixt
         let js=crate::browser::host_window::addons::reading(&base_url).script();
         engine.execute_script_tab(tab_article,&format!("{js}window.reportProbe('addon',Number(document.getElementById('nx-page-addon')?.textContent.includes('21px')));document.getElementById('nx-page-addon')?.remove();"))?;
         assert_eq!(server.wait("addon",8),Some(vec![1.0]));
+        if let BrowserEngine::WebView2(_)=engine.as_ref(){
+            engine.execute_script_tab(tab_article,"(()=>{const e=document.createElement('link');e.rel='icon';e.href='/favicon.ico';document.head.appendChild(e)})()")?;
+            let until=Instant::now()+Duration::from_secs(6);
+            while !crate::ui::favicon::loaded(win.hwnd(),base_url)&&Instant::now()<until{pump_messages_for(Duration::from_millis(25));}
+            assert!(crate::ui::favicon::loaded(win.hwnd(),base_url),"WebView2 site icon never reached tab cache");
+        }
     }
     let mut samples=None;
     for _ in 0..4{
@@ -1130,7 +1137,7 @@ mod tests {
         for _ in 0..60 {
             pump_messages_for(Duration::from_millis(400));
             let _=engine.execute_script_tab(id,r#"
-                if (window.settingResult && window.saveSetting && !window.testStarted && document.getElementById('updates')?.dataset.phase === 'current' && document.getElementById('update-download').hidden) {
+                if (window.settingResult && window.saveSetting && !window.testStarted && document.getElementById('updates')?.dataset.phase === 'current' && document.getElementById('update-title')?.textContent.includes('up to date') && document.getElementById('update-download').hidden) {
                     window.testStarted=true;
                     const original=window.settingResult;
                     window.settingResult=state=>{
