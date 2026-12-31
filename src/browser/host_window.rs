@@ -1969,7 +1969,7 @@ impl HostWindow {
                     return LRESULT(0)
                 }
                 if !ptr.is_null() && wparam.0 == IDT_SUSPENSION_TIMER {
-                    if !(*ptr).private_window {(*ptr).update_service.tick();}
+                    if !(*ptr).private_window {(*ptr).update_service.tick();if let Some(BrowserEngine::WebView2(e))=(*ptr).webview.as_deref(){e.schedule_downloads();}}
                     Self::apply_profiles(ptr);
                     let mut tabs = (*ptr).tab_manager.borrow_mut();
                     if let Some(engine) = (*ptr).webview.as_ref() {

@@ -73,17 +73,20 @@ impl DownloadsUi {
                     button("resume", if item.state == DownloadState::Paused { "Resume" } else { "Retry" }) + &button("cancel","Cancel")
                 } else if item.state==DownloadState::Completed { button("folder","Open folder") }
                 else { String::new() };
-                let escaped_name = html_escape(&item.file_name);
+                let category=match item.file_name.rsplit('.').next().unwrap_or("").to_ascii_lowercase().as_str(){
+ "png"|"jpeg"|"jpg"|"gif"|"webp"|"svg"=>"Images","mkv"|"mp3"|"mp4"|"wav"|"webm"|"m4a"=>"Media","pdf"|"docx"|"txt"|"csv"|"xlsx"=>"Documents","7z"|"zip"|"rar"|"gz"=>"Archives","exe"|"msi"|"msix"=>"Apps",_=>"Other"};
+ let duplicate=if bytes>0 && downloads.iter().any(|b|b.id<item.id&&b.state==DownloadState::Completed&&b.received_bytes==bytes&&b.file_name.eq_ignore_ascii_case(&item.file_name)){" · Possible duplicate"}else{""};
+ let escaped_name = html_escape(&item.file_name);
                 let escaped_path = html_escape(&item.file_path.to_string_lossy());
 
                 rows.push_str(&format!(
-                    r###"<div class="download-card" data-id="{id}" data-state="{state}" data-bytes="{bytes}">
+                    r###"<div class="download-card" data-category="{category}" data-id="{id}" data-state="{state}" data-bytes="{bytes}">
                         <div class="card-icon">{download_icon}</div>
                         <div class="card-info">
                             <div class="file-name" title="{escaped_path}">{escaped_name}</div>
                             <div class="file-meta num">
                                 <span>{}</span>
-                                <span>{status_text}{eta}</span><span>{source}</span>
+                                <span>{status_text}{eta}</span><span>{source}</span><span>{category}{duplicate}</span>
                                 {hash_badge}
                             </div>
                             <div class="progress-bar-bg">
@@ -253,6 +256,9 @@ impl DownloadsUi {
     <div style="padding:12px 24px">
         <input type="search" aria-label="Search downloads" placeholder="Search downloads" oninput="filterTransfers()" style="padding:10px;width:100%;background:transparent;color:inherit;border:1px solid #777;border-radius:8px">
         <div class="tools">
+          <select aria-label="Category" id="category" onchange="filterTransfers()"><option value="">All files</option><option>Documents</option><option>Images</option><option>Media</option><option>Archives</option><option>Apps</option><option>Other</option></select>
+          <select aria-label="Concurrent downloads" id="slots" onchange="transfer(0,'slots'+this.value)"><option value="0">Parallel · Unlimited</option><option value="1">One at a time</option><option value="2">2 at a time</option><option value="4">4 at a time</option></select>
+          <select aria-label="Speed per download" id="rate" onchange="transfer(0,'rate'+this.value)"><option value="0">Speed · Unlimited</option><option value="1">1 MiB/s</option><option value="5">5 MiB/s</option><option value="10">10 MiB/s</option></select>
           <select aria-label="Transfer status" id="state" onchange="filterTransfers()"><option value="">All transfers</option><option>In Progress</option><option>Paused</option><option>Completed</option><option>Failed</option><option>Cancelled</option></select>
           <select aria-label="Sort transfers" id="order" onchange="filterTransfers()"><option>Newest</option><option>Largest</option><option>Name</option></select>
           <button class="btn btn-sm" id="pause" onclick="bulk('pause')">Pause visible</button>
@@ -281,7 +287,7 @@ impl DownloadsUi {
               order==='Largest'?b.dataset.bytes-a.dataset.bytes:b.dataset.id-a.dataset.id);
             let shown=0,bytes=0;
             for(const c of rows){{
-                c.hidden=!!((state && c.dataset.state!==state)||!c.textContent.toLowerCase().includes(query));
+                c.hidden=!!((byId("category").value&&byId("category").value!==c.dataset.category)||(state && c.dataset.state!==state)||!c.textContent.toLowerCase().includes(query));
                 c.style.display=c.hidden?'none':'';
                 if(!c.hidden){{shown++;bytes+=Number(c.dataset.bytes)}}
                 c.parentNode.appendChild(c);
@@ -298,7 +304,9 @@ impl DownloadsUi {
             window.chrome?.webview?.postMessage(JSON.stringify({{ action: "download_action",id,command }}));
         }}
         function clearCompleted() {{ transfer(0,'clear'); }}
-        window.updateTransfers = html => {{
+        for(const id of ['slots','rate'])byId(id).hidden=!{live};
+        window.updateTransfers = (html,slots,rate) => {{
+            byId('slots').value=String(slots);byId('rate').value=String(rate);
             const list = document.querySelector('.download-list');
             if (list.innerHTML !== html) {{ list.innerHTML = html; filterTransfers(); }}
         }};
@@ -307,7 +315,7 @@ impl DownloadsUi {
         }},1000);
     </script>
 </body>
-</html>"###, support=if live {"Standard · Ctrl+Shift+J opens the download flyout. Resume depends on server support. The runtime manages transfer speed and connections."}else{"History only · Live controls require Standard. Private transfers are excluded."}
+</html>"###, support=if live {"Standard · Ctrl+Shift+J opens the download flyout. Resume depends on server support. Speed targets use pause and resume. Short downloads may exceed them."}else{"History only · Live controls require Standard. Private transfers are excluded."}
         )
     }
 }

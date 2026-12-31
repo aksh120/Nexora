@@ -9,6 +9,15 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.6.5] — Download queue and file categories
+
+**Untested preview.** Testing is deferred to the final phase.
+
+- Use Ctrl+J for file categories, possible duplicate indicators, speed, estimated time remaining and folder access. The toolbar and Ctrl+Shift+J open the Standard download flyout.
+- In Standard mode choose one, two, four or unlimited concurrent transfers and optional per-transfer speed targets. Queue and speed settings are window-local. Pacing uses pause and resume, so short transfers can burst and server support is required. Retry is offered for resumable interruptions.
+
+[Desktop test scope](https://github.com/aksh120/Nexora/blob/v1.6.5/VALIDATION.md)
+
 ## [1.6.4] — Tab organization and window moves
 
 **Untested preview.** Testing is deferred to the final phase.

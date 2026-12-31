@@ -562,6 +562,7 @@ impl WebViewEngine {
         self.tab_views.borrow().contains_key(&tab_id)
     }
 
+    pub fn schedule_downloads(&self){self.transfers.schedule();}
     pub fn download_popover(&self)->bool{
         use windows::core::Interface;
         self.active_tab_id().and_then(|id|self.tab_views.borrow().get(&id)?.webview.cast::<ICoreWebView2_9>().ok())
@@ -2061,7 +2062,7 @@ impl WebViewEngine {
                     } else if cmd == "clear" { transfers.manager.clear_completed(); }
                     else if cmd != "refresh" { transfers.action(payload.id.unwrap_or(0) as u64,cmd); }
                     let rows = crate::downloads::downloads_ui::DownloadsUi::rows(&transfers.manager.get_all());
-                    let script = format!("window.updateTransfers?.({})",serde_json::to_string(&rows).unwrap());
+                    let (slots,rate)=transfers.policy();let script = format!("window.updateTransfers?.({},{slots},{rate})",serde_json::to_string(&rows).unwrap());
                     let js = windows::core::HSTRING::from(script.as_str());
                     let _ = s.ExecuteScript(PCWSTR(js.as_ptr()),None);
                 },
