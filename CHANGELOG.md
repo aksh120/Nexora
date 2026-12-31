@@ -9,6 +9,15 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.7.1] — Embedded player focus and interaction
+
+**Preview.** Functional testing is scheduled for Phase 6.
+
+- Open Media center → Player controls to focus or expand an embedded player, including visible cross-origin frames. Select the frame by title and dimensions. The site retains control of its video, permissions and sign-in.
+- Press Escape in the parent page or use Restore frame to return the frame to its original styles. Focus mode dismisses the panel before handing keyboard control to the frame.
+
+[Desktop test scope](https://github.com/aksh120/Nexora/blob/v1.7.1/VALIDATION.md)
+
 ## [1.7.0] — Floating video and window controls
 
 - Choose **Page actions → Picture in picture** or Ctrl+Shift+P. Float the largest playing video where supported, or keep the current browser window above other apps for cross-origin players and optional engines. Repeat the command to restore its size and position.

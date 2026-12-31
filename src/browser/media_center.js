@@ -29,6 +29,10 @@
       <button id="pip">Picture in picture</button></nav>
     <label><span>Auto PiP when leaving this tab</span><input style="min-width:auto;flex:none" type="checkbox" id="autoPip"></label>
     <p id="pipNotice"></p>
+    <details id="frameTools" hidden><summary>Embedded players</summary>
+      <select id="frameList" aria-label="Embedded frame"></select>
+      <nav><button id="focusFrame">Focus frame</button><button id="expandFrame">Expand frame</button></nav>
+    </details>
     <label>Tab volume <input id="volume" type="range" min="0" max="100" value="100"><span id="level">—</span></label>
     <label>Seek <input id="seek" type="range" min="0" step="0.1"><span id="duration"></span></label>
     <nav><button id="mute">Mute</button><button id="loop">Loop off</button>
@@ -412,9 +416,43 @@
     $('recover').checked=!!p&&p===state.watched;
     $('recovery').textContent=state.recovery|| (state.watched?'Monitoring one player until the source changes.':'Retry stalled playback twice without reloading the page.');
   }
+  let frames=[],expanded,undoFrame;
+  function listFrames(){
+    if(expanded&&!expanded.isConnected)restoreFrame();
+    const next=Array.from(document.querySelectorAll('iframe,frame')).filter(f=>f.clientWidth>=160&&f.clientHeight>=90);
+    $('frameTools').hidden=!next.length;
+    if(frames.length===next.length&&next.every((f,i)=>frames[i]===f))return;
+    const selected=frames[$('frameList').selectedIndex];
+    frames=next;
+    $('frameList').textContent='';
+    frames.forEach((f,i)=>$('frameList').add(new Option((f.title||'Frame '+(i+1)).slice(0,60)+' · '+f.clientWidth+' × '+f.clientHeight,i)));
+    $('frameList').selectedIndex=Math.max(0,frames.indexOf(selected));
+  }
+  function restoreFrame(){
+    undoFrame?.();expanded=undoFrame=null;
+    $('expandFrame').textContent='Expand frame';
+    window.removeEventListener('keydown',escapeFrame,true);
+  }
+  function escapeFrame(e){if(e.key==='Escape')restoreFrame()}
+  $('focusFrame').onclick=()=>{
+    const f=frames[$('frameList').selectedIndex];if(!f?.isConnected)return;
+    $('close').click();f.scrollIntoView({block:'center'});f.focus({preventScroll:true});
+  };
+  $('expandFrame').onclick=()=>{
+    if(expanded)return restoreFrame();
+    const f=frames[$('frameList').selectedIndex];if(!f?.isConnected)return;
+    const saved=[];
+    for(const [key,value] of Object.entries({position:'fixed',inset:'0',width:'100vw',height:'100vh','max-width':'none','max-height':'none','z-index':'2147483645',margin:'0',transform:'none'})){
+      const old=f.style.getPropertyValue(key),priority=f.style.getPropertyPriority(key);
+      saved.push(()=>f.style.setProperty(key,old,priority));f.style.setProperty(key,value,'important');
+    }
+    expanded=f;undoFrame=()=>saved.reverse().forEach(fn=>fn());
+    $('expandFrame').textContent='Restore frame';window.addEventListener('keydown',escapeFrame,true);
+  };
   const prior = document.activeElement;
   function scan() {
-    if (!host.isConnected) { exitCinema();clearInterval(timer); return; }
+    if (!host.isConnected) { restoreFrame();exitCinema();clearInterval(timer); return; }
+    listFrames();
     let inaccessible=false;
     const next=[];
     function visit(doc) {
@@ -487,7 +525,7 @@
     }catch(_){$('status').textContent='This action was unavailable. Try the player’s own controls.'}
     scan();
   };
-  $('close').onclick=()=>{exitCinema();clearInterval(timer);host.remove();prior?.focus?.({preventScroll:true})};
+  $('close').onclick=()=>{restoreFrame();exitCinema();clearInterval(timer);host.remove();prior?.focus?.({preventScroll:true})};
   root.addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Escape')$('close').click()});
   document.documentElement.appendChild(host);
   scan();timer=setInterval(scan,1000);$('close').focus();
