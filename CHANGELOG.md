@@ -9,6 +9,15 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.6.8] — Context menus and page actions
+
+**Untested preview.** Testing is deferred to the final phase.
+
+- Right-click a toolbar area for page actions, tab search, appearance and shortcuts. Right-click a tab to open its page actions. Media controls, mute, picture-in-picture and reload are available across modes where supported.
+- Standard adds Nexora commands alongside WebView2’s built-in page menu. Regular web pages also offer reading-list, split view, permission, engine and add-on commands.
+
+[Desktop test scope](https://github.com/aksh120/Nexora/blob/v1.6.8/VALIDATION.md)
+
 ## [1.6.7] — Browsing sessions in History
 
 **Untested preview.** Testing is deferred to the final phase.

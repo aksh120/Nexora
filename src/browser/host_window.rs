@@ -305,6 +305,8 @@ pub mod tools;
 mod shields;
 #[path="profiles.rs"]
 mod profiles;
+#[path="actions.rs"]
+mod actions;
 #[path="automation.rs"]
 mod automation;
 #[path="sync.rs"]
@@ -1578,6 +1580,10 @@ impl HostWindow {
 
                     if let ChromeHitResult::Tab(target_tab_id) = hit {
                         Self::show_tab_context_menu(hwnd, ptr, target_tab_id, x, y);
+                    } else {
+                        let choice=Self::picker(hwnd,"Browser tools",&["Page actions".into(),"Search tabs".into(),"Customize toolbar".into(),"Tab layout".into(),"Keyboard shortcuts".into()],"\u{e713}",&["\u{e774}","\u{e721}","\u{e790}","\u{e8a9}","\u{e765}"],&[2]);
+                        if GetWindowLongPtrW(hwnd,GWLP_USERDATA)!=ptr as isize{return LRESULT(0)}
+                        match choice{1=>Self::page_actions(hwnd,ptr),2=>{let _=tools::palette::open(hwnd);},3=>Self::customize(hwnd,ptr),4=>Self::tab_layout(hwnd,ptr),5=>Self::bindings_menu(hwnd,ptr),_=>{}}
                     }
                 }
                 LRESULT(0)
@@ -2172,6 +2178,7 @@ impl HostWindow {
                         14 => Self::tab_layout(hwnd,ptr),
                         15 => Self::profiles(hwnd,ptr),
                         16 => if let Some(engine)=&(*ptr).webview{let _=engine.trigger_pip();},
+                        17 if lparam.0==0||(*ptr).tab_manager.borrow().active_tab_id()==Some(lparam.0 as usize)=>Self::page_actions(hwnd,ptr),
                         _ => {}
                     }
                 }
@@ -2538,6 +2545,7 @@ impl HostWindow {
                 Row::new(3013,"\u{e8f1}","Fold / expand site island"),
                 Row::new(3011, "\u{e70f}", "Rename tab…"),
                 Row::new(3012, "\u{e72e}", if (*ptr).tab_manager.borrow().get_tab(tab_id).is_some_and(|t|t.locked) {"Unlock tab"} else {"Lock tab"}),
+                Row::new(3064,"\u{e774}","Page actions…"),
                 Row::new(3061,"\u{e8a7}","Open in new window…"),
                 Row::new(3062,"\u{e905}","Group by website"),
                 Row::new(3063,"\u{e708}","Sleep tab"),
@@ -2554,6 +2562,7 @@ impl HostWindow {
             ];
             match surface::popup(hwnd, pt, rows, 280, false) {
                 IDM_NEW_TAB => Self::action_open_tab(hwnd,ptr,false),
+                3064=>{Self::select_tab(hwnd,ptr,tab_id);Self::page_actions(hwnd,ptr);}
                 3061=>private_window::move_to_window(hwnd,ptr,tab_id,None),
                 3062=>{(*ptr).tab_manager.borrow_mut().islands(true);(*ptr).relayout(hwnd,false);}
                 3063=>{if let Some(engine)=(*ptr).webview.as_ref(){

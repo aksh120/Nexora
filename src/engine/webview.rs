@@ -1454,6 +1454,24 @@ impl WebViewEngine {
         }));
         let mut title_token = EventRegistrationToken::default();
         unsafe {
+                        if let (Ok(page),Ok(env))=(webview.cast::<ICoreWebView2_11>(),self.environment.cast::<ICoreWebView2Environment9>()){
+                let extra=ContextMenuRequestedEventHandler::create(Box::new(move|_,args|{
+                    let Some(args)=args else{return Ok(())};
+                    let items=args.MenuItems()?;
+                    for (label,action) in [("Nexora · Page actions",17usize),("Nexora · Search tabs",5usize)] {
+                        let label=windows::core::HSTRING::from(label);
+                        let item=env.CreateContextMenuItem(&label,None::<&windows::Win32::System::Com::IStream>,COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_COMMAND)?;
+                        let handler=CustomItemSelectedEventHandler::create(Box::new(move|_,_|{
+                            let _=windows::Win32::UI::WindowsAndMessaging::PostMessageW(hwnd,crate::browser::host_window::WM_TOOL_SHORTCUT,windows::Win32::Foundation::WPARAM(action),windows::Win32::Foundation::LPARAM(tab_id as isize));
+                            Ok(())
+                        }));
+                        item.add_CustomItemSelected(&handler,&mut EventRegistrationToken::default())?;
+                        items.InsertValueAtIndex(0,&item)?;
+                    }
+                    Ok(())
+                }));
+                let _=page.add_ContextMenuRequested(&extra,&mut EventRegistrationToken::default());
+            }
             crate::ui::favicon::attach(webview,hwnd);
             let _ = webview.add_DocumentTitleChanged(&title_handler, &mut title_token);
         }
