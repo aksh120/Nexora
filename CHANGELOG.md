@@ -9,6 +9,12 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [3.2.0] — Session time machine
+
+- The session timeline now retains up to 48 dated snapshots and can record changed public tab sets every 15 minutes. Scheduled snapshots are opt-in per window and skip guest, private and secondary split windows. Select an individual page or reopen the saved set. Duplicate periodic snapshots are skipped.
+
+[Desktop test scope](https://github.com/aksh120/Nexora/blob/v3.2.0/VALIDATION.md)
+
 ## [3.1.0] — Website application windows
 
 - Shields → Website app creates a Windows desktop shortcut, opens a dedicated profile, or adds a shortcut to Startup after a separate confirmation. Choose the regular-window option to keep shared storage. The isolated shortcut preserves engine selection, removes query strings and fragments and uses a cached site icon when available.

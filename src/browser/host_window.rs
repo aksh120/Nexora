@@ -132,6 +132,7 @@ pub struct WindowContext {
     pub suspension_engine: SmartSuspensionEngine,
     pub recovery_manager: Option<Arc<crate::storage::CrashRecoveryManager>>,
     pub pending_links: std::collections::VecDeque<(usize, String)>,
+    timeline_clock:Option<std::time::Instant>,
     last_checkpoint: Option<(Option<usize>, Vec<crate::storage::recovery::CheckpointTab>)>,
     checkpoint_worker: Option<std::thread::JoinHandle<bool>>,
     pub session_manager: Option<Arc<crate::storage::SessionManager>>,
@@ -524,7 +525,7 @@ impl HostWindow {
                 suspension_engine,
                 recovery_manager: None,
                 session_manager: None,
-                last_checkpoint: None,
+                last_checkpoint: None,timeline_clock:None,
                 checkpoint_worker: None,
                 pending_links: Default::default(),
                 omnibox_brush,
@@ -1999,6 +2000,10 @@ impl HostWindow {
                     return LRESULT(0)
                 }
                 if !ptr.is_null() && wparam.0 == IDT_SUSPENSION_TIMER {
+                    if (*ptr).timeline_clock.is_some_and(|start|start.elapsed().as_secs()>=900){
+                        (*ptr).timeline_clock=Some(std::time::Instant::now());
+                        tools::workspace::periodic(ptr);
+                    }
                     if !(*ptr).private_window {(*ptr).update_service.tick();if let Some(BrowserEngine::WebView2(e))=(*ptr).webview.as_deref(){e.schedule_downloads();}}
                     Self::apply_profiles(ptr);
                     let mut tabs = (*ptr).tab_manager.borrow_mut();

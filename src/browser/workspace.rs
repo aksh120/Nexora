@@ -720,7 +720,7 @@ fn timeline_data() -> Vec<Snapshot> {
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default();
     list.retain(|s| !s.urls.is_empty() && s.urls.iter().all(|url| valid_launch_url(url)));
-    list.truncate(12);
+    list.truncate(48);
     list
 }
 pub(crate) fn clear_timeline() {
@@ -741,6 +741,14 @@ unsafe fn enrich(p: *mut WindowContext, s: &mut Snapshot) {
     s.home = Some((*p).homepage.clone());
     s.rail = Some((*p).library.enabled);
 }
+pub(crate) unsafe fn periodic(p:*mut WindowContext){
+    if (*p).private_window||(*p).parent_pane.is_some()||crate::app::application::ephemeral(){return}
+    let mut snap=capture((*p).tab_manager.borrow().tabs(),None,side_url(p));
+    if snap.urls.is_empty(){return}
+    enrich(p,&mut snap);
+    if timeline_data().first().is_some_and(|s|s.urls==snap.urls&&s.selected==snap.selected&&s.groups==snap.groups&&s.extras==snap.extras&&s.side==snap.side){return}
+    let _=remember(&snap);
+}
 unsafe fn remember(snap: &Snapshot) -> bool {
     if snap.urls.is_empty() {
         return false;
@@ -753,7 +761,7 @@ unsafe fn remember(snap: &Snapshot) -> bool {
         now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute
     );
     list.insert(0, item);
-    list.truncate(12);
+    list.truncate(48);
     save(TIMELINE, &list)
 }
 unsafe fn open_snapshot(h: HWND, p: *mut WindowContext, s: &Snapshot) {
@@ -821,6 +829,7 @@ pub(crate) unsafe fn timeline(h: HWND, p: *mut WindowContext) {
         list.iter()
             .map(|s| format!("{}\t{} tabs", s.name, s.urls.len())),
     );
+    rows.push(if (*p).timeline_clock.is_some(){"Stop scheduled snapshots"}else{"Save changes every 15 minutes"}.into());
     rows.push("Clear timeline…".into());
     let n = HostWindow::picker(
         h,
@@ -841,6 +850,13 @@ pub(crate) unsafe fn timeline(h: HWND, p: *mut WindowContext) {
         }
         return;
     }
+    if n+1==rows.len(){
+        if (*p).timeline_clock.take().is_none(){
+            if crate::app::application::ephemeral(){return}
+            (*p).timeline_clock=Some(std::time::Instant::now());periodic(p);
+        }
+        return
+    }
     if n == rows.len() {
         if HostWindow::choose(
             h,
@@ -848,6 +864,7 @@ pub(crate) unsafe fn timeline(h: HWND, p: *mut WindowContext) {
             &["Clear".into(), "Cancel".into()],
         ) == 1
         {
+            if context(h)==p{(*p).timeline_clock=None;}
             clear_timeline();
         }
         return;
