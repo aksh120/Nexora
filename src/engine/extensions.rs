@@ -32,7 +32,14 @@ fn manifest(dir: &Path) -> Option<(String, String)> {
     .take(30)
     .collect::<Vec<_>>()
     .join(", ");
-    Some((name, access))
+    let patterns=v["content_scripts"].as_array().into_iter().flatten()
+        .flat_map(|script|script["matches"].as_array().into_iter().flatten())
+        .filter_map(|p|p.as_str()).collect::<Vec<_>>();
+    let all=patterns.iter().any(|p|matches!(*p,"<all_urls>"|"*://*/*"|"https://*/*"))||access.contains("<all_urls>")||access.contains("://*/*");
+    let features=["nativeMessaging","proxy","debugger","management","identity"].iter().copied().filter(|k|access.contains(*k)).collect::<Vec<_>>().join(", ");
+    let mut summary=format!("{}{}\n{}\nScripts · {}",if all{"Broad page access · "}else{""},if v["background"]["service_worker"].is_string(){"Worker"}else{"No worker"},access,patterns.join(", "));
+    if !features.is_empty(){summary=format!("Check runtime support for {features}\n{summary}")}
+    Some((name, summary.chars().filter(|c|!c.is_control()||*c=='\n').take(1200).collect()))
 }
 unsafe fn list(p: &Profile) -> Option<Vec<Extension>> {
     let (tx, rx) = channel();

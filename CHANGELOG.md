@@ -9,6 +9,14 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.9.4] — Extension access review
+
+**Preview.** Functional testing is scheduled for Phase 6.
+
+- Unpacked Manifest V3 extension review now includes content script match patterns and broad host warnings, labels background workers, and highlights browser API permissions that may lack runtime support. Review the source before installation.
+
+[Desktop test scope](https://github.com/aksh120/Nexora/blob/v1.9.4/VALIDATION.md)
+
 ## [1.9.3] — Password and autofill tools
 
 **Preview.** Functional testing is scheduled for Phase 6.
