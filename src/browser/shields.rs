@@ -49,6 +49,7 @@ impl HostWindow {
         rows.push("Import bookmarks".into());
         rows.push("Website app".into());
         rows.push("Developer tools".into());
+        rows.push("Local AI".into());
         let action = Self::picker(
             h,
             "Nexora Shields and tools",
@@ -66,6 +67,7 @@ impl HostWindow {
         match action {
             19=>return migration::import(h,p),
             20=>return webapp::install(h,p),
+            22=>return local_ai::menu(h,p,None),
             21=>{
                 let Some((id,origin))=selected else{return};
                 let n=Self::choose(h,"Developer tools",&["Network timings".into(),"Open Standard DevTools".into()]);

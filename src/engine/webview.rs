@@ -3221,3 +3221,25 @@ impl WebViewEngine {
         page.OpenDevToolsWindow().is_ok()
     }
 }
+impl WebViewEngine {
+    pub(crate) unsafe fn read_text(&self, id: usize, selection: bool) -> Option<String> {
+        let page = self.tab_views.try_borrow().ok()?.get(&id)?.webview.clone();
+        let source = if selection {
+            "String(window.getSelection()||'').slice(0,12000)"
+        } else {
+            "(document.querySelector('article,main')||document.body)?.innerText.slice(0,12000)"
+        };
+        let (tx, rx) = channel();
+        let cb = ExecuteScriptCompletedHandler::create(Box::new(move |status, value| {
+            let _ = tx.send(if status.is_ok() {
+                serde_json::from_str::<String>(&value).ok()
+            } else {
+                None
+            });
+            Ok(())
+        }));
+        page.ExecuteScript(&windows::core::HSTRING::from(source), &cb)
+            .ok()?;
+        wait_with_pump(rx).ok()?
+    }
+}

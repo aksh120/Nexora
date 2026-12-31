@@ -135,6 +135,7 @@ impl HostWindow {
     }
     pub(super) unsafe fn rail_input(h: HWND, p: *mut WindowContext, s: &str) -> bool {
         if let Some(ans)=crate::navigation::smart::answer(s){Self::choose(h,&format!("Result · {ans}"),&[]);return true}
+        if let Some(q)=s.strip_prefix(":history "){local_ai::menu(h,p,Some(q));return true}
         if let Some(name)=s.strip_prefix(":profile "){
             Self::launch_profile(h,p,name.trim());
             return true

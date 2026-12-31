@@ -315,6 +315,7 @@ mod actions;
 mod automation;
 #[path="migration.rs"]mod migration;
 #[path="webapp.rs"]mod webapp;
+#[path="local_ai.rs"]mod local_ai;
 #[path="sync.rs"]
 mod library_sync;
 #[path="addons.rs"]

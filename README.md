@@ -6,11 +6,11 @@
 
 **A Windows x64 browser built in Rust and Win32 with three rendering modes.**
 
-[![Release](https://img.shields.io/badge/preview-v3.4.0-crimson.svg)](https://github.com/aksh120/Nexora/releases/tag/v3.4.0)
+[![Release](https://img.shields.io/badge/preview-v3.5.0-crimson.svg)](https://github.com/aksh120/Nexora/releases/tag/v3.5.0)
 [![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078d4.svg)](#install-or-update)
 [![License](https://img.shields.io/badge/license-MIT-gray.svg)](LICENSE)
 
-[**Download v3.4.0 preview for Windows**](https://github.com/aksh120/Nexora/releases/download/v3.4.0/Nexora-Setup-v3.4.0.exe) · [Changelog](CHANGELOG.md) · [Benchmarks](#benchmarks) · [Build](#build-from-source) · [Roadmap](#roadmap)
+[**Download v3.5.0 preview for Windows**](https://github.com/aksh120/Nexora/releases/download/v3.5.0/Nexora-Setup-v3.5.0.exe) · [Changelog](CHANGELOG.md) · [Benchmarks](#benchmarks) · [Build](#build-from-source) · [Roadmap](#roadmap)
 
 </div>
 
@@ -18,20 +18,20 @@ Nexora combines a native tab bar, address bar and window controls with a choice 
 
 ## Install or update
 
-1. Download [Nexora-Setup-v3.4.0.exe](https://github.com/aksh120/Nexora/releases/download/v3.4.0/Nexora-Setup-v3.4.0.exe) from [GitHub Releases](https://github.com/aksh120/Nexora/releases). Setup includes both optional runtimes. Standard requires the Microsoft Edge WebView2 Runtime.
+1. Download [Nexora-Setup-v3.5.0.exe](https://github.com/aksh120/Nexora/releases/download/v3.5.0/Nexora-Setup-v3.5.0.exe) from [GitHub Releases](https://github.com/aksh120/Nexora/releases). Setup includes both optional runtimes. Standard requires the Microsoft Edge WebView2 Runtime.
 2. Close Nexora and run the installer. The default installation folder is `%LOCALAPPDATA%\Programs\Nexora`. Phase 6 previews run the Windows regression suite before publication. See [coverage and limits](VALIDATION.md). For automatic stable updates use [v1.6.2](https://github.com/aksh120/Nexora/releases/tag/v1.6.2). After that, save your work and choose **Relaunch to update** when it appears in the main menu. You can also check progress under Settings → About Nexora.
 3. To switch engines, open `nexora://settings`, find **Browser Engine Architecture**, choose a mode and restart Nexora. The choice applies to the whole browser.
 
 <details>
-<summary>Verify the v3.4.0 installer with PowerShell</summary>
+<summary>Verify the v3.5.0 installer with PowerShell</summary>
 
 Run this in the folder containing the download.
 
 ```powershell
-(Get-FileHash .\Nexora-Setup-v3.4.0.exe -Algorithm SHA256).Hash
+(Get-FileHash .\Nexora-Setup-v3.5.0.exe -Algorithm SHA256).Hash
 ```
 
-Compare the output with the SHA-256 in the [release notes](https://github.com/aksh120/Nexora/releases/tag/v3.4.0).
+Compare the output with the SHA-256 in the [release notes](https://github.com/aksh120/Nexora/releases/tag/v3.5.0).
 
 </details>
 
@@ -45,7 +45,15 @@ Compare the output with the SHA-256 in the [release notes](https://github.com/ak
 
 The Rust host manages the Win32 interface, tab state, bookmarks, history and session recovery. SQLite stores browsing records. Nexora can release inactive views and recreate them when selected. A reloaded page may lose unsaved state.
 
-## What changed in v3.4.0 — Mouse gestures and command bindings
+## What changed in v3.5.0 — Optional local AI tools
+
+- Choose Shields → Local AI. Every request needs confirmation. Nexora contacts only the local Ollama endpoint at 127.0.0.1 port 11434 and requests lfm2.5-thinking:latest. No automatic model installation or cloud fallback. Private and guest sessions are excluded.
+- Standard can summarize or translate readable page text, explain a selection, extract facts or summarize selected PDF text when exposed by the viewer. Input is capped at 12,000 characters. Across modes, suggest tab groups or enter a natural language query after `:history ` to search up to 100 history entries. Suggestions do not change tabs automatically.
+- See [preview coverage and limitations](PHASE_2_6_STATUS.md) before choosing a release. Use v3.0.0 or newer for the media panel.
+
+[Desktop test scope](https://github.com/aksh120/Nexora/blob/v3.5.0/VALIDATION.md)
+
+## Previous release (3.4.0) — Mouse gestures and command bindings
 
 - Enable right-button gestures in Customize toolbar → Keyboard shortcuts. Drag left or right to navigate, down for a new tab, up to reload or draw a closed loop to reopen a tab. Direction bindings remain configurable. Existing custom assignments are kept. Gestures start on the browser toolbar.
 
@@ -963,10 +971,10 @@ Use Windows x64, PowerShell, Git and a current stable Rust toolchain with Cargo.
 ```powershell
 git clone https://github.com/aksh120/Nexora.git
 Set-Location Nexora
-git switch --detach v3.4.0
+git switch --detach v3.5.0
 ```
 
-The repository excludes the runtime binaries. Before building, supply the WebView2 loader and the runtime folders for the modes you plan to use. A matching v3.4.0 installation contains these files. Keep the DLLs and resource subfolders together.
+The repository excludes the runtime binaries. Before building, supply the WebView2 loader and the runtime folders for the modes you plan to use. A matching v3.5.0 installation contains these files. Keep the DLLs and resource subfolders together.
 
 | Project path | Required for |
 | --- | --- |
@@ -1027,7 +1035,7 @@ These are **proposed milestones**. Release scope depends on testing.
 | --- | --- |
 | **Phases 2 and 3** | Interface and media builds through 0.8.5 are available as prereleases. |
 | **Phase 4** | Privacy and browsing tools through v0.9.9. |
-| **Phase 5** | Stable v1.6.2 and previews through v3.4.0. |
+| **Phase 5** | Stable v1.6.2 and previews through v3.5.0. |
 | **Native Servo** | Reassess when one native candidate passes all four checks above. |
 
 ## License

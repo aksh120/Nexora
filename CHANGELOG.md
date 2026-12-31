@@ -9,6 +9,14 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [3.5.0] — Optional local AI tools
+
+- Choose Shields → Local AI. Every request needs confirmation. Nexora contacts only the local Ollama endpoint at 127.0.0.1 port 11434 and requests lfm2.5-thinking:latest. No automatic model installation or cloud fallback. Private and guest sessions are excluded.
+- Standard can summarize or translate readable page text, explain a selection, extract facts or summarize selected PDF text when exposed by the viewer. Input is capped at 12,000 characters. Across modes, suggest tab groups or enter a natural language query after `:history ` to search up to 100 history entries. Suggestions do not change tabs automatically.
+- See [preview coverage and limitations](PHASE_2_6_STATUS.md) before choosing a release. Use v3.0.0 or newer for the media panel.
+
+[Desktop test scope](https://github.com/aksh120/Nexora/blob/v3.5.0/VALIDATION.md)
+
 ## [3.4.0] — Mouse gestures and command bindings
 
 - Enable right-button gestures in Customize toolbar → Keyboard shortcuts. Drag left or right to navigate, down for a new tab, up to reload or draw a closed loop to reopen a tab. Direction bindings remain configurable. Existing custom assignments are kept. Gestures start on the browser toolbar.
