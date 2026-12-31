@@ -371,7 +371,7 @@ impl WebViewEngine {
                 }
             }
         }
-        self.transfers.attach(&webview,private);
+        self.transfers.attach(&webview,private,tab_id);
         // Hook per-tab event handlers
         self.setup_tab_event_handlers(tab_id, &controller, &webview, self.hwnd)?;
 
@@ -562,6 +562,7 @@ impl WebViewEngine {
         self.tab_views.borrow().contains_key(&tab_id)
     }
 
+    pub fn protects_transfer(&self,id:usize)->bool{self.transfers.protects(id)}
     pub fn schedule_downloads(&self){self.transfers.schedule();}
     pub fn download_popover(&self)->bool{
         use windows::core::Interface;

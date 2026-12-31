@@ -9,6 +9,14 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.8.1] — Download aware tab hibernation
+
+**Preview.** Functional testing is scheduled for Phase 6.
+
+- Standard tracks the originating regular tab for each live transfer. Automatic sleep and manual cleanup preserve these tabs along with edited forms, pinned pages, media and sites marked Keep awake. Completed transfers release protection. Private transfers remain under the runtime's control.
+
+[Desktop test scope](https://github.com/aksh120/Nexora/blob/v1.8.1/VALIDATION.md)
+
 ## [1.8.0] — Adaptive memory budgets
 
 **Preview.** Functional testing is scheduled for Phase 6.

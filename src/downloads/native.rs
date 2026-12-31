@@ -8,6 +8,7 @@ use windows::Win32::{Foundation::BOOL, System::WinRT::EventRegistrationToken};
 pub struct Transfers {
     pub manager: DownloadManager,
     queue: RefCell<Queue>,
+    owners: RefCell<HashMap<u64,usize>>,
     live: RefCell<HashMap<u64, ICoreWebView2DownloadOperation>>,
 }
 
@@ -16,11 +17,13 @@ impl Transfers {
         Rc::new(Self {
             queue: Default::default(),
             manager: DownloadManager::load_public(),
+            owners: Default::default(),
             live: RefCell::new(HashMap::new()),
         })
     }
 
-    pub fn attach(self: &Rc<Self>, view: &ICoreWebView2, private: bool) {
+    pub fn protects(&self,tab:usize)->bool {self.owners.borrow().values().any(|id|*id==tab)}
+    pub fn attach(self: &Rc<Self>, view: &ICoreWebView2, private: bool,tab:usize) {
         // Private transfers use the runtime's private flyout exclusively.
         if private && !cfg!(test) {
             return;
@@ -72,6 +75,7 @@ impl Transfers {
                     String::new()
                 };
                 let id = owner.manager.start_download(&origin, path, total);
+                owner.owners.borrow_mut().insert(id,tab);
                 owner.live.borrow_mut().insert(id, op.clone());
                 let changed = Rc::downgrade(&owner);
                 let state = StateChangedEventHandler::create(Box::new(move |sender, _| {
@@ -152,6 +156,7 @@ impl Transfers {
             .record_state(id, status, path, error, resumable);
         if !resumable && status != DownloadState::InProgress {
             self.live.borrow_mut().remove(&id);
+            self.owners.borrow_mut().remove(&id);
         }
     }
 

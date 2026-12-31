@@ -109,7 +109,7 @@ impl BrowserEngine {
 
     pub fn protects_background_work(&self, id: usize) -> bool {
         match self {
-            Self::WebView2(_) => false,
+            Self::WebView2(e) => e.protects_transfer(id),
             Self::Ultralight(e) => e.protects_work(id),
             Self::Servo(e) => e.protects_work(id),
         }
