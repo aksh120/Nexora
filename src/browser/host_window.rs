@@ -303,6 +303,8 @@ static BOOKMARK_REV: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicU
 pub mod tools;
 #[path="shields.rs"]
 mod shields;
+#[path="profiles.rs"]
+mod profiles;
 
 impl HostWindow {
     pub(crate) fn refresh_bookmark(hwnd: HWND, url: &str) {
@@ -1347,6 +1349,7 @@ impl HostWindow {
                                 match cmd {
                                     5027 => {let _=tools::palette::open(hwnd);}
                                     5035 => tools::workspace::timeline(hwnd,ptr),
+                                    5038 => Self::profiles_menu(hwnd,ptr),
                                     5037 => Self::shields(hwnd,ptr),
                                     5036 => Self::toggle_media_sidebar(hwnd,ptr),
                                     5034 => Self::bindings_menu(hwnd,ptr),

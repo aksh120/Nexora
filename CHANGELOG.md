@@ -9,6 +9,13 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.1.0] — Profiles and guest browsing
+
+- Open Profiles in the browser menu. Select New profile and type a short lowercase name after `:profile ` in the address bar. Reopen a named profile from the same menu. Each profile has separate cookies, settings, history, bookmarks and engine storage. Opening another profile does not transfer the current URL.
+- Guest uses a fresh session directory with best-effort cleanup at shutdown and another cleanup attempt on the next Guest launch. Guest windows share the running guest session. Downloaded files remain.
+
+[Desktop test scope](https://github.com/aksh120/Nexora/blob/v1.1.0/VALIDATION.md)
+
 ## [1.0.0] — Stable Windows release
 
 - Added a second check for Servo window attachment during startup. Validate renderer ownership before embedding a child window. Standard remains the default, with Ultralight and Servo available as optional modes.

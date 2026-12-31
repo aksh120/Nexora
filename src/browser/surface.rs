@@ -135,6 +135,7 @@ const ITEMS: &[Item] = &[
     (IDM_BOOKMARKS, "\u{e734}", "Bookmarks", "Ctrl+B", false),
     (5025, "\u{e777}", "Recently closed", "Ctrl+Shift+T", false),
     (5026, "\u{e8f1}", "Groups and workspaces", "", false),
+    (5038, "\u{e77b}", "Profiles", "", true),
     (5037, "\u{e83d}", "Nexora Shields and tools", "", true),
     (5036, "\u{e768}", "Media sidebar", "", false),
     (5022, "\u{e768}", "Media center", "Ctrl+Shift+M", true),
@@ -279,7 +280,7 @@ pub(super) unsafe fn menu(hwnd: HWND, x: i32, y: i32, private: bool) -> usize {
     let rows = ITEMS
         .iter()
         .filter_map(|&(id, icon, label, hint, line)| {
-            if private && matches!(id, 5037 | 5036 | 5035 | 5033 | 5025 | 5026 | 5022 | 5023 | IDM_HISTORY | IDM_BOOKMARKS) {
+            if private && matches!(id, 5038 | 5037 | 5036 | 5035 | 5033 | 5025 | 5026 | 5022 | 5023 | IDM_HISTORY | IDM_BOOKMARKS) {
                 return None;
             }
             Some(Row {

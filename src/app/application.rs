@@ -5,12 +5,58 @@ use crate::app::config::NexoraConfig;
 use crate::core::error::{NexoraError, Result};
 
 use crate::app::config::StreamingEngineMode as Mode;
+pub fn valid_profile(name: &str) -> bool {
+    (1..=24).contains(&name.len())
+        && name.as_bytes()[0].is_ascii_alphanumeric()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && !matches!(
+            name,
+            "work" | "personal" | "guest" | "temporary" | "default"
+        )
+}
+pub fn named_profile() -> Option<&'static str> {
+    static NAME: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    NAME.get_or_init(|| {
+        std::env::args().nth(1).and_then(|arg| {
+            arg.strip_prefix("--profile=")
+                .filter(|n| valid_profile(n))
+                .map(str::to_owned)
+        })
+    })
+    .as_deref()
+}
+pub fn ephemeral() -> bool {
+    matches!(container(), Some("Temporary" | "Guest"))
+}
+#[test]
+fn profile_names_are_path_components() {
+    for name in [
+        "",
+        "../a",
+        "A",
+        "work",
+        "guest",
+        "x:y",
+        "a/b",
+        "-g",
+        "temporary",
+        "default",
+        "aaaaaaaaaaaaaaaaaaaaaaaaa",
+    ] {
+        assert!(!valid_profile(name))
+    }
+    assert!(valid_profile("studio-12"));
+}
+
 pub fn container()->Option<&'static str>{
     match std::env::args().nth(1).as_deref(){
+        Some("--guest")=>Some("Guest"),
         Some("--work")=>Some("Work"),
         Some("--personal")=>Some("Personal"),
         Some("--temporary")=>Some("Temporary"),
-        _=>None
+        _=>named_profile()
     }
 }
 
@@ -46,7 +92,12 @@ pub fn site_mode() -> Option<Mode> {
 
 pub fn window_class() -> windows::core::PCWSTR {
     use windows::core::w;
+    if let Some(name)=named_profile(){
+        static CLASS:std::sync::OnceLock<Vec<u16>>=std::sync::OnceLock::new();
+        return windows::core::PCWSTR(CLASS.get_or_init(||format!("NexoraProfile-{name}").encode_utf16().chain([0]).collect()).as_ptr())
+    }
     match container(){
+        Some("Guest")=>return w!("NexoraGuestWindow"),
         Some("Work")=>return w!("NexoraWorkContainer"),
         Some("Personal")=>return w!("NexoraPersonalContainer"),
         Some("Temporary")=>return w!("NexoraTemporaryContainer"),
@@ -94,7 +145,7 @@ impl ApplicationPaths {
             let folder=format!("Container-{name}");
             let mut a=app_data_dir.join(&folder);
             let mut b=engine_data_dir.join(&folder);
-            if name=="Temporary"{
+            if ephemeral(){
                 a.push(temporary_id());b.push(temporary_id());
             }
             (a,b)
@@ -166,10 +217,13 @@ fn forward_launch() {
 
 impl Application {
     pub fn init() -> Result<Self> {
+        if std::env::args().nth(1).is_some_and(|a|a.starts_with("--profile=")) && named_profile().is_none(){
+            return Err(NexoraError::Other("Invalid browser profile name".into()))
+        }
         let single_instance_handle = Self::acquire_single_instance_lock()?;
         let paths = ApplicationPaths::resolve()?;
 
-        if container()==Some("Temporary"){
+        if ephemeral(){
             for path in [&paths.app_data_dir,&paths.engine_data_dir]{
                 if let Some(parent)=path.parent(){clean_sessions(parent,true)}
                 std::fs::create_dir_all(path)?;
@@ -267,7 +321,7 @@ impl Application {
 
 impl Drop for Application {
     fn drop(&mut self) {
-        if container()==Some("Temporary"){
+        if ephemeral(){
             for path in [&self.paths.app_data_dir,&self.paths.engine_data_dir]{
                 if let Some(parent)=path.parent(){clean_sessions(parent,false)}
             }
