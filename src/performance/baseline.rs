@@ -1119,6 +1119,7 @@ mod tests {
         let engine=Rc::new(BrowserEngine::new_for_mode(mode,win.hwnd(),&paths.engine_data_dir,url,RECT{left:0,top:80,right:850,bottom:600}).unwrap());
         win.set_webview(engine.clone());
         win.show();
+        if let BrowserEngine::WebView2(v)=engine.as_ref(){unsafe{crate::engine::webview::vault::exercise_profile(v);}}
         let mut confirmed=false;
         for _ in 0..60 {
             pump_messages_for(Duration::from_millis(400));

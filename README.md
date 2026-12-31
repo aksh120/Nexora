@@ -6,11 +6,11 @@
 
 **A Windows x64 browser built in Rust and Win32 with three rendering modes.**
 
-[![Release](https://img.shields.io/badge/release-v1.1.0-crimson.svg)](https://github.com/aksh120/Nexora/releases/tag/v1.1.0)
+[![Release](https://img.shields.io/badge/release-v1.2.0-crimson.svg)](https://github.com/aksh120/Nexora/releases/tag/v1.2.0)
 [![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078d4.svg)](#install-or-update)
 [![License](https://img.shields.io/badge/license-MIT-gray.svg)](LICENSE)
 
-[**Download v1.1.0 for Windows**](https://github.com/aksh120/Nexora/releases/download/v1.1.0/Nexora-Setup-v1.1.0.exe) · [Changelog](CHANGELOG.md) · [Benchmarks](#benchmarks) · [Build](#build-from-source) · [Roadmap](#roadmap)
+[**Download v1.2.0 for Windows**](https://github.com/aksh120/Nexora/releases/download/v1.2.0/Nexora-Setup-v1.2.0.exe) · [Changelog](CHANGELOG.md) · [Benchmarks](#benchmarks) · [Build](#build-from-source) · [Roadmap](#roadmap)
 
 </div>
 
@@ -18,20 +18,20 @@ Nexora combines a native tab bar, address bar and window controls with a choice 
 
 ## Install or update
 
-1. Download [Nexora-Setup-v1.1.0.exe](https://github.com/aksh120/Nexora/releases/download/v1.1.0/Nexora-Setup-v1.1.0.exe) from [GitHub Releases](https://github.com/aksh120/Nexora/releases). Setup includes both optional runtimes. Standard requires the Microsoft Edge WebView2 Runtime.
+1. Download [Nexora-Setup-v1.2.0.exe](https://github.com/aksh120/Nexora/releases/download/v1.2.0/Nexora-Setup-v1.2.0.exe) from [GitHub Releases](https://github.com/aksh120/Nexora/releases). Setup includes both optional runtimes. Standard requires the Microsoft Edge WebView2 Runtime.
 2. Close Nexora and run the installer. The default installation folder is `%LOCALAPPDATA%\Programs\Nexora`. If upgrading from v0.1.4 or earlier, use the downloaded installer directly and skip the old in-app updater.
 3. To switch engines, open `nexora://settings`, find **Browser Engine Architecture**, choose a mode and restart Nexora. The choice applies to the whole browser.
 
 <details>
-<summary>Verify the v1.1.0 installer with PowerShell</summary>
+<summary>Verify the v1.2.0 installer with PowerShell</summary>
 
 Run this in the folder containing the download.
 
 ```powershell
-(Get-FileHash .\Nexora-Setup-v1.1.0.exe -Algorithm SHA256).Hash
+(Get-FileHash .\Nexora-Setup-v1.2.0.exe -Algorithm SHA256).Hash
 ```
 
-Compare the output with the SHA-256 in the [release notes](https://github.com/aksh120/Nexora/releases/tag/v1.1.0).
+Compare the output with the SHA-256 in the [release notes](https://github.com/aksh120/Nexora/releases/tag/v1.2.0).
 
 </details>
 
@@ -45,7 +45,14 @@ Compare the output with the SHA-256 in the [release notes](https://github.com/ak
 
 The Rust host manages the Win32 interface, tab state, bookmarks, history and session recovery. SQLite stores browsing records. Nexora can release inactive views and recreate them when selected. A reloaded page may lose unsaved state.
 
-## What changed in v1.1.0 — Profiles and guest browsing
+## What changed in v1.2.0 — Profile password management and autofill
+
+- In Shields and tools → Passwords and autofill, use Standard's WebView2 profile to offer saving and updating logins, suggest saved credentials, and control form autofill independently. Clear passwords or form data separately with confirmation. Nexora does not export or sync credentials.
+- Turning off password saving can leave previous login suggestions available. Guest, private and optional-engine windows do not expose the manager. The runtime controls the prompts and credentials. Individual login editing is not available in this panel.
+
+[Desktop test scope](https://github.com/aksh120/Nexora/blob/v1.2.0/VALIDATION.md)
+
+## Previous release (1.1.0) — Profiles and guest browsing
 
 - Open Profiles in the browser menu. Select New profile and type a short lowercase name after `:profile ` in the address bar. Reopen a named profile from the same menu. Each profile has separate cookies, settings, history, bookmarks and engine storage. Opening another profile does not transfer the current URL.
 - Guest uses a fresh session directory with best-effort cleanup at shutdown and another cleanup attempt on the next Guest launch. Guest windows share the running guest session. Downloaded files remain.
@@ -549,10 +556,10 @@ Use Windows x64, PowerShell, Git and a current stable Rust toolchain with Cargo.
 ```powershell
 git clone https://github.com/aksh120/Nexora.git
 Set-Location Nexora
-git switch --detach v1.1.0
+git switch --detach v1.2.0
 ```
 
-The repository excludes the runtime binaries. Before building, supply the WebView2 loader and the runtime folders for the modes you plan to use. A matching v1.1.0 installation contains these files. Keep the DLLs and resource subfolders together.
+The repository excludes the runtime binaries. Before building, supply the WebView2 loader and the runtime folders for the modes you plan to use. A matching v1.2.0 installation contains these files. Keep the DLLs and resource subfolders together.
 
 | Project path | Required for |
 | --- | --- |
@@ -613,7 +620,7 @@ These are **proposed milestones**. Release scope depends on testing.
 | --- | --- |
 | **Phases 2 and 3** | Interface and media builds through 0.8.5 are available as prereleases. |
 | **Phase 4** | Privacy and browsing tools through v0.9.9. |
-| **Phase 5** | Stable releases through v1.1.0. |
+| **Phase 5** | Stable releases through v1.2.0. |
 | **Native Servo** | Reassess when one native candidate passes all four checks above. |
 
 ## License

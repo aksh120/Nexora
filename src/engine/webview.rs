@@ -1,3 +1,5 @@
+#[path="vault.rs"]
+pub(crate) mod vault;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::Path;
@@ -358,6 +360,14 @@ impl WebViewEngine {
                 windows::Win32::UI::WindowsAndMessaging::GWLP_USERDATA) as *mut crate::browser::host_window::WindowContext;
             ptr.is_null() || (*ptr).tab_manager.borrow().get_tab(tab_id).is_none_or(|tab|tab.is_private)
         };
+        if private || crate::app::application::ephemeral(){
+            unsafe{
+                if let Ok(profile)=webview.cast::<ICoreWebView2_13>().and_then(|v|v.Profile()).and_then(|p|p.cast::<ICoreWebView2Profile6>()){
+                    let _=profile.SetIsPasswordAutosaveEnabled(false);
+                    let _=profile.SetIsGeneralAutofillEnabled(false);
+                }
+            }
+        }
         self.transfers.attach(&webview,private);
         // Hook per-tab event handlers
         self.setup_tab_event_handlers(tab_id, &controller, &webview, self.hwnd)?;

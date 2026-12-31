@@ -9,6 +9,13 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.2.0] — Profile password management and autofill
+
+- In Shields and tools → Passwords and autofill, use Standard's WebView2 profile to offer saving and updating logins, suggest saved credentials, and control form autofill independently. Clear passwords or form data separately with confirmation. Nexora does not export or sync credentials.
+- Turning off password saving can leave previous login suggestions available. Guest, private and optional-engine windows do not expose the manager. The runtime controls the prompts and credentials. Individual login editing is not available in this panel.
+
+[Desktop test scope](https://github.com/aksh120/Nexora/blob/v1.2.0/VALIDATION.md)
+
 ## [1.1.0] — Profiles and guest browsing
 
 - Open Profiles in the browser menu. Select New profile and type a short lowercase name after `:profile ` in the address bar. Reopen a named profile from the same menu. Each profile has separate cookies, settings, history, bookmarks and engine storage. Opening another profile does not transfer the current URL.

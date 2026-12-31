@@ -37,18 +37,101 @@ impl HostWindow {
         rows.push("Notes, highlights and screenshots".into());
         rows.push("Recommend an engine".into());
         rows.push("Website profiles".into());
+        rows.push("Passwords and autofill".into());
         let action = Self::picker(
             h,
             "Nexora Shields and tools",
             &rows,
             "\u{e83d}",
-            &["\u{e72e}", "\u{e774}", "\u{e71c}", "\u{e8b7}", "\u{e72e}", "\u{e736}", "\u{e70b}", "\u{e945}", "\u{e77b}"],
-            &[2,5,7],
+            &[
+                "\u{e72e}", "\u{e774}", "\u{e71c}", "\u{e8b7}", "\u{e72e}", "\u{e736}", "\u{e70b}",
+                "\u{e945}", "\u{e77b}",
+            ],
+            &[2, 5, 7],
         );
         if page(p) != selected {
             return;
         }
         match action {
+            10 => {
+                use crate::engine::webview::vault;
+                use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Profile6;
+                use windows::core::Interface;
+                if crate::app::application::ephemeral() {
+                    Self::choose(
+                        h,
+                        "Saving credentials is unavailable in guest sessions",
+                        &[],
+                    );
+                    return;
+                }
+                let Some(BrowserEngine::WebView2(view)) = (*p).webview.as_deref() else {
+                    Self::choose(
+                        h,
+                        "Password management requires Standard. The engine was not changed.",
+                        &[],
+                    );
+                    return;
+                };
+                let Some(profile) = view
+                    .active_profile()
+                    .and_then(|v| v.cast::<ICoreWebView2Profile6>().ok())
+                else {
+                    Self::choose(
+                        h,
+                        "Password controls require a compatible WebView2 runtime",
+                        &[],
+                    );
+                    return;
+                };
+                let Some((save, forms)) = vault::flags(&profile) else {
+                    return;
+                };
+                let state = |on| if on { "On" } else { "Off" };
+                let choice = Self::choose(
+                    h,
+                    "Passwords and forms · This profile",
+                    &[
+                        format!("Offer to save passwords\t{}", state(save)),
+                        format!("Form autofill\t{}", state(forms)),
+                        "Delete all saved passwords…".into(),
+                        "Clear saved form entries…".into(),
+                        "How saved logins work".into(),
+                    ],
+                );
+                let ok = match choice {
+                    1 => profile.SetIsPasswordAutosaveEnabled(!save).is_ok(),
+                    2 => profile.SetIsGeneralAutofillEnabled(!forms).is_ok(),
+                    3 | 4 => {
+                        let prompt = if choice == 3 {
+                            "Delete every saved login in this profile?"
+                        } else {
+                            "Delete all saved form entries in this profile?"
+                        };
+                        if Self::choose(h, prompt, &["Cancel".into(), "Delete permanently".into()])
+                            != 2
+                        {
+                            return;
+                        }
+                        vault::clear(&profile, choice == 3)
+                    }
+                    5 => {
+                        Self::choose(h,"Saving off still allows existing login suggestions. Delete saved passwords to remove them.",&[]);
+                        return;
+                    }
+                    _ => return,
+                };
+                Self::choose(
+                    h,
+                    if ok {
+                        "Profile updated"
+                    } else {
+                        "Runtime could not apply the change"
+                    },
+                    &[],
+                );
+                return;
+            }
             2 => return Self::permission_center(h, p),
             3 => {
                 if !standard {
