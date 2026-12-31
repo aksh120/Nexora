@@ -9,6 +9,13 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.4.0] — Cross-engine Nexora add-ons
+
+- Choose Page add-ons in Shields and tools on a website. Apply Comfort reading, Reduce motion or a custom style manifest. Restore site styles removes the active add-on. Actions run once on the current page.
+- The [add-on format](https://github.com/aksh120/Nexora/blob/v1.4.0/ADDONS.md) works across all three engines. It allows limited style changes for one exact origin, with no script execution, network or storage API for add-on authors.
+
+[Desktop test scope](https://github.com/aksh120/Nexora/blob/v1.4.0/VALIDATION.md)
+
 ## [1.3.0] — Extension manager and compatibility
 
 - Open Shields and tools → Extensions in a regular Standard profile. Put each trusted, unpacked Manifest V3 extension in its own subfolder of the opened Extensions directory. Review its manifest before installing. Enable, disable or remove installed extensions from the profile.

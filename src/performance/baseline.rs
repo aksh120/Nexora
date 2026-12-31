@@ -510,6 +510,12 @@ pub fn measure_engine_baseline(mode: StreamingEngineMode, server: &BenchmarkFixt
             pump_messages_for(Duration::from_millis(20));
         }
     }
+    #[cfg(test)]
+    {
+        let js=crate::browser::host_window::addons::reading(&base_url).script();
+        engine.execute_script_tab(tab_article,&format!("{js}window.reportProbe('addon',Number(document.getElementById('nx-page-addon')?.textContent.includes('21px')));document.getElementById('nx-page-addon')?.remove();"))?;
+        assert_eq!(server.wait("addon",8),Some(vec![1.0]));
+    }
     let mut samples=None;
     for _ in 0..4{
         engine.execute_script_tab(tab_article,"if(window.measureScroll && !window.measuring){window.measuring=true; window.measureScroll()}")?;

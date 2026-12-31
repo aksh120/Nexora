@@ -39,6 +39,7 @@ impl HostWindow {
         rows.push("Website profiles".into());
         rows.push("Passwords and autofill".into());
         rows.push("Extensions".into());
+        rows.push("Page add-ons".into());
         let action = Self::picker(
             h,
             "Nexora Shields and tools",
@@ -54,6 +55,10 @@ impl HostWindow {
             return;
         }
         match action {
+            12 => {
+                Self::addons(h, p);
+                return;
+            }
             11 => {
                 use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Profile7;
                 use windows::core::Interface;

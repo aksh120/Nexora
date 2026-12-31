@@ -305,6 +305,8 @@ pub mod tools;
 mod shields;
 #[path="profiles.rs"]
 mod profiles;
+#[path="addons.rs"]
+pub(crate) mod addons;
 
 impl HostWindow {
     pub(crate) fn refresh_bookmark(hwnd: HWND, url: &str) {
