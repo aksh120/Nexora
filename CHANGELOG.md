@@ -9,6 +9,13 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [3.5.1] — Local model response reliability
+
+- Use a direct answer from the installed LFM model and cap its response to reduce timeouts. Partial responses are rejected. Select shorter excerpts for translation or long articles.
+- Prefer this patch over v3.5.0 for local AI. The previous request timed out twice in a synthetic test.
+
+[Desktop test scope](https://github.com/aksh120/Nexora/blob/v3.5.1/VALIDATION.md)
+
 ## [3.5.0] — Optional local AI tools
 
 - Choose Shields → Local AI. Every request needs confirmation. Nexora contacts only the local Ollama endpoint at 127.0.0.1 port 11434 and requests lfm2.5-thinking:latest. No automatic model installation or cloud fallback. Private and guest sessions are excluded.
