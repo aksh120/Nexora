@@ -313,6 +313,7 @@ mod actions;
 #[path="automation.rs"]
 mod automation;
 #[path="migration.rs"]mod migration;
+#[path="webapp.rs"]mod webapp;
 #[path="sync.rs"]
 mod library_sync;
 #[path="addons.rs"]
@@ -485,6 +486,7 @@ impl HostWindow {
                 .map(|p| crate::app::config::NexoraConfig::load_or_default(&p.app_data_dir))
                 .unwrap_or_default();
             layout.appearance=app_cfg.appearance;
+            if crate::app::application::web_app(){layout.appearance.hidden=14;layout.appearance.compact=true;}
             let theme=layout.appearance.apply(theme);
             ThemePalette::apply_to_window(hwnd,theme.is_dark);
             if app_cfg.vertical_tabs {

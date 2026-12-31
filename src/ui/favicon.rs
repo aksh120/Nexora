@@ -225,3 +225,25 @@ pub(crate) fn loaded(hwnd: HWND, url: &str) -> bool {
         .get(&(hwnd.0 as isize, origin(url).unwrap()))
         .is_some_and(Option::is_some)
 }
+pub(crate) fn save_app(hwnd: HWND, address: &str, path: &std::path::Path) -> bool {
+    let Some(origin) = origin(address) else {
+        return false;
+    };
+    let Some(Some(data)) = cache()
+        .lock()
+        .ok()
+        .and_then(|map| map.get(&(hwnd.0 as isize, origin)).copied())
+    else {
+        return false;
+    };
+    let mut rgba = data;
+    for p in rgba.chunks_exact_mut(4) {
+        p.swap(0, 2);
+    }
+    let Some(image) = image::RgbaImage::from_raw(16, 16, rgba.to_vec()) else {
+        return false;
+    };
+    image
+        .save_with_format(path, image::ImageFormat::Ico)
+        .is_ok()
+}

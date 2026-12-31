@@ -44,6 +44,7 @@ pub(crate) unsafe fn open(owner: HWND, ptr: *mut WindowContext, url: &str) -> Op
     }
     created
 }
+pub(super) unsafe fn app_window(p:*mut WindowContext,url:&str)->Option<HWND>{build(p,url,false)}
 unsafe fn build(ptr: *mut WindowContext, url: &str, private: bool) -> Option<HWND> {
     let data = ApplicationPaths::resolve().ok()?.engine_data_dir;
     let mode = (*ptr).streaming_engine_mode;

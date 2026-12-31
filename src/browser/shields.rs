@@ -47,6 +47,7 @@ impl HostWindow {
         rows.push("Update preferences".into());
         rows.push("Compatibility center".into());
         rows.push("Import bookmarks".into());
+        rows.push("Website app".into());
         let action = Self::picker(
             h,
             "Nexora Shields and tools",
@@ -63,6 +64,7 @@ impl HostWindow {
         }
         match action {
             19=>return migration::import(h,p),
+            20=>return webapp::install(h,p),
             18=>{
                 let cases=(*p).tab_manager.borrow().tabs().iter().filter(|t|!t.is_private).filter_map(|t|{
                     let host=filter_origin(&t.url)?;

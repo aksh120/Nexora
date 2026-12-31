@@ -6,11 +6,11 @@
 
 **A Windows x64 browser built in Rust and Win32 with three rendering modes.**
 
-[![Release](https://img.shields.io/badge/preview-v3.0.0-crimson.svg)](https://github.com/aksh120/Nexora/releases/tag/v3.0.0)
+[![Release](https://img.shields.io/badge/preview-v3.1.0-crimson.svg)](https://github.com/aksh120/Nexora/releases/tag/v3.1.0)
 [![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078d4.svg)](#install-or-update)
 [![License](https://img.shields.io/badge/license-MIT-gray.svg)](LICENSE)
 
-[**Download v3.0.0 preview for Windows**](https://github.com/aksh120/Nexora/releases/download/v3.0.0/Nexora-Setup-v3.0.0.exe) · [Changelog](CHANGELOG.md) · [Benchmarks](#benchmarks) · [Build](#build-from-source) · [Roadmap](#roadmap)
+[**Download v3.1.0 preview for Windows**](https://github.com/aksh120/Nexora/releases/download/v3.1.0/Nexora-Setup-v3.1.0.exe) · [Changelog](CHANGELOG.md) · [Benchmarks](#benchmarks) · [Build](#build-from-source) · [Roadmap](#roadmap)
 
 </div>
 
@@ -18,20 +18,20 @@ Nexora combines a native tab bar, address bar and window controls with a choice 
 
 ## Install or update
 
-1. Download [Nexora-Setup-v3.0.0.exe](https://github.com/aksh120/Nexora/releases/download/v3.0.0/Nexora-Setup-v3.0.0.exe) from [GitHub Releases](https://github.com/aksh120/Nexora/releases). Setup includes both optional runtimes. Standard requires the Microsoft Edge WebView2 Runtime.
+1. Download [Nexora-Setup-v3.1.0.exe](https://github.com/aksh120/Nexora/releases/download/v3.1.0/Nexora-Setup-v3.1.0.exe) from [GitHub Releases](https://github.com/aksh120/Nexora/releases). Setup includes both optional runtimes. Standard requires the Microsoft Edge WebView2 Runtime.
 2. Close Nexora and run the installer. The default installation folder is `%LOCALAPPDATA%\Programs\Nexora`. Phase 6 previews run the Windows regression suite before publication. See [coverage and limits](VALIDATION.md). For automatic stable updates use [v1.6.2](https://github.com/aksh120/Nexora/releases/tag/v1.6.2). After that, save your work and choose **Relaunch to update** when it appears in the main menu. You can also check progress under Settings → About Nexora.
 3. To switch engines, open `nexora://settings`, find **Browser Engine Architecture**, choose a mode and restart Nexora. The choice applies to the whole browser.
 
 <details>
-<summary>Verify the v3.0.0 installer with PowerShell</summary>
+<summary>Verify the v3.1.0 installer with PowerShell</summary>
 
 Run this in the folder containing the download.
 
 ```powershell
-(Get-FileHash .\Nexora-Setup-v3.0.0.exe -Algorithm SHA256).Hash
+(Get-FileHash .\Nexora-Setup-v3.1.0.exe -Algorithm SHA256).Hash
 ```
 
-Compare the output with the SHA-256 in the [release notes](https://github.com/aksh120/Nexora/releases/tag/v3.0.0).
+Compare the output with the SHA-256 in the [release notes](https://github.com/aksh120/Nexora/releases/tag/v3.1.0).
 
 </details>
 
@@ -45,7 +45,14 @@ Compare the output with the SHA-256 in the [release notes](https://github.com/ak
 
 The Rust host manages the Win32 interface, tab state, bookmarks, history and session recovery. SQLite stores browsing records. Nexora can release inactive views and recreate them when selected. A reloaded page may lose unsaved state.
 
-## What changed in v3.0.0 — Intelligent engine recommendations
+## What changed in v3.1.0 — Website application windows
+
+- Shields → Website app creates a Windows desktop shortcut, opens a dedicated profile, or adds a shortcut to Startup after a separate confirmation. Choose the regular-window option to keep shared storage. The isolated shortcut preserves engine selection, removes query strings and fragments and uses a cached site icon when available.
+- App windows retain the address and site permission controls. Notifications depend on site permission and engine support. Remove shortcuts from the Desktop or Windows Startup folder to stop launching.
+
+[Desktop test scope](https://github.com/aksh120/Nexora/blob/v3.1.0/VALIDATION.md)
+
+## Previous release (3.0.0) — Intelligent engine recommendations
 
 - Fix the media panel script error in previews v1.7.6 through v2.6.0. Frame stall monitoring and frame rate reporting now keep separate samples.
 - Shields → Recommend an engine combines the active renderer, article or app URL patterns, detected media, frame drops, saved engine preferences and repeated failure signals. Review the reason, remember a working choice or launch a compatible engine in a separate profile.
@@ -938,10 +945,10 @@ Use Windows x64, PowerShell, Git and a current stable Rust toolchain with Cargo.
 ```powershell
 git clone https://github.com/aksh120/Nexora.git
 Set-Location Nexora
-git switch --detach v3.0.0
+git switch --detach v3.1.0
 ```
 
-The repository excludes the runtime binaries. Before building, supply the WebView2 loader and the runtime folders for the modes you plan to use. A matching v3.0.0 installation contains these files. Keep the DLLs and resource subfolders together.
+The repository excludes the runtime binaries. Before building, supply the WebView2 loader and the runtime folders for the modes you plan to use. A matching v3.1.0 installation contains these files. Keep the DLLs and resource subfolders together.
 
 | Project path | Required for |
 | --- | --- |
@@ -1002,7 +1009,7 @@ These are **proposed milestones**. Release scope depends on testing.
 | --- | --- |
 | **Phases 2 and 3** | Interface and media builds through 0.8.5 are available as prereleases. |
 | **Phase 4** | Privacy and browsing tools through v0.9.9. |
-| **Phase 5** | Stable v1.6.2 and previews through v3.0.0. |
+| **Phase 5** | Stable v1.6.2 and previews through v3.1.0. |
 | **Native Servo** | Reassess when one native candidate passes all four checks above. |
 
 ## License

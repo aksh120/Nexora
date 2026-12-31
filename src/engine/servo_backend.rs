@@ -666,6 +666,7 @@ impl ServoBackend {
         let parent_raw = self.parent_hwnd.0 as isize;
         let container_raw = self.container_hwnd.0 as isize;
         let bridge_port = self.bridge_port;
+        watch_renderer_exit(&shared, tab_id, container_raw);
         std::thread::Builder::new()
             .name(format!("servo-attach-{}", tab_id))
             .spawn(move || Self::monitor_tab_thread(tab_id, shared_bg, parent_raw, container_raw, bridge_port,mapped_url))
@@ -698,6 +699,7 @@ impl ServoBackend {
             if !is_process_alive(pid) {
                 let last_url = shared_bg.last_url.lock().map(|g| g.clone()).unwrap_or_default();
                 if let Ok(mut h) = shared_bg.health.lock() {
+                    if matches!(*h, ServoTabHealth::Crashed { .. }) { return; }
                     *h = ServoTabHealth::Failed {
                         url: last_url.clone(),
                         reason: format!("servoshell.exe (PID {}) exited during startup", pid),
@@ -786,24 +788,8 @@ impl ServoBackend {
         let mut was_active = false;
 
         while !shared_bg.closed.load(Ordering::SeqCst) {
-            // Check process liveness frequently and cheaply without network/TCP traffic
             if !is_process_alive(pid) {
-                let preserved_url = shared_bg.last_url.lock().map(|g| g.clone()).unwrap_or_default();
-                if let Ok(mut h) = shared_bg.health.lock() {
-                    *h = ServoTabHealth::Crashed {
-                        url: preserved_url,
-                        reason: format!("Servo renderer process (PID {}) stopped unexpectedly.", pid),
-                    };
-                }
-                log::error!("[Servo Tab #{}] Child process PID={} crashed or exited", tab_id, pid);
-                unsafe {
-                    let _ = PostMessageW(
-                        HWND(container_raw as *mut _),
-                        WM_SERVO_RECOVERY_REFRESH,
-                        WPARAM(tab_id),
-                        LPARAM(0),
-                    );
-                }
+                report_renderer_exit(&shared_bg, tab_id, container_raw);
                 break;
             }
 
@@ -847,6 +833,7 @@ impl ServoBackend {
                     consecutive_wd_failures = 0;
                     last_wd_ok = Instant::now();
                     if let Ok(mut h) = shared_bg.health.lock() {
+                    if matches!(*h, ServoTabHealth::Crashed { .. }) { return; }
                         if !matches!(*h, ServoTabHealth::Healthy) {
                             *h = ServoTabHealth::Healthy;
                             unsafe {
@@ -867,6 +854,7 @@ impl ServoBackend {
                 if consecutive_wd_failures >= 10 && last_wd_ok.elapsed() > Duration::from_secs(20) {
                     let preserved_url = shared_bg.last_url.lock().map(|g| g.clone()).unwrap_or_default();
                     if let Ok(mut h) = shared_bg.health.lock() {
+                    if matches!(*h, ServoTabHealth::Crashed { .. }) { return; }
                         *h = ServoTabHealth::Stalled {
                             url: preserved_url,
                             reason: "Control connection stalled while waiting for Servo WebDriver.".into(),
@@ -907,6 +895,7 @@ impl ServoBackend {
                     consecutive_wd_failures = 0;
                     last_wd_ok = Instant::now();
                     if let Ok(mut h) = shared_bg.health.lock() {
+                    if matches!(*h, ServoTabHealth::Crashed { .. }) { return; }
                         if !matches!(*h, ServoTabHealth::Healthy) {
                             *h = ServoTabHealth::Healthy;
                             unsafe {
@@ -1005,6 +994,7 @@ impl ServoBackend {
                     if consecutive_wd_failures >= 8 && last_wd_ok.elapsed() > Duration::from_secs(20) {
                         let preserved_url = shared_bg.last_url.lock().map(|g| g.clone()).unwrap_or_default();
                         if let Ok(mut h) = shared_bg.health.lock() {
+                    if matches!(*h, ServoTabHealth::Crashed { .. }) { return; }
                             *h = ServoTabHealth::Stalled {
                                 url: preserved_url,
                                 reason: "Servo control channel stopped responding. You can reload this tab without closing others.".into(),
@@ -1938,6 +1928,66 @@ fn zoom_js_snippet(zoom: f64) -> String {
         "try {{ window.__nexoraTabZoom = {z}; if (document.documentElement) {{ document.documentElement.style.zoom = '{z}'; }} }} catch(_) {{}}",
         z = zoom
     )
+}
+
+fn report_renderer_exit(shared: &ServoTabShared, tab_id: usize, container: isize) {
+    if shared.closed.load(Ordering::Acquire) {
+        return;
+    }
+    let url = shared
+        .last_url
+        .lock()
+        .map(|s| s.clone())
+        .unwrap_or_default();
+    if let Ok(mut health) = shared.health.lock() {
+        if matches!(*health, ServoTabHealth::Crashed { .. })
+            || shared.closed.load(Ordering::Acquire)
+        {
+            return;
+        }
+        *health = ServoTabHealth::Crashed {
+            url,
+            reason: format!(
+                "Servo renderer process (PID {}) stopped unexpectedly.",
+                shared.pid
+            ),
+        };
+    }
+    if let Some(worker) = shared.monitor.get() {
+        worker.unpark();
+    }
+    unsafe {
+        let _ = PostMessageW(
+            HWND(container as *mut _),
+            WM_SERVO_RECOVERY_REFRESH,
+            WPARAM(tab_id),
+            LPARAM(0),
+        );
+    }
+}
+
+// A page command can outlive the renderer. Wait on the process without
+// polling or holding the tab alive while WebDriver drains outstanding I/O.
+fn watch_renderer_exit(shared: &Arc<ServoTabShared>, tab_id: usize, container: isize) {
+    let pid = shared.pid;
+    let weak = Arc::downgrade(shared);
+    let _ = std::thread::Builder::new()
+        .name(format!("servo-exit-{tab_id}"))
+        .stack_size(128 * 1024)
+        .spawn(move || {
+            let Ok(handle) = (unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid) }) else {
+                return;
+            };
+            let result = unsafe { WaitForSingleObject(handle, u32::MAX) };
+            unsafe {
+                let _ = CloseHandle(handle);
+            }
+            if result == WAIT_OBJECT_0 {
+                if let Some(state) = weak.upgrade() {
+                    report_renderer_exit(&state, tab_id, container);
+                }
+            }
+        });
 }
 
 fn is_process_alive(pid: u32) -> bool {

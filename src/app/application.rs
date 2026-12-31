@@ -27,6 +27,7 @@ pub fn named_profile() -> Option<&'static str> {
     })
     .as_deref()
 }
+pub fn web_app()->bool{named_profile().is_some_and(|s|s.starts_with("app-"))&&std::env::args().nth(3).as_deref()==Some("--webapp")}
 pub fn ephemeral() -> bool {
     matches!(container(), Some("Temporary" | "Guest"))
 }
@@ -266,6 +267,7 @@ impl Application {
 
 
 
+        if web_app(){if let Some(name)=named_profile(){unsafe{let _=windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(&windows::core::HSTRING::from(format!("Nexora.Web.{name}")));}}}
         // Load configuration
         let mut config = NexoraConfig::load_or_default(&paths.app_data_dir);
         crate::privacy::permissions::set_lifetime(config.grant_hours);
