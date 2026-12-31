@@ -9,6 +9,15 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.9.3] — Password and autofill tools
+
+**Preview.** Functional testing is scheduled for Phase 6.
+
+- Standard → Shields → Passwords and autofill includes a native 24-character password generator. It uses operating system randomness and displays the result only on request. Avoid sharing the screen when generating a password.
+- Saved logins and addresses remain managed by the WebView2 profile. This preview cannot inspect, deduplicate or export the runtime password database and does not implement a separate Hello vault.
+
+[Desktop test scope](https://github.com/aksh120/Nexora/blob/v1.9.3/VALIDATION.md)
+
 ## [1.9.2] — Site permission dashboard
 
 **Preview.** Functional testing is scheduled for Phase 6.

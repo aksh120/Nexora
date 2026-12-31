@@ -429,7 +429,7 @@ dependencies = [
 
 [[package]]
 name = "nexora"
-version = "1.9.2"
+version = "1.9.3"
 dependencies = [
  "aes-gcm",
  "directories",

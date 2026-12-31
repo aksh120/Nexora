@@ -90,3 +90,29 @@ impl WebViewEngine {
         Some((mgr, entries))
     }
 }
+pub(crate) fn generate() -> Option<String> {
+    use aes_gcm::aead::{rand_core::RngCore, OsRng};
+    const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!-";
+    for _ in 0..32 {
+        let mut bytes = [0; 24];
+        OsRng.try_fill_bytes(&mut bytes).ok()?;
+        let text: String = bytes
+            .into_iter()
+            .map(|n| LETTERS[(n & 63) as usize] as char)
+            .collect();
+        if text.bytes().any(|b| b.is_ascii_digit())
+            && text.contains(['!', '-'])
+            && text.bytes().any(|b| b.is_ascii_uppercase())
+            && text.bytes().any(|b| b.is_ascii_lowercase())
+        {
+            return Some(text);
+        }
+    }
+    None
+}
+#[test]
+fn password_shape() {
+    let generated = generate().unwrap();
+    assert_eq!(generated.len(), 24);
+    assert!(generated.contains(['!', '-']));
+}

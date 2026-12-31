@@ -149,9 +149,17 @@ impl HostWindow {
                         "Delete all saved passwords…".into(),
                         "Clear saved form entries…".into(),
                         "How saved logins work".into(),
+                        "Generate a password · displays on screen".into(),
                     ],
                 );
                 let ok = match choice {
+                    6 => {
+                        if let Some(secret)=vault::generate(){
+                            let value=windows::core::HSTRING::from(secret);
+                            windows::Win32::UI::WindowsAndMessaging::MessageBoxW(h,&value,w!("Generated password · Not saved"),windows::Win32::UI::WindowsAndMessaging::MB_OK);
+                        }else{Self::choose(h,"Randomness unavailable",&[]);}
+                        return
+                    }
                     1 => profile.SetIsPasswordAutosaveEnabled(!save).is_ok(),
                     2 => profile.SetIsGeneralAutofillEnabled(!forms).is_ok(),
                     3 | 4 => {
