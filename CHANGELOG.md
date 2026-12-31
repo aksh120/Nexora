@@ -9,6 +9,14 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.8.7] — Startup and shutdown persistence
+
+**Preview.** Functional testing is scheduled for Phase 6.
+
+- Skip an extra display adapter query at launch. At shutdown wait for the outstanding session writer, then skip duplicate writes only if its completed public snapshot still matches. Changed tabs or failed writes trigger a full save before the clean exit marker.
+
+[Desktop test scope](https://github.com/aksh120/Nexora/blob/v1.8.7/VALIDATION.md)
+
 ## [1.8.6] — Laptop power adaptation
 
 **Preview.** Functional testing is scheduled for Phase 6.

@@ -168,8 +168,7 @@ fn main() {
     );
 
     // Audit engine switches for strict zero-telemetry compliance
-    let gpu_caps = crate::media::GpuCapabilities::detect(app.config.hardware_acceleration);
-    let browser_switches = gpu_caps.build_browser_switches().join(" ");
+    let browser_switches=crate::media::GpuCapabilities::switches(app.config.hardware_acceleration).join(" ");
     let audit_result = crate::privacy::ZeroTelemetryAuditor::audit_flags(&browser_switches);
     log::info!(
         "Zero-Telemetry Audit Status: Compliant={}, Active Kill-Switches={}",

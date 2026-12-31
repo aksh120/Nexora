@@ -26,7 +26,8 @@ impl GpuCapabilities {
         }
     }
 
-    pub fn build_browser_switches(&self) -> Vec<&'static str> {
+    pub fn build_browser_switches(&self) -> Vec<&'static str> { Self::switches(self.hardware_accel_enabled) }
+    pub fn switches(enabled:bool) -> Vec<&'static str> {
         let mut switches=vec![
             "--disable-features=Translate,OptimizationHints,MediaRouter",
             "--disable-background-networking",
@@ -36,7 +37,7 @@ impl GpuCapabilities {
             "--disable-domain-reliability",
             "--no-pings",
         ];
-        if self.hardware_accel_enabled {
+        if enabled {
             switches.extend(["--enable-gpu-rasterization","--enable-accelerated-video-decode"]);
         } else {
             switches.extend(["--disable-gpu","--disable-gpu-compositing","--disable-gpu-rasterization","--disable-accelerated-video-decode"]);

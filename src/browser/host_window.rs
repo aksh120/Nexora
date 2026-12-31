@@ -2263,13 +2263,16 @@ impl HostWindow {
                     if (*ptr).session_manager.is_some(){tools::workspace::checkpoint(ptr);}
                     // Final atomic checkpoint and clean exit marker (TASK-801)
                     if let Some(job) = (*ptr).checkpoint_worker.take() {
-                        let _ = job.join();
+                        if !job.join().unwrap_or(false){(*ptr).last_checkpoint=None;}
                     }
                     let tabs = (*ptr).tab_manager.borrow();
                     if let (Some(recovery), Some(session)) = (&(*ptr).recovery_manager, &(*ptr).session_manager) {
                         tools::remember_window(tabs.tabs());
-                        let checkpoint = recovery.save_checkpoint(tabs.tabs(), tabs.active_tab_id());
-                        let saved = session.save_session(tabs.tabs(), tabs.active_tab_id());
+                        let same=(*ptr).last_checkpoint.as_ref().is_some_and(|(id,saved)| {
+                            *id==tabs.active_tab_id()&&saved.iter().cloned().eq(tabs.tabs().iter().filter(|t|!t.is_private).map(crate::storage::recovery::CheckpointTab::from))
+                        });
+                        let checkpoint = if same{Ok(())}else{recovery.save_checkpoint(tabs.tabs(), tabs.active_tab_id())};
+                        let saved = if same{Ok(())}else{session.save_session(tabs.tabs(), tabs.active_tab_id())};
                         if checkpoint.and(saved).and_then(|_| recovery.mark_clean_exit()).is_err() {
                             log::error!("Shutdown persistence failed. Retaining recovery state.");
                         }
