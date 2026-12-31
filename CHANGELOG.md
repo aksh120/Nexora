@@ -9,6 +9,14 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.9.5] — Private window controls
+
+**Preview.** Functional testing is scheduled for Phase 6.
+
+- Use Ctrl+Shift+Delete inside a private window to close every Nexora private window in this process after confirmation. Ordinary windows remain open. Private tabs now suppress title and content previews on hover.
+
+[Desktop test scope](https://github.com/aksh120/Nexora/blob/v1.9.5/VALIDATION.md)
+
 ## [1.9.4] — Extension access review
 
 **Preview.** Functional testing is scheduled for Phase 6.

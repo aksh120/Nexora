@@ -1656,6 +1656,9 @@ impl HostWindow {
                 }
                 LRESULT(0)
             }
+            WM_KEYDOWN if !ptr.is_null()&&(*ptr).private_window&&wparam.0==0x2e&&windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(17)<0&&windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(16)<0=>{
+                private_window::close_all(hwnd);LRESULT(0)
+            }
             WM_KEYDOWN => {
                 if !ptr.is_null() {
                     let ctrl_pressed = (GetKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000) != 0;
@@ -2102,7 +2105,7 @@ impl HostWindow {
                 } else if !ptr.is_null() && wparam.0 == IDT_TAB_HOVER_PREVIEW {
                     let _ = KillTimer(hwnd, IDT_TAB_HOVER_PREVIEW);
                     (*ptr).hover_timer_active = false;
-                    tab_peek::open(hwnd,ptr);
+                    if !(*ptr).private_window{tab_peek::open(hwnd,ptr);}
                 } else if !ptr.is_null() && wparam.0 == IDT_PAGE_LOADER {
                     let mut should_continue = false;
                     if let Some(ref mut chrome) = (*ptr).chrome {

@@ -154,3 +154,31 @@ pub(super) unsafe fn move_to_window(
         HostWindow::close_tabs(h, p, id, IDM_TAB_CLOSE_TAB);
     }
 }
+pub(super) unsafe fn close_all(h: HWND) {
+    let list = WINDOWS
+        .with(|w| w.borrow().clone())
+        .into_iter()
+        .filter(|&win| is_private(win))
+        .collect::<Vec<_>>();
+    if HostWindow::choose(
+        h,
+        "Close private windows? Unsaved work will be lost.",
+        &[
+            "Cancel".into(),
+            format!("Close {} private windows", list.len()),
+        ],
+    ) != 2
+    {
+        return;
+    }
+    for win in list {
+        if is_private(win) {
+            let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                win,
+                WM_CLOSE,
+                WPARAM(0),
+                LPARAM(0),
+            );
+        }
+    }
+}
