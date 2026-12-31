@@ -24,7 +24,8 @@
   </style><section role="dialog" aria-label="Media center">
     <header><b>Media center</b><button id="close" aria-label="Close media center">Close</button></header>
     <select id="players" aria-label="Player"></select>
-    <p id="quality"></p>
+    <p id="quality"></p><details><summary>Decode capabilities</summary>
+    <button id="decode">Check decoding</button><output id="decodeStatus" role="status"></output></details>
     <nav><button id="back">−10s</button><button id="toggle">Play</button><button id="next">+10s</button>
       <button id="pip">Picture in picture</button></nav>
     <label><span>Auto PiP when leaving this tab</span><input style="min-width:auto;flex:none" type="checkbox" id="autoPip"></label>
@@ -450,6 +451,19 @@
     $('expandFrame').textContent='Restore frame';window.addEventListener('keydown',escapeFrame,true);
   };
   const prior = document.activeElement;
+  $('decode').onclick=async()=>{
+    const p=current,cap=navigator.mediaCapabilities,out=$('decodeStatus');
+    if(!p?.videoWidth||!cap?.decodingInfo){out.textContent='No video dimensions or decoder API available.';return}
+    const width=p.videoWidth,height=p.videoHeight;
+    const results=[];
+    for(const [name,contentType] of [['H.264','video/mp4; codecs="avc1.640033"'],['VP9','video/webm; codecs="vp09.00.51.08"'],['AV1','video/mp4; codecs="av01.0.13M.08"']]){
+      try{
+        const r=await cap.decodingInfo({type:'file',video:{contentType,width,height,bitrate:Math.round(width*height*3),framerate:30}});
+        results.push(name+' '+(!r.supported?'unsupported':(r.smooth?'smooth':'may stutter')+(r.powerEfficient?', efficient':'')));
+      }catch{results.push(name+' unknown')}
+    }
+    if(current===p)out.textContent=' Estimates at '+width+'×'+height+' 30 fps · '+results.join(' · ');
+  };
   function scan() {
     if (!host.isConnected) { restoreFrame();exitCinema();clearInterval(timer); return; }
     listFrames();
@@ -497,7 +511,7 @@
     const vol=Math.round((limit??current.volume)*100);
     $('volume').value=vol;$('level').textContent=vol+'%';
   }
-  $('players').onchange=()=>{current=players[$('players').selectedIndex];scan()};
+  $('players').onchange=()=>{$('decodeStatus').textContent='';current=players[$('players').selectedIndex];scan()};
   $('volume').oninput=()=>{limit=Number($('volume').value)/100;
     if(window.__nexoraMix) window.__nexoraMix.set(limit);
     else for(const p of players)p.volume=limit;

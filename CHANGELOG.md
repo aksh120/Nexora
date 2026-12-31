@@ -9,6 +9,15 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.7.3] — Acceleration settings and playback diagnostics
+
+**Preview.** Functional testing is scheduled for Phase 6.
+
+- The software-rendering setting now suppresses competing ANGLE and GPU tuning flags while retaining background-network restrictions. Standard still defers decoder support to the installed runtime.
+- Open Player controls → Check decoding to query smooth and power-efficient playback estimates for H.264, VP9 and AV1 at the selected video size. These estimates are not proof of the decoder in use.
+
+[Desktop test scope](https://github.com/aksh120/Nexora/blob/v1.7.3/VALIDATION.md)
+
 ## [1.7.2] — Global media center and media keys
 
 **Preview.** Functional testing is scheduled for Phase 6.

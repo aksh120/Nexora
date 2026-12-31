@@ -130,11 +130,11 @@ impl WebViewEngine {
         browser_args_vec.extend(crate::storage::cache::size_arguments(
             cfg.disk_cache_limit_mb, cfg.media_cache_limit_mb));
 
-        if let Some(angle_sw) = cfg.angle_backend.as_chromium_switch() {
+        if let Some(angle_sw) = cfg.angle_backend.as_chromium_switch().filter(|_|cfg.hardware_acceleration) {
             browser_args_vec.push(angle_sw.to_string());
         }
 
-        if cfg.raster_threads > 0 {
+        if cfg.hardware_acceleration && cfg.raster_threads > 0 {
             browser_args_vec.push(format!("--num-raster-threads={}", cfg.raster_threads));
         }
 

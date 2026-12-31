@@ -27,18 +27,7 @@ impl GpuCapabilities {
     }
 
     pub fn build_browser_switches(&self) -> Vec<&'static str> {
-        if !self.hardware_accel_enabled {
-            return vec![
-                "--disable-gpu",
-                "--disable-gpu-compositing",
-                "--disable-gpu-rasterization",
-                "--disable-accelerated-video-decode",
-            ];
-        }
-
-        vec![
-            "--enable-gpu-rasterization",
-            "--enable-accelerated-video-decode",
+        let mut switches=vec![
             "--disable-features=Translate,OptimizationHints,MediaRouter",
             "--disable-background-networking",
             "--disable-sync",
@@ -46,7 +35,13 @@ impl GpuCapabilities {
             "--disable-component-update",
             "--disable-domain-reliability",
             "--no-pings",
-        ]
+        ];
+        if self.hardware_accel_enabled {
+            switches.extend(["--enable-gpu-rasterization","--enable-accelerated-video-decode"]);
+        } else {
+            switches.extend(["--disable-gpu","--disable-gpu-compositing","--disable-gpu-rasterization","--disable-accelerated-video-decode"]);
+        }
+        switches
     }
 
     fn classify_vendor(name: &str) -> GpuVendor {
@@ -92,6 +87,8 @@ mod tests {
         let disabled_caps = GpuCapabilities::detect(false);
         let sw_switches = disabled_caps.build_browser_switches();
         assert!(sw_switches.contains(&"--disable-gpu"));
+        assert!(sw_switches.contains(&"--no-pings"));
+        assert!(!sw_switches.contains(&"--enable-accelerated-video-decode"));
     }
 
     #[test]
