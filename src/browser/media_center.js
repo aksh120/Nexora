@@ -40,6 +40,11 @@
       <select id="speed" style="width:auto;margin:0" aria-label="Speed"></select></nav>
     <nav style="margin-top:8px"><button id="cinema">Cinema</button>
       <button id="full">Fullscreen</button><button id="capture">Save frame</button></nav>
+    <details><summary>Video tools</summary><nav><button id="previousFrame">−1 frame</button><button id="nextFrame">+1 frame</button></nav>
+    <select id="fps" aria-label="Frame rate"><option value="0">Auto (30 fps fallback)</option><option>24</option><option>25</option><option>30</option><option>60</option></select>
+    <label>Brightness<input type="range" min="50" max="160" value="100" id="brightness"></label>
+    <label>Contrast<input type="range" min="50" max="160" value="100" id="contrast"></label>
+    <label>Saturation<input type="range" min="0" max="200" value="100" id="saturate"></label><button id="clearFilter">Restore original</button></details>
     <button id="resetVolume">Restore site volume</button>
     <details><summary>Sound and output</summary>
       <p>Use effects on same-origin media. Reload to detach effects if the site switches sources.</p>
@@ -152,7 +157,7 @@
       a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000);
     });
   }
-  for(const speed of [.25,.5,.75,1,1.25,1.5,1.75,2,2.5,3])$('speed').add(new Option(speed+'×',speed));
+  for(const speed of [.25,.5,.75,1,1.25,1.5,1.75,2,2.5,3,3.5,4])$('speed').add(new Option(speed+'×',speed));
   function playback(p){
     if(cinemaPlayer && cinemaPlayer!==p)exitCinema();
     for(const key of ['mute','loop','speed'])$(key).disabled=!p;
@@ -431,6 +436,37 @@
     $('recover').checked=!!p&&p===state.watched;
     $('recovery').textContent=state.recovery|| (state.watched?'Monitoring one player until the source changes.':'Retry stalled playback twice without reloading the page.');
   }
+  let measured,unfilter,tracked;
+  const controls=['brightness','contrast','saturate'];
+  function restoreVideo(){
+    unfilter?.();unfilter=null;
+    controls.forEach(k=>$(k).value=100);
+  }
+  $('clearFilter').onclick=restoreVideo;
+  for(const key of controls)$(key).oninput=()=>{
+    const p=current;if(!p?.videoWidth)return;
+    if(!unfilter){
+      const old=p.style.filter,priority=p.style.getPropertyPriority('filter');
+      unfilter=()=>p.style.setProperty('filter',old,priority);
+    }
+    p.style.setProperty('filter',controls.map(k=>k+'('+$(k).value+'%)').join(' '),'important');
+  };
+  function track(p){
+    if(tracked===p)return;
+    restoreVideo();tracked=p;measured=null;
+    if(!p?.requestVideoFrameCallback)return;
+    p.requestVideoFrameCallback((_,a)=>{if(tracked===p)p.requestVideoFrameCallback((_,b)=>{
+      const t=(b.mediaTime-a.mediaTime)/(b.presentedFrames-a.presentedFrames);
+      if(tracked===p&&t>=1/240&&t<=.1)measured=t;
+    })});
+  }
+  for(const [button,dir] of [['previousFrame',-1],['nextFrame',1]])$(button).onclick=()=>{
+    const p=current;
+    if(!p?.videoWidth||!p.seekable.length){$('status').textContent='Choose a seekable video first.';return}
+    p.pause();
+    const delta=Number($('fps').value)?1/Number($('fps').value):(measured||1/30);
+    p.currentTime=Math.min(p.seekable.end(p.seekable.length-1),Math.max(p.seekable.start(0),p.currentTime+dir*delta));
+  };
   let frames=[],expanded,undoFrame;
   function listFrames(){
     if(expanded&&!expanded.isConnected)restoreFrame();
@@ -479,7 +515,7 @@
     if(current===p)out.textContent=' Estimates at '+width+'×'+height+' 30 fps · '+results.join(' · ');
   };
   function scan() {
-    if (!host.isConnected) { restoreFrame();exitCinema();clearInterval(timer); return; }
+    if (!host.isConnected) { restoreVideo();restoreFrame();exitCinema();clearInterval(timer); return; }
     listFrames();
     let inaccessible=false;
     const next=[];
@@ -503,6 +539,7 @@
       });
       $('players').selectedIndex=players.indexOf(current);
     }
+    track(current);
     $('resetVolume').disabled=!window.__nexoraMix || limit==null;
     $('scope').textContent=inaccessible?'Use the embedded player for cross-origin frames.':'Volume applies to accessible players in this tab.';
     for(const key of ['toggle','back','next','volume','players']) $(key).disabled=!current;
@@ -553,7 +590,7 @@
     }catch(_){$('status').textContent='This action was unavailable. Try the player’s own controls.'}
     scan();
   };
-  $('close').onclick=()=>{restoreFrame();exitCinema();clearInterval(timer);host.remove();prior?.focus?.({preventScroll:true})};
+  $('close').onclick=()=>{restoreVideo();restoreFrame();exitCinema();clearInterval(timer);host.remove();prior?.focus?.({preventScroll:true})};
   root.addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Escape')$('close').click()});
   document.documentElement.appendChild(host);
   scan();timer=setInterval(scan,1000);$('close').focus();

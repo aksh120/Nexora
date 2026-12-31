@@ -9,6 +9,15 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.7.5] — Video tuning and frame navigation
+
+**Preview.** Functional testing is scheduled for Phase 6.
+
+- Choose playback speed from 0.25× to 4×. Step through paused seekable video with an estimated frame interval from presented frames, or a manual 24, 25, 30 or 60 fps target. Keyframe accuracy depends on the player.
+- Adjust brightness, contrast and saturation, reset to the original style, use Cinema or save a still on supported videos. Closing the panel restores visual filters.
+
+[Desktop test scope](https://github.com/aksh120/Nexora/blob/v1.7.5/VALIDATION.md)
+
 ## [1.7.4] — Audio mix and output controls
 
 **Preview.** Functional testing is scheduled for Phase 6.

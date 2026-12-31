@@ -6,11 +6,11 @@
 
 **A Windows x64 browser built in Rust and Win32 with three rendering modes.**
 
-[![Release](https://img.shields.io/badge/preview-v1.7.4-crimson.svg)](https://github.com/aksh120/Nexora/releases/tag/v1.7.4)
+[![Release](https://img.shields.io/badge/preview-v1.7.5-crimson.svg)](https://github.com/aksh120/Nexora/releases/tag/v1.7.5)
 [![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078d4.svg)](#install-or-update)
 [![License](https://img.shields.io/badge/license-MIT-gray.svg)](LICENSE)
 
-[**Download v1.7.4 preview for Windows**](https://github.com/aksh120/Nexora/releases/download/v1.7.4/Nexora-Setup-v1.7.4.exe) · [Changelog](CHANGELOG.md) · [Benchmarks](#benchmarks) · [Build](#build-from-source) · [Roadmap](#roadmap)
+[**Download v1.7.5 preview for Windows**](https://github.com/aksh120/Nexora/releases/download/v1.7.5/Nexora-Setup-v1.7.5.exe) · [Changelog](CHANGELOG.md) · [Benchmarks](#benchmarks) · [Build](#build-from-source) · [Roadmap](#roadmap)
 
 </div>
 
@@ -18,20 +18,20 @@ Nexora combines a native tab bar, address bar and window controls with a choice 
 
 ## Install or update
 
-1. Download [Nexora-Setup-v1.7.4.exe](https://github.com/aksh120/Nexora/releases/download/v1.7.4/Nexora-Setup-v1.7.4.exe) from [GitHub Releases](https://github.com/aksh120/Nexora/releases). Setup includes both optional runtimes. Standard requires the Microsoft Edge WebView2 Runtime.
+1. Download [Nexora-Setup-v1.7.5.exe](https://github.com/aksh120/Nexora/releases/download/v1.7.5/Nexora-Setup-v1.7.5.exe) from [GitHub Releases](https://github.com/aksh120/Nexora/releases). Setup includes both optional runtimes. Standard requires the Microsoft Edge WebView2 Runtime.
 2. Close Nexora and run the installer. The default installation folder is `%LOCALAPPDATA%\Programs\Nexora`. Functional testing for this preview is scheduled for Phase 6. For automatic stable updates use [v1.6.2](https://github.com/aksh120/Nexora/releases/tag/v1.6.2). After that, save your work and choose **Relaunch to update** when it appears in the main menu. You can also check progress under Settings → About Nexora.
 3. To switch engines, open `nexora://settings`, find **Browser Engine Architecture**, choose a mode and restart Nexora. The choice applies to the whole browser.
 
 <details>
-<summary>Verify the v1.7.4 installer with PowerShell</summary>
+<summary>Verify the v1.7.5 installer with PowerShell</summary>
 
 Run this in the folder containing the download.
 
 ```powershell
-(Get-FileHash .\Nexora-Setup-v1.7.4.exe -Algorithm SHA256).Hash
+(Get-FileHash .\Nexora-Setup-v1.7.5.exe -Algorithm SHA256).Hash
 ```
 
-Compare the output with the SHA-256 in the [release notes](https://github.com/aksh120/Nexora/releases/tag/v1.7.4).
+Compare the output with the SHA-256 in the [release notes](https://github.com/aksh120/Nexora/releases/tag/v1.7.5).
 
 </details>
 
@@ -45,7 +45,16 @@ Compare the output with the SHA-256 in the [release notes](https://github.com/ak
 
 The Rust host manages the Win32 interface, tab state, bookmarks, history and session recovery. SQLite stores browsing records. Nexora can release inactive views and recreate them when selected. A reloaded page may lose unsaved state.
 
-## What changed in v1.7.4 — Audio mix and output controls
+## What changed in v1.7.5 — Video tuning and frame navigation
+
+**Preview.** Functional testing is scheduled for Phase 6.
+
+- Choose playback speed from 0.25× to 4×. Step through paused seekable video with an estimated frame interval from presented frames, or a manual 24, 25, 30 or 60 fps target. Keyframe accuracy depends on the player.
+- Adjust brightness, contrast and saturation, reset to the original style, use Cinema or save a still on supported videos. Closing the panel restores visual filters.
+
+[Desktop test scope](https://github.com/aksh120/Nexora/blob/v1.7.5/VALIDATION.md)
+
+## Previous release (1.7.4) — Audio mix and output controls
 
 **Preview.** Functional testing is scheduled for Phase 6.
 
@@ -707,10 +716,10 @@ Use Windows x64, PowerShell, Git and a current stable Rust toolchain with Cargo.
 ```powershell
 git clone https://github.com/aksh120/Nexora.git
 Set-Location Nexora
-git switch --detach v1.7.4
+git switch --detach v1.7.5
 ```
 
-The repository excludes the runtime binaries. Before building, supply the WebView2 loader and the runtime folders for the modes you plan to use. A matching v1.7.4 installation contains these files. Keep the DLLs and resource subfolders together.
+The repository excludes the runtime binaries. Before building, supply the WebView2 loader and the runtime folders for the modes you plan to use. A matching v1.7.5 installation contains these files. Keep the DLLs and resource subfolders together.
 
 | Project path | Required for |
 | --- | --- |
@@ -771,7 +780,7 @@ These are **proposed milestones**. Release scope depends on testing.
 | --- | --- |
 | **Phases 2 and 3** | Interface and media builds through 0.8.5 are available as prereleases. |
 | **Phase 4** | Privacy and browsing tools through v0.9.9. |
-| **Phase 5** | Stable v1.6.2 and previews through v1.7.4. |
+| **Phase 5** | Stable v1.6.2 and previews through v1.7.5. |
 | **Native Servo** | Reassess when one native candidate passes all four checks above. |
 
 ## License
