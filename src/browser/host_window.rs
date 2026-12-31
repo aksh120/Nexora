@@ -177,7 +177,7 @@ impl WindowContext {
     pub fn refresh_bar(&mut self,hwnd:HWND){
         crate::navigation::local::invalidate();
         if self.bookmark_bar.is_some(){
-            self.bookmark_bar=Some(crate::storage::db::shared_db().ok().and_then(|db|crate::storage::BookmarkManager::new(db).get_bookmarks(None).ok()).unwrap_or_default().into_iter().filter(|b|!b.is_folder&&crate::app::application::valid_launch_url(&b.url)).collect());
+            self.bookmark_bar=Some(crate::storage::db::shared_db().ok().and_then(|db|crate::storage::BookmarkManager::new(db).get_bookmarks(None).ok()).unwrap_or_default().into_iter().filter(|b|b.is_folder||crate::app::application::valid_launch_url(&b.url)).collect());
             self.invalidate_chrome(hwnd);
         }
     }
@@ -919,9 +919,10 @@ impl HostWindow {
                         SetTextColor(hdc,ctx.theme.omnibox_text);SetBkMode(hdc,TRANSPARENT);
                         let old=SelectObject(hdc,GetStockObject(DEFAULT_GUI_FONT));
                         for i in 0..(w/140).max(1) as usize{
-                            let title=items.get(i).map(|b|b.title.as_str()).unwrap_or("All bookmarks…");
+                            let mark=items.get(i).filter(|_|i+1<(w/140).max(1)as usize);
+                            let title=mark.map(|b|if b.is_folder{format!("▸ {}",b.title)}else{b.title.clone()}).unwrap_or_else(||"All bookmarks…".into());
                             let mut label:Vec<_>=title.encode_utf16().collect();
-                            r.left=left+i as i32*140+8;r.right=(r.left+124).min(left+w);
+                            r.left=left+i as i32*140+8;r.right=(r.left+124).min(left+w);if mark.is_some_and(|b|crate::ui::favicon::cached(hwnd,hdc,&b.url,r.left,bottom-23)){r.left+=21;}
                             DrawTextW(hdc,&mut label,&mut r,DT_VCENTER|DT_LEFT|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX);
                             if i>=items.len(){break}
                         }
@@ -1155,7 +1156,14 @@ impl HostWindow {
                         let (left,bottom,w,_)=(*ptr).current_webview_rect();
                         if x>=left&&y>=bottom-30&&y<bottom{
                             let i=((x-left)/140)as usize;
-                            let url=items.get(i).filter(|_|i<(w/140).max(1) as usize).map(|b|b.url.clone()).unwrap_or_else(||"nexora://bookmarks".into());
+                            let mark=items.get(i).filter(|_|i+1<(w/140).max(1) as usize).cloned();
+                            let url=if let Some(folder)=mark.filter(|b|b.is_folder){
+                                let entries=crate::storage::db::shared_db().ok().and_then(|db|crate::storage::BookmarkManager::new(db).get_bookmarks(Some(folder.id)).ok()).unwrap_or_default().into_iter().filter(|e|!e.is_folder&&crate::app::application::valid_launch_url(&e.url)).collect::<Vec<_>>();
+                                let mut labels=vec!["Manage bookmarks".to_owned()];labels.extend(entries.iter().map(|e|tools::menu_text(&e.title)));
+                                let n=Self::choose(hwnd,&tools::menu_text(&folder.title),&labels);
+                                if n==0||GetWindowLongPtrW(hwnd,GWLP_USERDATA)!=ptr as isize{return LRESULT(0)}
+                                entries.get(n.wrapping_sub(2)).map(|e|e.url.clone()).unwrap_or_else(||"nexora://bookmarks".into())
+                            }else{items.get(i).filter(|_|i+1<(w/140).max(1)as usize).map(|b|b.url.clone()).unwrap_or_else(||"nexora://bookmarks".into())};
                             let private=(*ptr).tab_manager.borrow().get_active_tab().is_some_and(|t|t.is_private);
                             Self::open_tab_at(hwnd,ptr,private,url);
                             return LRESULT(0)

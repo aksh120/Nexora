@@ -9,6 +9,15 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.6.6] — Bookmark folders and quick access
+
+**Untested preview.** Testing is deferred to the final phase.
+
+- Choose a folder on the bookmarks bar to browse its links. The last slot opens the full manager when space runs out. Cached site icons appear beside saved links.
+- Find repeated URLs, sort by name or recency, move selected links together, rename folders and remove empty ones. Choose Top level to place links on the bar.
+
+[Desktop test scope](https://github.com/aksh120/Nexora/blob/v1.6.6/VALIDATION.md)
+
 ## [1.6.5] — Download queue and file categories
 
 **Untested preview.** Testing is deferred to the final phase.

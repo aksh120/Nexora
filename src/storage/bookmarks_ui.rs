@@ -45,7 +45,7 @@ impl BookmarksUi {
                 bookmark_cards.push_str(&format!(
                     r###"
                     <div class="bookmark-row" data-parent="{parent}" data-id="{id}" data-search="{search_term}">
-                        <div class="icon-col">{globe_icon}</div>
+                        <input type="checkbox" aria-label="Select {escaped_title}" class="mark"><div class="icon-col">{globe_icon}</div>
                         <div class="info-col">
                             <div class="title-text" data-url="{escaped_url}" onclick="openBookmark(this.dataset.url)" title="{escaped_title}">{escaped_title}</div>
                             <div class="url-text">{escaped_domain}</div>
@@ -298,6 +298,14 @@ impl BookmarksUi {
         <select class="input-text" id="folder" onchange="filterBookmarks(document.getElementById('bm-search').value)"><option value="">All folders</option><option value="0">Top level</option>{folders}</select>
         <input id="folder-name" maxlength="100" class="input-text" placeholder="New folder">
         <button class="btn" onclick="createFolder()">Create folder</button>
+        <button class="btn" onclick="folderAction('rename_folder')">Rename selected folder</button>
+        <button class="btn" onclick="folderAction('empty_folder')">Delete empty folder</button>
+        <div style="display:flex;align-items:center;gap:8px;margin:16px 0;flex-wrap:wrap">
+         <select class="input-text" style="width:auto" aria-label="Order" onchange="sortLinks(this.value)"><option value="saved">Saved order</option><option value="name">Name</option><option value="recent">Newest</option></select>
+         <label><input type="checkbox" id="repeated" onchange="filterBookmarks(document.getElementById('bm-search').value)"> Duplicate URLs</label>
+         <select id="destination" class="input-text" style="width:auto" aria-label="Move destination"><option value="0">Top level</option>{folders}</select>
+         <button class="btn" onclick="moveLinks()">Move selected</button>
+        </div>
         <p>New bookmarks go into the selected folder. Ctrl+Shift+B opens bookmark shortcuts and profile transfer.</p>
         <!-- Add Bookmark Form -->
         <div class="add-card" id="add-form">
@@ -400,12 +408,37 @@ impl BookmarksUi {
 
         }}
 
+        const allLinks=Array.from(document.querySelectorAll('.bookmark-row'));
+        const frequencies=new Map();
+        for(const link of allLinks){{
+          const address=link.querySelector('.title-text').dataset.url;
+          frequencies.set(address,(frequencies.get(address)||0)+1);
+        }}
+        function sortLinks(key){{
+          const ordered=allLinks.slice();
+          if(key==='name')ordered.sort((a,b)=>a.querySelector('.title-text').textContent.localeCompare(b.querySelector('.title-text').textContent));
+          if(key==='recent')ordered.sort((a,b)=>b.dataset.id-a.dataset.id);
+          for(const link of ordered)document.getElementById('bookmarks-container').appendChild(link);
+        }}
+        function folderAction(action){{
+          const id=Number(document.getElementById('folder').value);
+          const title=document.getElementById('folder-name').value.trim();
+          if(!id)return showToast('Choose a folder first');
+          if(action==='rename_folder'&&!title)return showToast('Enter a new name in the folder field');
+          if(action==='empty_folder'&&!confirm('Delete this empty folder?'))return;
+          window.chrome.webview.postMessage(JSON.stringify({{action,id,title}}));
+        }}
+        function moveLinks(){{
+          const value=allLinks.filter(r=>r.style.display!=='none'&&r.querySelector('.mark').checked).map(r=>Number(r.dataset.id));
+          if(!value.length||value.length>500)return showToast('Select 1 to 500 visible bookmarks');
+          window.chrome.webview.postMessage(JSON.stringify({{action:'move_links',id:Number(document.getElementById('destination').value),value}}));
+        }}
         function filterBookmarks(query) {{
             const q = query.toLowerCase().trim();
             const rows = document.querySelectorAll('.bookmark-row');
             rows.forEach(r => {{
                 const text = r.getAttribute('data-search') || '';
-                const folder=document.getElementById("folder").value; if ((!folder||r.dataset.parent===folder)&&(!q||text.includes(q))) {{
+                const folder=document.getElementById("folder").value; if ((!document.getElementById("repeated").checked||frequencies.get(r.querySelector(".title-text").dataset.url)>1)&&(!folder||r.dataset.parent===folder)&&(!q||text.includes(q))) {{
                     r.style.display = 'flex';
                 }} else {{
                     r.style.display = 'none';

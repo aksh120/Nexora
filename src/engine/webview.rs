@@ -2163,7 +2163,7 @@ impl WebViewEngine {
                         }
                     }
                 }
-                "delete_bookmark"|"create_folder"|"edit_bookmark"|"add_bookmark" => unsafe{
+                "move_links"|"rename_folder"|"empty_folder"|"delete_bookmark"|"create_folder"|"edit_bookmark"|"add_bookmark" => unsafe{
                     use windows::Win32::UI::WindowsAndMessaging::*;
                     let p=GetWindowLongPtrW(hwnd,GWLP_USERDATA) as *mut crate::browser::host_window::WindowContext;
                     if p.is_null(){return}
@@ -2177,6 +2177,20 @@ impl WebViewEngine {
                         let title=payload.title.unwrap_or_default();
                         let url=payload.url.unwrap_or_default();
                         let id=payload.id.unwrap_or_default();
+                        if payload.action=="empty_folder"{
+                            return db.execute_with_params("DELETE FROM bookmarks WHERE id=? AND is_folder=1 AND NOT EXISTS(SELECT 1 FROM bookmarks WHERE parent_id=?)",&[Integer(id),Integer(id)]).is_ok_and(|n|n==1)
+                        }
+                        if payload.action=="rename_folder"{
+                            return !title.trim().is_empty()&&title.len()<=100&&db.execute_with_params("UPDATE bookmarks SET title=? WHERE id=? AND is_folder=1",&[Text(title),Integer(id)]).is_ok_and(|n|n==1)
+                        }
+                        if payload.action=="move_links"{
+                            let Some(ids)=payload.value.as_ref().and_then(|v|v.as_array()).filter(|v|!v.is_empty()&&v.len()<=500)else{return false};
+                            let Some(keys)=ids.iter().map(|v|v.as_i64().filter(|n|*n>0)).collect::<Option<Vec<_>>>()else{return false};
+                            if id!=0&&!manager.get_all().is_ok_and(|list|list.iter().any(|x|x.id==id&&x.is_folder)){return false}
+                            let placeholders=vec!["?";keys.len()].join(",");
+                            let mut params=vec![if id==0{Null}else{Integer(id)}];params.extend(keys.into_iter().map(Integer));
+                            return db.execute_with_params(&format!("UPDATE bookmarks SET parent_id=? WHERE is_folder=0 AND id IN ({placeholders})"),&params).is_ok()
+                        }
                         if payload.action=="delete_bookmark"{
                             return db.execute_with_params("DELETE FROM bookmarks WHERE id=? AND is_folder=0",&[Integer(id)]).is_ok()
                         }
