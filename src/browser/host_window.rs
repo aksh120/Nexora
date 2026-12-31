@@ -146,7 +146,7 @@ pub struct WindowContext {
     floating:Option<floating::Floating>,
     audio_focus:bool,
     bindings:bindings::Bindings,
-    gesture:Option<(i32,i32)>,
+    gesture:Option<(i32,i32)>,gesture_path:Vec<(i32,i32)>,
     library:rail::Library,
     media_sidebar:bool,
     media_page:usize,
@@ -535,7 +535,7 @@ impl HostWindow {
                 drag_start_y: 0,
                 is_dragging_tab: false,
                 drag_tab_idx: None,
-                floating:None,audio_focus:false,bindings:app_cfg.bindings,gesture:None,
+                floating:None,audio_focus:false,bindings:app_cfg.bindings,gesture:None,gesture_path:Vec::new(),
                 library:app_cfg.library,rail_hover:None,
                 media_sidebar:false,media_page:0,media_hits:Default::default(),
                 preview_window: HWND::default(),
@@ -1028,6 +1028,11 @@ impl HostWindow {
                 DefWindowProcW(hwnd, msg, wparam, lparam)
             }
             WM_MOUSEMOVE => {
+                if !ptr.is_null()&&(*ptr).gesture.is_some(){
+                    let point=(lparam.0 as i16 as i32,(lparam.0>>16) as i16 as i32);
+                    let path=&mut (*ptr).gesture_path;
+                    if path.len()<512&&path.last().is_none_or(|&(x,y)|(x-point.0).abs()+(y-point.1).abs()>=4){path.push(point)}
+                }
                 let mut tme = TRACKMOUSEEVENT {
                     cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
                     dwFlags: TME_LEAVE,
@@ -1560,6 +1565,7 @@ impl HostWindow {
                 LRESULT(0)
             }
             windows::Win32::UI::WindowsAndMessaging::WM_RBUTTONDOWN if !ptr.is_null() && (*ptr).bindings.gestures && !(*ptr).fullscreen.is_fullscreen()=>{
+                (*ptr).gesture_path.clear();
                 (*ptr).gesture=Some((lparam.0 as i16 as i32,(lparam.0>>16) as i16 as i32));
                 let _=SetCapture(hwnd);
                 LRESULT(0)
@@ -1571,7 +1577,9 @@ impl HostWindow {
             WM_RBUTTONUP => {
                 if !ptr.is_null(){
                     if let Some((sx,sy))=(*ptr).gesture.take(){
+                        let looped=bindings::circle(&(*ptr).gesture_path);
                         let _=ReleaseCapture();
+                        if looped{Self::reopen(hwnd,ptr,true);return LRESULT(0)}
                         let dx=lparam.0 as i16 as i32-sx;let dy=(lparam.0>>16) as i16 as i32-sy;
                         if dx.abs().max(dy.abs())>=42 {
                             let slot=if dx.abs()>dy.abs(){if dx<0{9}else{10}}else if dy<0{11}else{12};

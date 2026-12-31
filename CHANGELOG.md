@@ -9,6 +9,12 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [3.4.0] — Mouse gestures and command bindings
+
+- Enable right-button gestures in Customize toolbar → Keyboard shortcuts. Drag left or right to navigate, down for a new tab, up to reload or draw a closed loop to reopen a tab. Direction bindings remain configurable. Existing custom assignments are kept. Gestures start on the browser toolbar.
+
+[Desktop test scope](https://github.com/aksh120/Nexora/blob/v3.4.0/VALIDATION.md)
+
 ## [3.3.0] — Network inspector and developer tools
 
 - Open Shields → Developer tools on a public web page. Filter recent resource timings by host and path or refresh to see new requests. Query strings and response bodies are omitted. Standard can open the runtime DevTools window on request.
