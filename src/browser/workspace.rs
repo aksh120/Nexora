@@ -385,6 +385,7 @@ pub(crate) unsafe fn menu(h: HWND, p: *mut WindowContext) {
         ]
         .map(String::from)
         .to_vec();
+        actions.extend(["Focus workspace".into(),"Expand all groups".into(),"Sleep eligible members".into()]);
         for t in &members {
             actions.push(format!("Switch to {}", menu_text(&t.title)))
         }
@@ -469,8 +470,21 @@ pub(crate) unsafe fn menu(h: HWND, p: *mut WindowContext) {
                     t.collapsed = !folded;
                 }
             }
+            a @ (8|9)=>{
+                let mut tm=(*p).tab_manager.borrow_mut();
+                for t in tm.tabs_mut().iter_mut().filter(|t|!t.is_private&&t.group.is_some()){
+                    t.collapsed=a==8&&t.group!=Some(g)&&!t.is_active()
+                }
+            }
+            10=>{
+                if let Some(engine)=(*p).webview.clone(){
+                    for &id in &ids{
+                        if !engine.protects_background_work(id)&&(*p).tab_manager.borrow_mut().suspend_tab(id){engine.suspend_tab_view(id)}
+                    }
+                }
+            }
             n => {
-                if let Some(&id) = ids.get(n.wrapping_sub(8)) {
+                if let Some(&id) = ids.get(n.wrapping_sub(11)) {
                     HostWindow::select_tab(h, p, id)
                 }
             }

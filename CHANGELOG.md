@@ -9,6 +9,14 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.2.0] — Workspace focus and cleanup
+
+**Preview.** Functional testing is scheduled for Phase 6.
+
+- Focus one workspace by collapsing other groups, expand every group again, or sleep eligible idle members of one group. Existing saved layouts and pinned or protected work stay intact.
+
+[Desktop test scope](https://github.com/aksh120/Nexora/blob/v2.2.0/VALIDATION.md)
+
 ## [2.1.0] — Pinned sidebar applications
 
 **Preview.** Functional testing is scheduled for Phase 6.
