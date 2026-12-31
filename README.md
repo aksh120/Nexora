@@ -6,11 +6,11 @@
 
 **A Windows x64 browser built in Rust and Win32 with three rendering modes.**
 
-[![Release](https://img.shields.io/badge/preview-v3.2.0-crimson.svg)](https://github.com/aksh120/Nexora/releases/tag/v3.2.0)
+[![Release](https://img.shields.io/badge/preview-v3.3.0-crimson.svg)](https://github.com/aksh120/Nexora/releases/tag/v3.3.0)
 [![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078d4.svg)](#install-or-update)
 [![License](https://img.shields.io/badge/license-MIT-gray.svg)](LICENSE)
 
-[**Download v3.2.0 preview for Windows**](https://github.com/aksh120/Nexora/releases/download/v3.2.0/Nexora-Setup-v3.2.0.exe) · [Changelog](CHANGELOG.md) · [Benchmarks](#benchmarks) · [Build](#build-from-source) · [Roadmap](#roadmap)
+[**Download v3.3.0 preview for Windows**](https://github.com/aksh120/Nexora/releases/download/v3.3.0/Nexora-Setup-v3.3.0.exe) · [Changelog](CHANGELOG.md) · [Benchmarks](#benchmarks) · [Build](#build-from-source) · [Roadmap](#roadmap)
 
 </div>
 
@@ -18,20 +18,20 @@ Nexora combines a native tab bar, address bar and window controls with a choice 
 
 ## Install or update
 
-1. Download [Nexora-Setup-v3.2.0.exe](https://github.com/aksh120/Nexora/releases/download/v3.2.0/Nexora-Setup-v3.2.0.exe) from [GitHub Releases](https://github.com/aksh120/Nexora/releases). Setup includes both optional runtimes. Standard requires the Microsoft Edge WebView2 Runtime.
+1. Download [Nexora-Setup-v3.3.0.exe](https://github.com/aksh120/Nexora/releases/download/v3.3.0/Nexora-Setup-v3.3.0.exe) from [GitHub Releases](https://github.com/aksh120/Nexora/releases). Setup includes both optional runtimes. Standard requires the Microsoft Edge WebView2 Runtime.
 2. Close Nexora and run the installer. The default installation folder is `%LOCALAPPDATA%\Programs\Nexora`. Phase 6 previews run the Windows regression suite before publication. See [coverage and limits](VALIDATION.md). For automatic stable updates use [v1.6.2](https://github.com/aksh120/Nexora/releases/tag/v1.6.2). After that, save your work and choose **Relaunch to update** when it appears in the main menu. You can also check progress under Settings → About Nexora.
 3. To switch engines, open `nexora://settings`, find **Browser Engine Architecture**, choose a mode and restart Nexora. The choice applies to the whole browser.
 
 <details>
-<summary>Verify the v3.2.0 installer with PowerShell</summary>
+<summary>Verify the v3.3.0 installer with PowerShell</summary>
 
 Run this in the folder containing the download.
 
 ```powershell
-(Get-FileHash .\Nexora-Setup-v3.2.0.exe -Algorithm SHA256).Hash
+(Get-FileHash .\Nexora-Setup-v3.3.0.exe -Algorithm SHA256).Hash
 ```
 
-Compare the output with the SHA-256 in the [release notes](https://github.com/aksh120/Nexora/releases/tag/v3.2.0).
+Compare the output with the SHA-256 in the [release notes](https://github.com/aksh120/Nexora/releases/tag/v3.3.0).
 
 </details>
 
@@ -45,7 +45,13 @@ Compare the output with the SHA-256 in the [release notes](https://github.com/ak
 
 The Rust host manages the Win32 interface, tab state, bookmarks, history and session recovery. SQLite stores browsing records. Nexora can release inactive views and recreate them when selected. A reloaded page may lose unsaved state.
 
-## What changed in v3.2.0 — Session time machine
+## What changed in v3.3.0 — Network inspector and developer tools
+
+- Open Shields → Developer tools on a public web page. Filter recent resource timings by host and path or refresh to see new requests. Query strings and response bodies are omitted. Standard can open the runtime DevTools window on request.
+
+[Desktop test scope](https://github.com/aksh120/Nexora/blob/v3.3.0/VALIDATION.md)
+
+## Previous release (3.2.0) — Session time machine
 
 - The session timeline now retains up to 48 dated snapshots and can record changed public tab sets every 15 minutes. Scheduled snapshots are opt-in per window and skip guest, private and secondary split windows. Select an individual page or reopen the saved set. Duplicate periodic snapshots are skipped.
 
@@ -951,10 +957,10 @@ Use Windows x64, PowerShell, Git and a current stable Rust toolchain with Cargo.
 ```powershell
 git clone https://github.com/aksh120/Nexora.git
 Set-Location Nexora
-git switch --detach v3.2.0
+git switch --detach v3.3.0
 ```
 
-The repository excludes the runtime binaries. Before building, supply the WebView2 loader and the runtime folders for the modes you plan to use. A matching v3.2.0 installation contains these files. Keep the DLLs and resource subfolders together.
+The repository excludes the runtime binaries. Before building, supply the WebView2 loader and the runtime folders for the modes you plan to use. A matching v3.3.0 installation contains these files. Keep the DLLs and resource subfolders together.
 
 | Project path | Required for |
 | --- | --- |
@@ -1015,7 +1021,7 @@ These are **proposed milestones**. Release scope depends on testing.
 | --- | --- |
 | **Phases 2 and 3** | Interface and media builds through 0.8.5 are available as prereleases. |
 | **Phase 4** | Privacy and browsing tools through v0.9.9. |
-| **Phase 5** | Stable v1.6.2 and previews through v3.2.0. |
+| **Phase 5** | Stable v1.6.2 and previews through v3.3.0. |
 | **Native Servo** | Reassess when one native candidate passes all four checks above. |
 
 ## License

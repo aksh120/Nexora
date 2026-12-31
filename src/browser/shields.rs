@@ -48,6 +48,7 @@ impl HostWindow {
         rows.push("Compatibility center".into());
         rows.push("Import bookmarks".into());
         rows.push("Website app".into());
+        rows.push("Developer tools".into());
         let action = Self::picker(
             h,
             "Nexora Shields and tools",
@@ -65,6 +66,16 @@ impl HostWindow {
         match action {
             19=>return migration::import(h,p),
             20=>return webapp::install(h,p),
+            21=>{
+                let Some((id,origin))=selected else{return};
+                let n=Self::choose(h,"Developer tools",&["Network timings".into(),"Open Standard DevTools".into()]);
+                if GetWindowLongPtrW(h,GWLP_USERDATA)!=p as isize||page(p)!=Some((id,origin)){return}
+                if let Some(e)=(*p).webview.clone(){
+                    if n==1{let _=e.execute_script_tab(id,include_str!("network.js"));}
+                    if n==2&&!matches!(e.as_ref(),BrowserEngine::WebView2(w) if w.devtools(id)){Self::choose(h,"DevTools unavailable for this page",&[]);}
+                }
+                return
+            }
             18=>{
                 let cases=(*p).tab_manager.borrow().tabs().iter().filter(|t|!t.is_private).filter_map(|t|{
                     let host=filter_origin(&t.url)?;

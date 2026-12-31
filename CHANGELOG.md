@@ -9,6 +9,12 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [3.3.0] — Network inspector and developer tools
+
+- Open Shields → Developer tools on a public web page. Filter recent resource timings by host and path or refresh to see new requests. Query strings and response bodies are omitted. Standard can open the runtime DevTools window on request.
+
+[Desktop test scope](https://github.com/aksh120/Nexora/blob/v3.3.0/VALIDATION.md)
+
 ## [3.2.0] — Session time machine
 
 - The session timeline now retains up to 48 dated snapshots and can record changed public tab sets every 15 minutes. Scheduled snapshots are opt-in per window and skip guest, private and secondary split windows. Select an individual page or reopen the saved set. Duplicate periodic snapshots are skipped.

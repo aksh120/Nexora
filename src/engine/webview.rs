@@ -3207,3 +3207,17 @@ mod tests {
         unsafe {windows::Win32::UI::WindowsAndMessaging::DestroyWindow(hwnd).unwrap();}
     }
 }
+impl WebViewEngine {
+    pub(crate) unsafe fn devtools(&self, id: usize) -> bool {
+        let Some(page) = self.tab_views.borrow().get(&id).map(|v| v.webview.clone()) else {
+            return false;
+        };
+        let Ok(settings) = page.Settings() else {
+            return false;
+        };
+        if settings.SetAreDevToolsEnabled(true).is_err() {
+            return false;
+        }
+        page.OpenDevToolsWindow().is_ok()
+    }
+}

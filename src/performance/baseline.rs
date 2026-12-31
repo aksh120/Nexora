@@ -1329,8 +1329,13 @@ mod tests {
         }
         assert!(ready,"Media document did not acknowledge the player command");
         let panel=include_str!("../browser/media_center.js");
+        let network=include_str!("../browser/network.js");
         let script=format!(r#"
             try{{
+            {network}
+            if(!document.getElementById('nexora-network-report'))throw Error('Network panel missing');
+            {network}
+            if(document.getElementById('nexora-network-report'))throw Error('Network panel still open');
             const a=document.createElement('video'), b=document.createElement('video');
             for(const el of [a,b]){{el.muted=true;document.body.prepend(el)}}
             let hits=0;
