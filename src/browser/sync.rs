@@ -127,7 +127,7 @@ fn sync(dir: &Path, keyfile: &Path, local: &Library) -> std::result::Result<Libr
     fs::rename(tmp, file).map_err(|_| "Could not replace sync file")?;
     Ok(merged)
 }
-unsafe fn folder(h: HWND) -> Option<PathBuf> {
+pub(super) unsafe fn folder(h: HWND) -> Option<PathBuf> {
     use windows::Win32::System::Com::*;
     use windows::Win32::UI::Shell::*;
     let dialog: IFileOpenDialog =

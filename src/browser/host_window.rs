@@ -312,6 +312,7 @@ mod actions;
 #[path="floating.rs"]mod floating;
 #[path="automation.rs"]
 mod automation;
+#[path="migration.rs"]mod migration;
 #[path="sync.rs"]
 mod library_sync;
 #[path="addons.rs"]

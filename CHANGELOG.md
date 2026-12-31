@@ -9,6 +9,14 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.6.0] — Browser data migration
+
+**Preview.** Functional testing is scheduled for Phase 6.
+
+- Shields → Import bookmarks reads the Bookmarks file from a selected Chromium profile directory. Review the number of new addresses before importing. Up to 10,000 web links are flattened at the top level. Cookies, logins and history are left untouched.
+
+[Desktop test scope](https://github.com/aksh120/Nexora/blob/v2.6.0/VALIDATION.md)
+
 ## [2.5.0] — Encrypted device tab exchange
 
 **Preview.** Functional testing is scheduled for Phase 6.
