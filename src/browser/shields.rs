@@ -179,7 +179,7 @@ impl HostWindow {
                 }
                 let mut list = vec![
                     format!(
-                        "Extended ad and tracker rules\t{}",
+                        "Aggressive filtering and tracking prevention\t{}",
                         if (*p).extended_rules { "On" } else { "Off" }
                     ),
                     format!(
@@ -192,11 +192,26 @@ impl HostWindow {
                         list.extend(tab.blocked_hosts.iter().rev().cloned());
                     }
                 }
+                list.insert(1,"Hide common consent banners on this page".into());
                 let toggle = Self::choose(h, "Recent blocks · This tab", &list);
+                if GetWindowLongPtrW(h,GWLP_USERDATA)!=p as isize||page(p)!=selected{return}
+                if toggle==2{
+                    if let Some(e)=&(*p).webview{
+                        let _=e.execute_script("(()=>{for(const el of document.querySelectorAll('#onetrust-banner-sdk,#onetrust-consent-sdk,#CybotCookiebotDialog,#cookie-law-info-bar,.cc-window'))el.style.setProperty('display','none','important')})()");
+                    }
+                    return;
+                }
                 if toggle == 1 {
                     let on = !(*p).extended_rules;
                     if settings(h, |c| c.extended_rules = on) {
                         (*p).extended_rules = on;
+                        if let Some(BrowserEngine::WebView2(e))=(*p).webview.as_deref(){
+                            use windows::core::Interface;
+                            use webview2_com::Microsoft::Web::WebView2::Win32::*;
+                            if let Some(profile)=e.active_profile().and_then(|v|v.cast::<ICoreWebView2Profile3>().ok()){
+                                let _=profile.SetPreferredTrackingPreventionLevel(if on{COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_STRICT}else{COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_BALANCED});
+                            }
+                        }
                         Self::choose(
                             h,
                             "Reload to apply. Extra rules may affect site features.",
@@ -620,20 +635,21 @@ impl HostWindow {
             );
             return;
         }
+        let temporary=(*p).temporary_allow.contains(&origin);
         let excluded = (*p).filter_exceptions.contains(&origin);
         let stats = (*p).adblock_engine.get_stats();
         let count = (*p)
             .tab_manager
             .borrow()
             .get_tab(id)
-            .map(|t| t.blocked_count)
+            .map(|t| format!("{} · Ads {} · Trackers {}",t.blocked_count,t.block_counts[0],t.block_counts[1]))
             .unwrap_or_default();
         let title = format!(
             "{} · {}",
             tools::menu_text(&origin),
             if !enabled {
                 "Blocking off globally"
-            } else if excluded {
+            } else if excluded||temporary {
                 "Exception"
             } else {
                 "Shields active"
@@ -655,11 +671,13 @@ impl HostWindow {
                 "Allow requests for this origin".into()
             },
             "Manage site data and zoom".into(),
+            if temporary{"End temporary exception"}else{"Allow until window closes"}.into(),
         ];
         let choice = Self::picker(h, &title, &rows, "\u{e83d}", &[], &[3]);
         if page(p).as_ref() != Some(&(id, origin.clone())) {
             return;
         }
+        if choice==6{if temporary{(*p).temporary_allow.remove(&origin);}else{(*p).temporary_allow.insert(origin);}return}
         if choice == 5 {
             Self::site_panel(h, p)
         }
@@ -739,4 +757,45 @@ impl HostWindow {
             engine.set_tab_muted(id, muted);
         }
     }
+}
+pub(super) fn clean(raw: String) -> String {
+    if !raw.starts_with("https://") {
+        return raw;
+    }
+    let Some((prefix, query)) = raw.split_once('?') else {
+        return raw;
+    };
+    if prefix.contains('#') {
+        return raw;
+    }
+    let (q, hash) = query.split_at(query.find('#').unwrap_or(query.len()));
+    let mut keep = Vec::new();
+    for part in q.split('&') {
+        let k = part.split('=').next().unwrap_or("").to_ascii_lowercase();
+        if matches!(
+            k.as_str(),
+            "sig" | "signature" | "token" | "x-amz-signature" | "x-goog-signature"
+        ) {
+            return raw;
+        }
+        if !k.starts_with("utm_")
+            && !matches!(k.as_str(), "fbclid" | "gclid" | "msclkid" | "mc_eid")
+        {
+            keep.push(part)
+        }
+    }
+    if keep.is_empty() {
+        format!("{prefix}{hash}")
+    } else {
+        format!("{prefix}?{}{hash}", keep.join("&"))
+    }
+}
+#[test]
+fn keeps_signed_queries() {
+    assert_eq!(
+        clean("https://a.test/?gclid=a&x=a%20b#f".into()),
+        "https://a.test/?x=a%20b#f"
+    );
+    let s = "https://a.test/?sig=a&utm_x=z";
+    assert_eq!(clean(s.into()), s);
 }

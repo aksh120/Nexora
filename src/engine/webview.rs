@@ -1338,7 +1338,7 @@ impl WebViewEngine {
                     if !ptr.is_null() {
                         if let Some(t) = (*ptr).tab_manager.borrow_mut().get_tab_mut(tab_id) {
                             t.playback = None;
-                            t.page_metrics = None;
+                            t.page_metrics = None;t.block_counts=[0;2];t.blocked_count=0;t.blocked_hosts.clear();
                             t.preview_excerpt = None;
                             t.edited_form = false;
                             t.media_active = false;
@@ -1904,10 +1904,10 @@ impl WebViewEngine {
                                 fallback_adblock.clone()
                             };
 
-                            if !ptr.is_null()&&!(*ptr).filter_exceptions.is_empty(){
+                            if !ptr.is_null()&&(!(*ptr).filter_exceptions.is_empty()||!(*ptr).temporary_allow.is_empty()){
                                 if let Ok(tabs)=(*ptr).tab_manager.try_borrow(){
                                     if let Some(t)=tabs.get_tab(tab_id).filter(|t|!t.is_private){
-                                        if crate::browser::host_window::tools::filter_origin(&t.url).is_some_and(|key|(*ptr).filter_exceptions.contains(&key)){return Ok(())}
+                                        if crate::browser::host_window::tools::filter_origin(&t.url).is_some_and(|key|(*ptr).filter_exceptions.contains(&key)||(*ptr).temporary_allow.contains(&key)){return Ok(())}
                                     }
                                 }
                             }
@@ -1918,6 +1918,7 @@ impl WebViewEngine {
                                         crate::diagnostics::stats::block();
                                         if let (Some(cat),Ok(u))=(category,url::Url::parse(&url_str)){
                                             if let Some(host)=u.host_str(){
+                                                if let Some(index)=match cat.as_str(){"Ad"=>Some(0),"Tracker"=>Some(1),_=>None}{t.block_counts[index]=t.block_counts[index].saturating_add(1);}
                                                 let row=format!("{} · {}",cat.as_str(),host.chars().take(48).collect::<String>());
                                                 t.blocked_hosts.retain(|v|v!=&row);
                                                 if t.blocked_hosts.len()>=10{t.blocked_hosts.remove(0);}

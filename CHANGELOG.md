@@ -9,6 +9,16 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.9.0] — Nexora Shields 2.0
+
+**Preview.** Functional testing is scheduled for Phase 6.
+
+- In Standard, open Shields → Site controls for separate ad and tracker totals, recent block details, a window-only origin exception and a persistent exception. Counts restart with navigation.
+- Extended protection removes common tracking parameters from typed HTTPS addresses unless a signature parameter is present. Bundled filters refresh with the browser. No universal fingerprint protection is claimed.
+- Aggressive mode requests strict runtime tracking prevention when supported. Advanced filtering can hide common consent banners for the current page without clicking any consent buttons.
+
+[Desktop test scope](https://github.com/aksh120/Nexora/blob/v1.9.0/VALIDATION.md)
+
 ## [1.8.7] — Startup and shutdown persistence
 
 **Preview.** Functional testing is scheduled for Phase 6.

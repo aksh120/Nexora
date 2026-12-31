@@ -158,6 +158,7 @@ pub struct WindowContext {
     pub website_profiles:std::collections::BTreeMap<String,(u16,bool,bool)>,
     pub https_only:bool,
     pub extended_rules:bool,
+    pub temporary_allow:std::collections::BTreeSet<String>,
     pub filter_exceptions: std::collections::BTreeSet<String>,
     auto_routes: std::collections::BTreeMap<String,crate::app::config::StreamingEngineMode>,
     site_modes: std::collections::BTreeMap<String,crate::app::config::StreamingEngineMode>,
@@ -536,7 +537,7 @@ impl HostWindow {
                 preview_window: HWND::default(),
                 hovered_tab_id: None,
                 hover_timer_active: false,
-                bookmark_bar:None,website_profiles:app_cfg.website_profiles,https_only:app_cfg.https_only,extended_rules:app_cfg.extended_rules,filter_exceptions:app_cfg.filter_exceptions,auto_routes:app_cfg.auto_routes,site_modes: app_cfg.site_modes,
+                bookmark_bar:None,website_profiles:app_cfg.website_profiles,https_only:app_cfg.https_only,extended_rules:app_cfg.extended_rules,temporary_allow:Default::default(),filter_exceptions:app_cfg.filter_exceptions,auto_routes:app_cfg.auto_routes,site_modes: app_cfg.site_modes,
                 streaming_engine_mode,
                 is_interactive_resizing: false,
                 last_resize_time: None,
@@ -660,6 +661,7 @@ impl HostWindow {
                         if Self::rail_input(hwnd_parent,ptr,&text)||tools::workspace::rename(hwnd_parent,ptr,&text){return}
                         let target = Omnibox::parse_input(&text, &(*ptr).default_search_engine);
                         let dest_url = match target {
+                            crate::navigation::NavigationTarget::Url(u) if (*ptr).extended_rules=>shields::clean(u),
                             crate::navigation::NavigationTarget::Url(u) => u,
                             crate::navigation::NavigationTarget::Search { url, .. } => url,
                             crate::navigation::NavigationTarget::Internal(u) => u,
