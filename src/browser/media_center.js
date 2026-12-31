@@ -24,7 +24,9 @@
   </style><section role="dialog" aria-label="Media center">
     <header><b>Media center</b><button id="close" aria-label="Close media center">Close</button></header>
     <select id="players" aria-label="Player"></select>
-    <p id="quality"></p><details><summary>Decode capabilities</summary>
+    <p id="quality"></p><output id="health" role="status"></output>
+    <label>Remember on this site<input type="checkbox" id="remember"></label>
+    <button id="resumeHere" hidden>Resume saved position</button><details><summary>Decode capabilities</summary>
     <button id="decode">Check decoding</button><output id="decodeStatus" role="status"></output></details>
     <nav><button id="back">−10s</button><button id="toggle">Play</button><button id="next">+10s</button>
       <button id="pip">Picture in picture</button></nav>
@@ -378,13 +380,15 @@
   function watch(p){
     state.stopWatch?.();
     if(!p)return;
+    const previousPreload=p.getAttribute("preload");let requested=false;
     let attempts=0, pending, start, last, src=p.currentSrc;
     function cancel(){clearTimeout(pending);pending=null}
     function stop(){
       cancel();
       for(const type of ['waiting','stalled','playing','pause','ended','emptied','error','timeupdate'])p.removeEventListener(type,onEvent);
       window.removeEventListener('pagehide',stop);
-      state.stopWatch=state.watched=null;
+      if(requested&&p.preload==='auto'){if(previousPreload==null)p.removeAttribute('preload');else p.setAttribute('preload',previousPreload)}
+      state.onFreeze=state.stopWatch=state.watched=null;
       state.recovery='';
     }
     function eligible(){
@@ -392,6 +396,7 @@
     }
     function schedule(){
       if(pending||attempts>=2||!eligible())return;
+      if(p.readyState<3&&p.preload!=='auto'&&!p.currentSrc.startsWith('blob:')){p.preload='auto';requested=true}
       last=p.currentTime;start=performance.now();
       state.recovery='Watching for progress…';
       pending=setTimeout(retry,attempts?16000:8000);
@@ -424,6 +429,11 @@
       if(e.type==='playing'&&pending)return;
       cancel();state.recovery='';
     }
+    state.onFreeze=()=>{
+      if(!eligible()||attempts>=2||pending)return;
+      attempts++;
+      try{if(p.seekable.length&&p.readyState>=2)p.currentTime+=.04;p.play()?.catch(()=>{})}catch{}
+    };
     state.stopWatch=stop;state.watched=p;
     for(const type of ['waiting','stalled','playing','pause','ended','emptied','error','timeupdate'])p.addEventListener(type,onEvent);
     window.addEventListener('pagehide',stop);
@@ -514,6 +524,52 @@
     }
     if(current===p)out.textContent=' Estimates at '+width+'×'+height+' 30 fps · '+results.join(' · ');
   };
+  let lastSample, resumeTime, offered;
+  function stream(p){
+    const now=performance.now(),q=p?.getVideoPlaybackQuality?.();
+    let buffer=0;
+    if(p)for(let i=0;i<p.buffered.length;i++){
+      if(p.buffered.start(i)<=p.currentTime&&p.buffered.end(i)>=p.currentTime)buffer=p.buffered.end(i)-p.currentTime;
+    }
+    let frozen=false;
+    if(!document.hidden&&p?.videoWidth&&!p.paused&&!p.seeking&&!p.ended&&q?.totalVideoFrames){
+      if(lastSample?.p!==p||lastSample.src!==p.currentSrc||lastSample.frames!==q.totalVideoFrames)
+        lastSample={p,src:p.currentSrc,frames:q.totalVideoFrames,now};
+      else frozen=now-lastSample.now>6000;
+      if(frozen&&state.watched===p)state.onFreeze?.();
+    }else lastSample=null;
+    $('health').textContent=p?(frozen?'Possible freeze · ':'')+buffer.toFixed(1)+'s buffered':'';
+    const ok=!!p&&location.protocol==='https:'&&p.currentSrc&&!p.mediaKeys&&!p.srcObject&&Number.isFinite(p.duration)&&p.duration>30;
+    $('remember').disabled=!ok;
+    if(!ok){$('remember').checked=false;$('resumeHere').hidden=true;return}
+    try{
+      const enabled=localStorage.getItem('nx-resume')==='on';
+      $('remember').checked=enabled;
+      const id=location.pathname+'|'+Math.round(p.duration);
+      if(!enabled){$('resumeHere').hidden=true;offered=null;return}
+      if(offered!==id){
+        offered=id;const record=JSON.parse(localStorage.getItem('nx-last')||'null');
+        resumeTime=record?.id===id?Number(record.time):0;
+        $('resumeHere').hidden=!(resumeTime>5&&resumeTime<p.duration-5&&p.currentTime<5);
+        $('resumeHere').textContent='Resume at '+Math.floor(resumeTime)+'s';
+      }
+      if(p.currentTime>=5)$('resumeHere').hidden=true;
+      if(!p.paused&&p.currentTime>5&&p.currentTime<p.duration-5&&now-(state.lastWrite||-5000)>5000){
+        localStorage.setItem('nx-last',JSON.stringify({id,time:p.currentTime}));state.lastWrite=now;
+      }
+      if(p.ended)localStorage.removeItem('nx-last');
+    }catch{$('remember').disabled=true}
+  }
+  $('remember').onchange=()=>{
+    try{if($('remember').checked)localStorage.setItem('nx-resume','on');
+      else{localStorage.removeItem('nx-resume');localStorage.removeItem('nx-last')}
+    }catch{$('status').textContent='Site storage unavailable'}
+    stream(current);
+  };
+  $('resumeHere').onclick=async()=>{
+    try{current.currentTime=resumeTime;await current.play()}catch{$('status').textContent='Use the site play button'}
+    $('resumeHere').hidden=true;
+  };
   function scan() {
     if (!host.isConnected) { restoreVideo();restoreFrame();exitCinema();clearInterval(timer); return; }
     listFrames();
@@ -553,7 +609,7 @@
     playback(current);
     sound(current);
     subtitles(current);statistics(current);
-    recovery(current);
+    recovery(current);stream(current);
     if(!current){$('quality').textContent='No accessible media on this page.';return}
     const q=current.getVideoPlaybackQuality?.();
     $('quality').textContent=(current.videoHeight?current.videoWidth+' × '+current.videoHeight:'Audio or loading')+

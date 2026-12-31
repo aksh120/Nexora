@@ -489,6 +489,7 @@ impl HostWindow {
                             return;
                         };
                         if action == 4 {
+                            if (*p).private_window||(*p).tab_manager.borrow().get_tab(id).is_none_or(|t|t.is_private){return}
                             Self::select_tab(h, p, id);
                             let _ = engine.execute_script_tab(id, include_str!("media_center.js"));
                         } else {

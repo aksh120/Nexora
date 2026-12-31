@@ -9,6 +9,15 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.7.6] — Streaming recovery and playback memory
+
+**Preview.** Functional testing is scheduled for Phase 6.
+
+- In Player controls enable stall recovery to monitor both playback time and decoded frames. Visible stalled videos get at most two recovery attempts per source. The live display reports dropped frames and buffered seconds. A low buffer can request additional preloading where the player allows it.
+- On regular HTTPS pages opt in to remember a playback position in site storage. Reopening Player controls offers resume for matching page paths and durations. Sites can read their own storage. Private windows and live or encrypted streams are excluded.
+
+[Desktop test scope](https://github.com/aksh120/Nexora/blob/v1.7.6/VALIDATION.md)
+
 ## [1.7.5] — Video tuning and frame navigation
 
 **Preview.** Functional testing is scheduled for Phase 6.
