@@ -9,6 +9,14 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.9.9] — Privacy and stability review
+
+**Preview.** Functional testing is scheduled for Phase 6.
+
+- Harden Shields and permissions against stale window handles, keep preview releases opt-in and skip common sensitive paths during automatic engine handoff. Review scope and remaining security work are in PHASE4_19.md.
+
+[Desktop test scope](https://github.com/aksh120/Nexora/blob/v1.9.9/VALIDATION.md)
+
 ## [1.9.8] — Website compatibility center
 
 **Preview.** Functional testing is scheduled for Phase 6.

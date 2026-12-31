@@ -57,7 +57,7 @@ impl HostWindow {
             ],
             &[2, 5, 7],
         );
-        if page(p) != selected {
+        if GetWindowLongPtrW(h,GWLP_USERDATA)!=p as isize||page(p) != selected {
             return;
         }
         match action {
@@ -105,6 +105,7 @@ impl HostWindow {
               let Some(BrowserEngine::WebView2(view))=(*p).webview.as_deref()else{Self::choose(h,"Cookie inspection requires Standard",&[]);return};
               let Some(url)=(*p).tab_manager.borrow().get_tab(id).map(|t|t.url.clone())else{return};
               let Some((mgr,items))=view.cookies_for(&url)else{Self::choose(h,"Cookie list unavailable",&[]);return};
+              if GetWindowLongPtrW(h,GWLP_USERDATA)!=p as isize||page(p)!=Some((id,origin.clone())){return}
               let labels=items.iter().map(|(name,_)|name.clone()).collect::<Vec<_>>();
               let n=Self::choose(h,&format!("{origin} · {} matching cookies",items.len()),&labels);
               if let Some((name,item))=items.get(n.wrapping_sub(1)){
@@ -737,7 +738,7 @@ impl HostWindow {
             if temporary{"End temporary exception"}else{"Allow until window closes"}.into(),
         ];
         let choice = Self::picker(h, &title, &rows, "\u{e83d}", &[], &[3]);
-        if page(p).as_ref() != Some(&(id, origin.clone())) {
+        if GetWindowLongPtrW(h,GWLP_USERDATA)!=p as isize||page(p).as_ref() != Some(&(id, origin.clone())) {
             return;
         }
         if choice==6{if temporary{(*p).temporary_allow.remove(&origin);}else{(*p).temporary_allow.insert(origin);}return}

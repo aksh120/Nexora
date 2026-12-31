@@ -460,6 +460,7 @@ impl HostWindow {
             format!("{o}\t{} allowed · {} blocked",count(State::Allow),count(State::Block))
         }).collect::<Vec<_>>();
         let index = HostWindow::picker(hwnd, heading, &labels, "\u{e774}", &[], &[]);
+        if GetWindowLongPtrW(hwnd,GWLP_USERDATA)!=ptr as isize{return}
         let Some(origin) = origins.get(index.wrapping_sub(1)) else {
             return;
         };

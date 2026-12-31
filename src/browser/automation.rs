@@ -36,6 +36,7 @@ impl HostWindow {
         ) else {
             return false;
         };
+        if url::Url::parse(url).is_ok_and(|u|u.path_segments().is_some_and(|mut parts|parts.any(|p|p.len()>64||matches!(p,"reset-password"|"auth"|"oauth"|"token"|"invite")))){return false}
         if !launch(url, mode) {
             Self::choose(h, "Engine unavailable. Opening here.", &[]);
             return false;
