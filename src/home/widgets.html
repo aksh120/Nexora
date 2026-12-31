@@ -2,7 +2,7 @@
 .home-edit{position:fixed;right:18px;bottom:16px;padding:9px 15px;border-radius:22px;z-index:6;box-shadow:0 2px 14px #0002}
 .home-edit,#options{background:var(--bg-card,#202732);color:var(--text-primary,white);border:1px solid #8793ac55}
 #options{position:fixed;inset:0 0 0 auto;overflow:auto;z-index:7;width:min(340px,100%);padding:24px;box-shadow:-12px 0 50px #0003}
-#options label,#options h2{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0}
+#options [hidden],.sky [hidden]{display:none!important} #options label,#options h2{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0}
 #options select,#options input[type=file]{max-width:165px}#options select,#options button,#aim input,#folders{padding:8px;background:#8793ac22;color:inherit;border:1px solid #8793ac55;border-radius:8px}
 #aim{display:flex;align-items:center;gap:12px;margin:10px 0 25px}#aim input{flex:1;min-width:0}
 #options [type=checkbox]{accent-color:#527deb;width:18px;height:18px} #options h2{font-size:20px}#options p{font-size:12px;margin:8px 0;opacity:.8}
@@ -14,8 +14,12 @@ body.minimal .sky{min-height:100vh;display:grid;align-items:center}
 <button class="home-edit" id="editHome" aria-expanded="false" aria-controls="options">Customize Home</button>
 <aside id="options" aria-label="Customize Home" hidden>
 <h2>Customize Home<button id="doneHome">Done</button></h2>
-<label>Background<select id="scene"><option>Carina</option><option>Midnight</option><option>Forest</option><option>Graphite</option><option>Photo</option></select></label>
+<label>Background<select id="scene"><option>Carina</option><option>Midnight</option><option>Forest</option><option>Graphite</option><option>Photo</option><option>AMOLED Black</option><option>Sunset</option><option>Solid color</option></select></label>
 <label>Local photo<input id="photo" type="file" accept="image/jpeg,image/png,image/webp"></label>
+<label id="shadeRow">Background color<input id="solid" type="color" value="#243254"></label>
+<label id="alignRow">Photo alignment<select id="alignPhoto"><option>Center</option><option>Top</option><option>Bottom</option></select></label>
+<label id="dimRow">Photo dimming<input id="dimming" type="range" min="0" max="85" step="5"></label>
+<button id="forgetPhoto">Remove saved photo</button>
 <label>Clock<select id="timeStyle"><option>24 hour</option><option>12 hour</option><option>Hidden</option></select></label>
 <label>Typeface<select id="face"><option>System</option><option>Serif</option><option>Monospace</option></select></label>
 <div id="widgets"></div>
@@ -39,17 +43,28 @@ function apply(){
  for(const [key] of flags)el('show-'+key).checked=show(key);
  for(const [id,key] of [['aim','focus'],['quick','shortcuts'],['home-date','date']])el(id).hidden=!show(key);
  one('.bookmark-section').hidden=!show('marks');one('.home-footer').hidden=!show('tools');
- for(const id of ['timeStyle','face','scene'])el(id).selectedIndex=prefs[id]||0;
+ for(const id of ['timeStyle','face','scene','alignPhoto'])el(id).selectedIndex=prefs[id]||0;
  const clock=el('home-clock');clock.hidden=prefs.timeStyle===2;clock.style.fontFamily=['inherit','Georgia','Consolas'][prefs.face||0];
  clock.textContent=new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',hour12:prefs.timeStyle===1});
  let custom='';try{custom=localStorage.getItem('nexora_photo')||''}catch{}
  photo.hidden=!!prefs.scene&&!(prefs.scene===4&&custom);
  photo.src=prefs.scene===4&&custom?custom:original;
  one('.credit').hidden=!!prefs.scene;
- one('.sky').style.background=['','linear-gradient(120deg,#1b2854,#485180)','linear-gradient(125deg,#152b29,#456557)','#252934','#222836'][prefs.scene||0];
+ one('.sky').style.background=['','linear-gradient(120deg,#1b2854,#485180)','linear-gradient(125deg,#152b29,#456557)','#252934','#222836','#000','linear-gradient(110deg,#51214b,#be5945)',/^#[a-f0-9]{6}$/i.test(prefs.solid)?prefs.solid:'#243254'][prefs.scene||0];
+ el('shadeRow').hidden=prefs.scene!==7;
+ el('solid').value=/^#[a-f0-9]{6}$/i.test(prefs.solid)?prefs.solid:'#243254';
+ el('alignRow').hidden=el('dimRow').hidden=photo.hidden;
+ el('forgetPhoto').hidden=!custom;
+ el('dimming').value=Number(prefs.dimming)||0;
+ photo.style.objectPosition=['center 46%','center top','center bottom'][prefs.alignPhoto||0];
+ photo.style.filter='brightness('+(100-Number(el('dimming').value))+'%)';
+ one('.sky-shade').hidden=prefs.scene===5;
+
  el('goal').value=prefs.goal||'';
 }
-panel.onchange=e=>{const x=e.target;if(x.type==='file')return;if(x.type==='checkbox') prefs[x.id.slice(5)]=x.checked;else prefs[x.id]=x.selectedIndex;savePrefs();apply()};
+el('forgetPhoto').onclick=()=>{try{localStorage.removeItem('nexora_photo');el('photo').value='';if(prefs.scene===4)prefs.scene=0;savePrefs();apply()}catch{el('notice').textContent='Could not remove the photo.'}};
+el('dimming').oninput=e=>photo.style.filter='brightness('+(100-Number(e.target.value))+'%)';
+panel.onchange=e=>{const x=e.target;if(x.type==='file')return;if(x.type==='checkbox') prefs[x.id.slice(5)]=x.checked;else if(x.id==='solid'||x.id==='dimming')prefs[x.id]=x.value;else prefs[x.id]=x.selectedIndex;savePrefs();apply()};
 el('photo').onchange=e=>{const file=e.target.files[0];if(!file)return;
  if(file.size>1800000||!/^image\/(jpeg|png|webp)$/.test(file.type)){el('notice').textContent='Choose a JPG, PNG or WebP under 1.8 MB.';return}
  const reader=new FileReader();reader.onload=()=>{try{localStorage.setItem('nexora_photo',reader.result);prefs.scene=4;savePrefs();apply()}catch{el('notice').textContent='Photo storage unavailable in this engine.'}};reader.readAsDataURL(file)};

@@ -2178,6 +2178,8 @@ impl HostWindow {
                         14 => Self::tab_layout(hwnd,ptr),
                         15 => Self::profiles(hwnd,ptr),
                         16 => if let Some(engine)=&(*ptr).webview{let _=engine.trigger_pip();},
+                        18 => Self::customize(hwnd,ptr),
+                        19..=21 if !(*ptr).private_window=>Self::open_tab_at(hwnd,ptr,false,["nexora://downloads","nexora://bookmarks","nexora://history"][wparam.0-19].into()),
                         17 if lparam.0==0||(*ptr).tab_manager.borrow().active_tab_id()==Some(lparam.0 as usize)=>Self::page_actions(hwnd,ptr),
                         _ => {}
                     }

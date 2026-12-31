@@ -8,13 +8,16 @@ impl HostWindow {
             "Follow Settings",
             "Nexora Original",
             "Midnight",
-            "OLED Black",
+            "AMOLED Black",
             "Carbon",
             "Arctic",
             "Forest",
             "Amethyst",
         ];
         loop {
+            if GetWindowLongPtrW(hwnd, GWLP_USERDATA) != ptr as isize {
+                return;
+            }
             let mut a = (*ptr).layout.appearance;
             let state = |slot: i32| {
                 if a.hidden & (1u8 << slot) == 0 {
@@ -34,9 +37,30 @@ impl HostWindow {
                 "Reverse button order".into(),
                 format!(
                     "Button spacing\t{}",
-                    if a.compact { "Compact" } else { "Regular" }
+                    if a.compact {
+                        "Compact"
+                    } else if a.comfortable {
+                        "Comfortable"
+                    } else {
+                        "Standard"
+                    }
                 ),
                 "Reset toolbar".into(),
+                format!(
+                    "Accent color\t{}",
+                    a.accent
+                        .map(|[r, g, b]| format!("#{r:02X}{g:02X}{b:02X}"))
+                        .unwrap_or_else(|| "Theme".into())
+                ),
+                format!(
+                    "Tab corners\t{}",
+                    match a.corners {
+                        1 => "Square",
+                        2 => "Pill",
+                        _ => "Rounded",
+                    }
+                ),
+                "Keyboard shortcuts".into(),
             ];
             let n = Self::picker(
                 hwnd,
@@ -45,10 +69,13 @@ impl HostWindow {
                 "\u{e790}",
                 &[
                     "\u{e790}", "\u{e896}", "\u{e72e}", "\u{e9d9}", "\u{e8ab}", "\u{e7f8}",
-                    "\u{e777}",
+                    "\u{e777}", "\u{e790}", "\u{e8a9}", "\u{e765}",
                 ],
-                &[1, 4, 6],
+                &[1, 4, 6, 7, 9],
             );
+            if GetWindowLongPtrW(hwnd, GWLP_USERDATA) != ptr as isize {
+                return;
+            }
             match n {
                 1 => {
                     let choice = Self::choose(hwnd, "Toolbar theme", &themes.map(String::from));
@@ -59,7 +86,74 @@ impl HostWindow {
                 }
                 2..=4 => a.hidden ^= 1 << (4 - n),
                 5 => a.reverse = !a.reverse,
-                6 => a.compact = !a.compact,
+
+                6 => {
+                    let choice = Self::choose(
+                        hwnd,
+                        "Button spacing",
+                        &["Compact".into(), "Standard".into(), "Comfortable".into()],
+                    );
+                    if choice == 0 {
+                        continue;
+                    }
+                    a.compact = choice == 1;
+                    a.comfortable = choice == 3;
+                }
+                8 => {
+                    use windows::Win32::Foundation::COLORREF;
+                    use windows::Win32::UI::Controls::Dialogs::{
+                        ChooseColorW, CC_FULLOPEN, CC_RGBINIT, CHOOSECOLORW,
+                    };
+                    let choice = Self::choose(
+                        hwnd,
+                        "Accent color",
+                        &["Use theme color".into(), "Choose a color...".into()],
+                    );
+                    if GetWindowLongPtrW(hwnd, GWLP_USERDATA) != ptr as isize {
+                        return;
+                    }
+                    if choice == 1 {
+                        a.accent = None;
+                    } else if choice == 2 {
+                        let mut swatches = [COLORREF(0xffffff); 16];
+                        let [r, g, b] = a.accent.unwrap_or([230, 28, 78]);
+                        let mut picker = CHOOSECOLORW {
+                            lStructSize: std::mem::size_of::<CHOOSECOLORW>() as u32,
+                            hwndOwner: hwnd,
+                            rgbResult: COLORREF(u32::from_le_bytes([r, g, b, 0])),
+                            lpCustColors: swatches.as_mut_ptr(),
+                            Flags: CC_FULLOPEN | CC_RGBINIT,
+                            ..Default::default()
+                        };
+                        let chosen = ChooseColorW(&mut picker).as_bool();
+                        if GetWindowLongPtrW(hwnd, GWLP_USERDATA) != ptr as isize {
+                            return;
+                        }
+                        if !chosen {
+                            continue;
+                        }
+                        let [r, g, b, _] = picker.rgbResult.0.to_le_bytes();
+                        a.accent = Some([r, g, b]);
+                    } else {
+                        continue;
+                    }
+                }
+                9 => {
+                    let choice = Self::choose(
+                        hwnd,
+                        "Horizontal tab corners",
+                        &["Rounded".into(), "Square".into(), "Pill".into()],
+                    );
+                    if choice == 0 {
+                        continue;
+                    }
+                    a.corners = (choice - 1) as u8;
+                }
+                10 => {
+                    Self::bindings_menu(hwnd, ptr);
+                    return;
+                }
+
                 7 => a = Default::default(),
                 _ => return,
             }

@@ -1053,7 +1053,8 @@ impl BrowserChrome {
                     if is_active || is_hovered {
                         let old=SelectObject(mem_dc,brush);
                         let border=SelectObject(mem_dc,gdi.pen_omnibox_border);
-                        let _=windows::Win32::Graphics::Gdi::RoundRect(mem_dc,tx,ty,tx+tw,ty+th,14,14);
+                        let d=match layout.appearance.corners{1=>2,2=>28,_=>14};
+                        let _=windows::Win32::Graphics::Gdi::RoundRect(mem_dc,tx,ty,tx+tw,ty+th,d,d);
                         let _=SelectObject(mem_dc,border);
                         let _=SelectObject(mem_dc,old);
                     }

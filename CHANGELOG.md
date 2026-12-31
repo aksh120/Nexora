@@ -9,6 +9,16 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.6.9] — Personalize the toolbar and Home
+
+**Untested preview.** Testing is deferred to the final phase.
+
+- Right-click the toolbar and choose **Customize toolbar** for a Windows accent color picker, three button spacings, and rounded, square or pill-shaped horizontal tabs. Combine these with the theme presets including AMOLED Black and the existing button visibility and order controls.
+- Assign Picture in picture, Page actions, Customize toolbar, Downloads, Bookmarks or History to Ctrl+Shift+1–9 or toolbar gestures. Library shortcuts are restricted to regular windows.
+- In **Customize Home**, pick a solid color, Sunset or AMOLED Black. Adjust photo alignment and dimming or remove the saved photo. Local photos require file selection and storage support in the active engine.
+
+[Desktop test scope](https://github.com/aksh120/Nexora/blob/v1.6.9/VALIDATION.md)
+
 ## [1.6.8] — Context menus and page actions
 
 **Untested preview.** Testing is deferred to the final phase.

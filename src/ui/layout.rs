@@ -308,7 +308,7 @@ impl BrowserLayout {
         let a=self.appearance;
         if a.hidden & (1<<slot)!=0 {return (-60,-60,0,0)}
         let rank=(1..=3).filter(|&i| a.hidden & (1u8<<i)==0 && (if a.reverse{i>=slot}else{i<=slot})).count() as i32;
-        (x-(if a.compact{31}else{36})*rank,y,w,h)
+        (x-(if a.compact{31}else if a.comfortable{42}else{36})*rank,y,w,h)
     }
 
     pub fn menu_button_rect(&self) -> (i32, i32, i32, i32) {

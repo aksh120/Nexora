@@ -12,7 +12,7 @@ impl Default for Bindings {
         }
     }
 }
-const COMMANDS: [&str; 16] = [
+const COMMANDS: [&str; 22] = [
     "Unassigned",
     "Reopen closed tab",
     "Address bar",
@@ -29,6 +29,12 @@ const COMMANDS: [&str; 16] = [
     "Home",
     "Tab layout",
     "Performance profile",
+    "Picture in picture",
+    "Page actions",
+    "Customize toolbar",
+    "Downloads",
+    "Bookmarks",
+    "History",
 ];
 impl HostWindow {
     pub(super) unsafe fn bindings_menu(h: HWND, p: *mut WindowContext) {

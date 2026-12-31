@@ -172,9 +172,17 @@ pub struct Appearance {
     pub hidden: u8,
     pub reverse: bool,
     pub compact: bool,
+    pub comfortable: bool,
+    pub corners:u8,
+    pub accent:Option<[u8;3]>,
 }
 impl Appearance {
     pub fn apply(self, base: ThemePalette) -> ThemePalette {
+        let mut p=self.preset(base);
+        if let Some([r,g,b])=self.accent{p.accent_color=rgb(r,g,b);}
+        p
+    }
+    fn preset(self, base: ThemePalette) -> ThemePalette {
         let mut p = match self.palette {
             0 => return base,
             5 => ThemePalette::light(),
