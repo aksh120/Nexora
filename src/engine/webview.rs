@@ -54,6 +54,7 @@ fn navigation_errors_separate_cancellation_from_failure() {
 use crate::core::error::{NexoraError, Result};
 
 pub struct TabView {
+    last_bounds:std::cell::Cell<Option<RECT>>,
     pub tab_id: usize,
     pub controller: ICoreWebView2Controller,
     pub webview: ICoreWebView2,
@@ -390,6 +391,7 @@ impl WebViewEngine {
         };
 
         let tab_view = TabView {
+            last_bounds:Default::default(),
             tab_id,
             controller,
             webview,
@@ -467,8 +469,11 @@ impl WebViewEngine {
                 target.is_soft_suspended = false;
             }
             Self::set_memory_usage_target(&target.webview, false);
-            target.controller.SetBounds(bounds)
-                .and_then(|_| target.controller.SetIsVisible(true))
+            if target.last_bounds.get()!=Some(bounds){
+                target.controller.SetBounds(bounds).map_err(|e|NexoraError::Navigation(format!("Resize tab {tab_id}: {e}")))?;
+                target.last_bounds.set(Some(bounds));
+            }
+            target.controller.SetIsVisible(true)
                 .map_err(|err| NexoraError::Navigation(format!("Cannot show tab {tab_id}: {err}")))?;
         }
         let controller = views[&tab_id].controller.clone();
@@ -586,6 +591,7 @@ impl WebViewEngine {
             if let Some(view) = self.tab_views.borrow().get(&active_id) {
                 unsafe {
                     self.controller_set_bounds(&view.controller, rect)?;
+                    view.last_bounds.set(Some(rect));
                 }
             }
         }

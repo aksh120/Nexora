@@ -9,6 +9,14 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.8.2] — Warm controller switching
+
+**Preview.** Functional testing is scheduled for Phase 6.
+
+- Skip redundant WebView2 bounds changes on warm switches. Keep the controller bounds current across resize events, retain the visible controller until the destination is shown and prioritize the renderer switch before refreshing the bookmark star.
+
+[Desktop test scope](https://github.com/aksh120/Nexora/blob/v1.8.2/VALIDATION.md)
+
 ## [1.8.1] — Download aware tab hibernation
 
 **Preview.** Functional testing is scheduled for Phase 6.

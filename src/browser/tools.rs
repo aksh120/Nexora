@@ -70,8 +70,7 @@ impl HostWindow {
                     );
                 }
 
-                // Update bookmark star state for switched tab
-                Self::refresh_bookmark(hwnd, &url);
+                // Queue the bookmark lookup after the visible controller swap.
 
                 if let Some(ref mut chrome) = (*ptr).chrome {
                     chrome.set_omnibox_text(&url);
@@ -104,6 +103,7 @@ impl HostWindow {
                     if (webview.get_tab_zoom(id)-tab_zoom).abs()>0.001 { let _ = webview.set_tab_zoom(id, tab_zoom); }
                     if webview.is_tab_muted(id)!=tab_muted { webview.set_tab_muted(id,tab_muted); }
                 }
+                Self::refresh_bookmark(hwnd,&url);
                 let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
                 log::info!(
                     "[Tab Switch] Switched to tab #{} in {:.2} ms (instant persistent view)",
