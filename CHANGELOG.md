@@ -9,6 +9,14 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.9.8] — Website compatibility center
+
+**Preview.** Functional testing is scheduled for Phase 6.
+
+- Shields → Compatibility center lists open regular websites with the reported renderer, navigation issue, blocked requests, playback quality and page timing. Choose a page to switch to its diagnostic controls. Private tabs are excluded.
+
+[Desktop test scope](https://github.com/aksh120/Nexora/blob/v1.9.8/VALIDATION.md)
+
 ## [1.9.7] — Update channels and download preferences
 
 **Preview.** Functional testing is scheduled for Phase 6.

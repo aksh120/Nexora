@@ -45,6 +45,7 @@ impl HostWindow {
         rows.push("Cookies for this page".into());
         rows.push("Privacy overview".into());
         rows.push("Update preferences".into());
+        rows.push("Compatibility center".into());
         let action = Self::picker(
             h,
             "Nexora Shields and tools",
@@ -60,6 +61,23 @@ impl HostWindow {
             return;
         }
         match action {
+            18=>{
+                let cases=(*p).tab_manager.borrow().tabs().iter().filter(|t|!t.is_private).filter_map(|t|{
+                    let host=filter_origin(&t.url)?;
+                    let status=t.page_issue.unwrap_or(if t.is_loading{"Loading"}else{"No error reported"});
+                    let quality=t.playback.map(|(all,bad,_)|format!(" · {bad}/{all} dropped")).unwrap_or_default();
+                    let timing=t.page_metrics.map(|(ms,_,_)|format!(" · {ms} ms")).unwrap_or_default();
+                    Some((t.id,format!("{} · {} · {status} · {} blocked{quality}{timing}",tools::menu_text(&host),(*p).engine_label(t.id),t.blocked_count)))
+                }).collect::<Vec<_>>();
+                let rows=cases.iter().map(|(_,name)|name.clone()).collect::<Vec<_>>();
+                let n=Self::choose(h,"Compatibility · Select a page to troubleshoot",&rows);
+                if GetWindowLongPtrW(h,GWLP_USERDATA)!=p as isize{return}
+                if let Some((id,_))=cases.get(n.wrapping_sub(1)){
+                    Self::select_tab(h,p,*id);
+                    if (*p).tab_manager.borrow().active_tab_id()==Some(*id){Self::site_panel(h,p);}
+                }
+                return
+            }
             17=>{
               let Ok(path)=ApplicationPaths::resolve()else{return};
               let c=NexoraConfig::load_or_default(&path.app_data_dir);
