@@ -74,6 +74,7 @@ impl Omnibox {
             return NavigationTarget::Internal(input.to_string());
         }
 
+        if let Some(url)=super::smart::shortcut(input){return NavigationTarget::Url(url)}
         // 2. Direct scheme URL (http://, https://, file://)
         if input.starts_with("http://") || input.starts_with("https://") || input.starts_with("file://") {
             return NavigationTarget::Url(input.to_string());

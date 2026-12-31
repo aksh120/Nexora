@@ -181,6 +181,20 @@ pub unsafe fn draw(
             enqueue(key, None);
         }
     }
+    paint(cached, dc, x, y)
+}
+pub unsafe fn cached(hwnd: HWND, dc: HDC, url: &str, x: i32, y: i32) -> bool {
+    let Some(site) = origin(url) else {
+        return false;
+    };
+    let entry = cache()
+        .lock()
+        .unwrap()
+        .get(&(hwnd.0 as isize, site))
+        .copied();
+    paint(entry, dc, x, y)
+}
+unsafe fn paint(cached: Option<Option<Pixels>>, dc: HDC, x: i32, y: i32) -> bool {
     let Some(Some(pixels)) = cached else {
         return false;
     };

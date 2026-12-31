@@ -2,6 +2,7 @@
 #![allow(unused_imports)]
 
 pub mod local;
+pub(crate) mod smart;
 pub mod omnibox;
 pub mod search;
 pub mod find_in_page;

@@ -41,7 +41,7 @@ pub(super) fn colors(dark: bool) -> Colors {
 pub(super) fn rgb(c: u32) -> COLORREF {
     COLORREF(c.swap_bytes() >> 8)
 }
-pub(super) fn rect(x: i32, y: i32, w: i32, h: i32) -> RECT {
+pub(crate) fn rect(x: i32, y: i32, w: i32, h: i32) -> RECT {
     RECT {
         left: x,
         top: y,
@@ -49,7 +49,7 @@ pub(super) fn rect(x: i32, y: i32, w: i32, h: i32) -> RECT {
         bottom: y + h,
     }
 }
-pub(super) unsafe fn fill(dc: HDC, r: RECT, c: u32, radius: i32) {
+pub(crate) unsafe fn fill(dc: HDC, r: RECT, c: u32, radius: i32) {
     let brush = CreateSolidBrush(rgb(c));
     if radius == 0 {
         FillRect(dc, &r, brush);
@@ -62,7 +62,7 @@ pub(super) unsafe fn fill(dc: HDC, r: RECT, c: u32, radius: i32) {
     }
     let _ = DeleteObject(brush);
 }
-pub(super) unsafe fn text(
+pub(crate) unsafe fn text(
     dc: HDC,
     mut r: RECT,
     s: &str,

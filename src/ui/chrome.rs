@@ -1477,7 +1477,13 @@ impl BrowserChrome {
             }
             0x10d => {(*ptr).local.dismiss();(*ptr).local.composing=true;}
             0x10e => (*ptr).local.composing=false,
-            0x302 | 0x300 | 0x303 | 0x201 => (*ptr).local.dismiss(),
+            0x302 => {
+ let result=CallWindowProcW((*ptr).orig_proc,hwnd,msg,wparam,lparam);
+ let mut b=[0u16;2048];let n=GetWindowTextW(hwnd,&mut b);
+ let q=String::from_utf16_lossy(&b[..n as usize]);(*ptr).local.search(&q);(*ptr).local.preview(hwnd,&q,true);return result
+ }
+ 0x819b=>{if (*ptr).local.pick(wparam.0){SendMessageW(hwnd,WM_KEYDOWN,WPARAM(13),LPARAM(0));}return LRESULT(0)}
+ 0x300 | 0x303 | 0x201 => (*ptr).local.dismiss(),
             WM_KEYDOWN => {
                 if (*ptr).local.composing{return CallWindowProcW((*ptr).orig_proc,hwnd,msg,wparam,lparam)}
                 (*ptr).local.ensure_current(hwnd);
@@ -1528,7 +1534,7 @@ impl BrowserChrome {
                     if (1..512).contains(&len)&&SendMessageW(hwnd,0xb0,WPARAM(0),LPARAM(0)).0&65535==len as isize{
                         let mut buf=vec![0u16;len as usize+1];GetWindowTextW(hwnd,&mut buf);
                         if let Ok(text)=String::from_utf16(&buf[..len as usize]){
-                            if let Some(value)=(*ptr).local.search(&text){(*ptr).local.show(hwnd,&value)}
+                            if let Some(value)=(*ptr).local.search(&text){(*ptr).local.show(hwnd,&value)} (*ptr).local.preview(hwnd,&text,false);
                         }
                     }
                     return result

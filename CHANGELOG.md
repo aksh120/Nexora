@@ -9,6 +9,15 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.6.3] — Address bar suggestions
+
+**Untested preview.** Testing is deferred to the final phase.
+
+- Search open tabs, bookmarks and recent history as you type. Select rows with the mouse or arrow keys and Enter. Type % to limit results to tabs. Icons use the current window’s cache. Paste a web address to preview it before opening.
+- Try 12 * 8 or 5 km to mi. Use !yt, !w, !gh or !ddg followed by a query. Add HTTPS shortcuts to search-shortcuts.json in the profile folder, such as {"docs":"https://docs.rs/releases/search?query={q}"}. Suggestions stay local until you submit.
+
+[Desktop test scope](https://github.com/aksh120/Nexora/blob/v1.6.3/VALIDATION.md)
+
 ## [1.6.2] — Relaunch to update, site icons and privacy settings
 
 - Installed copies check for stable updates in the regular default window and download the verified setup in the background. Use Relaunch to update in the main menu or Settings → About Nexora when ready. Save work in every window first. Setup closes windows for this installation, updates it in place and reopens the browser.

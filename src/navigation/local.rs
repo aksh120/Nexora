@@ -7,6 +7,7 @@ pub fn invalidate() {
 }
 #[derive(Default)]
 pub struct Local {
+    popup: super::smart::Popup,
     revision: usize,
     owner: Option<usize>,
     rows: Vec<(String, String, Option<usize>, i32)>,
@@ -16,7 +17,9 @@ pub struct Local {
     pub composing: bool,
 }
 impl Local {
-    pub(crate) fn entries(&self) -> &[(String,String,Option<usize>,i32)] { &self.rows }
+    pub(crate) fn entries(&self) -> &[(String, String, Option<usize>, i32)] {
+        &self.rows
+    }
     pub unsafe fn ensure_current(&mut self, edit: HWND) {
         let p = GetWindowLongPtrW(GetAncestor(edit, GA_ROOT), GWLP_USERDATA) as *mut WindowContext;
         let id = if p.is_null() {
@@ -48,7 +51,7 @@ impl Local {
         for t in tabs
             .tabs()
             .iter()
-            .filter(|t| t.is_private == active.is_private && t.group==active.group)
+            .filter(|t| t.is_private == active.is_private && t.group == active.group)
         {
             self.rows
                 .push((t.url.clone(), t.title.clone(), Some(t.id), 80));
@@ -160,7 +163,56 @@ impl Local {
     pub fn selected(&self) -> Option<&(String, Option<usize>)> {
         self.matches.get(self.index?)
     }
+    pub fn pick(&mut self, i: usize) -> bool {
+        if i >= self.matches.len() {
+            return false;
+        }
+        self.index = Some(i);
+        true
+    }
+    pub unsafe fn preview(&mut self, h: HWND, q: &str, pasted: bool) {
+        if let Some(ans) = super::smart::answer(q) {
+            self.matches.insert(0, (q.to_owned(), None));
+            self.index = None;
+            self.popup
+                .display(h, vec![(format!("= {ans}"), q.into())], None);
+            return;
+        }
+        if pasted && crate::app::application::valid_launch_url(q) {
+            self.matches.insert(0, (q.into(), None));
+            self.index = None;
+        }
+        let mut rows: Vec<_> = self
+            .matches
+            .iter()
+            .take(6)
+            .enumerate()
+            .map(|(i, (url, id))| {
+                let row = self.rows.iter().find(|r| r.0 == *url && r.2 == *id);
+                let kind = if pasted && i == 0 {
+                    "Pasted address"
+                } else if id.is_some() {
+                    "Switch to tab"
+                } else if row.is_some_and(|r| r.3 == 60) {
+                    "Bookmark"
+                } else {
+                    "History"
+                };
+                (
+                    format!("{kind}   {}", row.map(|r| r.1.as_str()).unwrap_or("")),
+                    url.clone(),
+                )
+            })
+            .collect();
+        if !q.starts_with('%') && !pasted && !q.trim().is_empty() && rows.len() < 6 {
+            rows.push(("Search the web".into(), q.to_string()));
+            self.matches.push((q.into(), None));
+        }
+        self.matches.truncate(rows.len());
+        self.popup.display(h, rows, self.index);
+    }
     pub fn dismiss(&mut self) {
+        self.popup.hide();
         self.matches.clear();
         self.index = None;
     }
